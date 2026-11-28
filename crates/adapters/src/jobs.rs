@@ -1,0 +1,226 @@
+//! PostgreSQL job queue: idempotent enqueue, priority claim with
+//! `FOR UPDATE SKIP LOCKED`, leases with fencing, retry with backoff and a
+//! terminal `failed` state as the dead letter.
+//!
+//! Guarantees: a job is held by at most one live lease, and only the holder of
+//! the current fence can heartbeat, complete or fail it. Work itself may run
+//! more than once (a worker can stall past its lease), so handlers publish
+//! results idempotently and check the fence before publishing.
+
+use std::time::Duration;
+
+use serde_json::Value;
+use sqlx::PgPool;
+use sqlx::types::Uuid;
+
+/// A job to enqueue.
+#[derive(Debug, Clone)]
+pub struct NewJob {
+    pub kind: String,
+    pub project_id: Option<Uuid>,
+    /// Same (kind, key) as a queued, running or succeeded job: enqueue is a no-op.
+    pub dedupe_key: Option<String>,
+    pub payload: Value,
+    pub priority: i16,
+    pub max_attempts: i32,
+}
+
+impl NewJob {
+    pub fn new(kind: impl Into<String>, payload: Value) -> Self {
+        Self {
+            kind: kind.into(),
+            project_id: None,
+            dedupe_key: None,
+            payload,
+            priority: 0,
+            max_attempts: 5,
+        }
+    }
+}
+
+/// A claimed job. `fence` must accompany every later state change.
+#[derive(Debug, Clone)]
+pub struct Claimed {
+    pub id: Uuid,
+    pub kind: String,
+    pub project_id: Option<Uuid>,
+    pub payload: Value,
+    pub attempt: i32,
+    pub fence: i64,
+}
+
+/// Result of a heartbeat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lease {
+    /// Still the owner; `cancel` asks the handler to stop early.
+    Held { cancel: bool },
+    /// Another claim or a state change took the job; stop and publish nothing.
+    Lost,
+}
+
+/// Whether a failure leaves the job for another attempt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FailOutcome {
+    Retrying,
+    DeadLettered,
+    /// The fence was stale; nothing changed.
+    Lost,
+}
+
+fn secs(d: Duration) -> f64 {
+    d.as_secs_f64()
+}
+
+/// Inserts a job, or returns `None` when the dedupe key is already live or done.
+pub async fn enqueue(pool: &PgPool, job: &NewJob) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"INSERT INTO jobs (kind, project_id, dedupe_key, payload, priority, max_attempts)
+           VALUES ($1, $2, $3, $4, $5, $6)
+           ON CONFLICT (kind, dedupe_key)
+               WHERE dedupe_key IS NOT NULL AND state IN ('queued', 'running', 'succeeded')
+               DO NOTHING
+           RETURNING id"#,
+        job.kind,
+        job.project_id,
+        job.dedupe_key,
+        job.payload,
+        job.priority,
+        job.max_attempts,
+    )
+    .fetch_optional(pool)
+    .await
+}
+
+/// Claims the most urgent runnable job of the given kinds: queued and due, or
+/// running with an expired lease and attempts left.
+pub async fn claim(
+    pool: &PgPool,
+    kinds: &[String],
+    lease: Duration,
+) -> Result<Option<Claimed>, sqlx::Error> {
+    let row = sqlx::query!(
+        r#"UPDATE jobs SET state = 'running', attempts = attempts + 1, fence = fence + 1,
+                  lease_until = now() + $2::float8 * interval '1 second', updated_at = now()
+           WHERE id = (
+               SELECT id FROM jobs
+               WHERE kind = ANY($1)
+                 AND NOT cancel_requested
+                 AND ((state = 'queued' AND run_at <= now())
+                   OR (state = 'running' AND lease_until < now() AND attempts < max_attempts))
+               ORDER BY priority DESC, run_at, created_at
+               FOR UPDATE SKIP LOCKED
+               LIMIT 1)
+           RETURNING id, kind, project_id, payload, attempts, fence"#,
+        kinds,
+        secs(lease),
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|r| Claimed {
+        id: r.id,
+        kind: r.kind,
+        project_id: r.project_id,
+        payload: r.payload,
+        attempt: r.attempts,
+        fence: r.fence,
+    }))
+}
+
+/// Extends the lease if `fence` still owns the job.
+pub async fn heartbeat(
+    pool: &PgPool,
+    id: Uuid,
+    fence: i64,
+    lease: Duration,
+) -> Result<Lease, sqlx::Error> {
+    let cancel = sqlx::query_scalar!(
+        r#"UPDATE jobs SET lease_until = now() + $3::float8 * interval '1 second', updated_at = now()
+           WHERE id = $1 AND fence = $2 AND state = 'running'
+           RETURNING cancel_requested"#,
+        id,
+        fence,
+        secs(lease),
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(cancel.map_or(Lease::Lost, |cancel| Lease::Held { cancel }))
+}
+
+/// Marks the job succeeded. `false` means the fence was stale: do not publish.
+pub async fn complete(pool: &PgPool, id: Uuid, fence: i64) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query!(
+        r#"UPDATE jobs SET state = 'succeeded', lease_until = NULL, finished_at = now(), updated_at = now()
+           WHERE id = $1 AND fence = $2 AND state = 'running'"#,
+        id,
+        fence,
+    )
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+/// Records a failure. Retries after `retry_in` while attempts remain, else
+/// dead-letters (`failed`). `error` is a short code, never user data or secrets.
+pub async fn fail(
+    pool: &PgPool,
+    id: Uuid,
+    fence: i64,
+    error: &str,
+    retryable: bool,
+    retry_in: Duration,
+) -> Result<FailOutcome, sqlx::Error> {
+    let state = sqlx::query_scalar!(
+        r#"UPDATE jobs SET
+               state = CASE WHEN $4 AND attempts < max_attempts THEN 'queued' ELSE 'failed' END,
+               run_at = CASE WHEN $4 AND attempts < max_attempts
+                             THEN now() + $5::float8 * interval '1 second' ELSE run_at END,
+               finished_at = CASE WHEN $4 AND attempts < max_attempts THEN NULL ELSE now() END,
+               lease_until = NULL, last_error = $3, updated_at = now()
+           WHERE id = $1 AND fence = $2 AND state = 'running'
+           RETURNING state"#,
+        id,
+        fence,
+        error,
+        retryable,
+        secs(retry_in),
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(match state.as_deref() {
+        Some("queued") => FailOutcome::Retrying,
+        Some(_) => FailOutcome::DeadLettered,
+        None => FailOutcome::Lost,
+    })
+}
+
+/// Cancels a queued job immediately, or asks a running one to stop (seen on its
+/// next heartbeat). Returns `false` for finished or unknown jobs.
+pub async fn cancel(pool: &PgPool, id: Uuid) -> Result<bool, sqlx::Error> {
+    let changed = sqlx::query!(
+        r#"UPDATE jobs SET
+               state = CASE WHEN state = 'queued' THEN 'cancelled' ELSE state END,
+               finished_at = CASE WHEN state = 'queued' THEN now() ELSE finished_at END,
+               cancel_requested = true, updated_at = now()
+           WHERE id = $1 AND state IN ('queued', 'running')"#,
+        id,
+    )
+    .execute(pool)
+    .await?;
+    Ok(changed.rows_affected() == 1)
+}
+
+/// Dead-letters running jobs whose lease expired with no attempts left, and
+/// finishes expired jobs whose cancellation was requested. Returns rows changed.
+pub async fn reap_expired(pool: &PgPool) -> Result<u64, sqlx::Error> {
+    let reaped = sqlx::query!(
+        r#"UPDATE jobs SET
+               state = CASE WHEN cancel_requested THEN 'cancelled' ELSE 'failed' END,
+               last_error = CASE WHEN cancel_requested THEN last_error ELSE 'lease_expired' END,
+               lease_until = NULL, finished_at = now(), updated_at = now()
+           WHERE state = 'running' AND lease_until < now()
+             AND (attempts >= max_attempts OR cancel_requested)"#,
+    )
+    .execute(pool)
+    .await?;
+    Ok(reaped.rows_affected())
+}

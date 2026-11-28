@@ -111,3 +111,19 @@ scripts/sqlx-prepare.sh                                               # 쿼리·
 **[확인]** 2026-11-28 로컬 PostgreSQL 15에서 예제 `migrate`의 적용·재실행, 마이그레이션·토큰 해시 유일성·크기·만료 제약·사용자 삭제 시 세션 삭제 테스트 4개,
 DB 없는 오프라인 clippy, 메타데이터 `--check`(오래된 파일 주입 시 실패 포함)를 통과했다.
 **[미결정]** 운영 DB 버전·TLS 연결(현재 TLS 기능 미포함)·API 기동 시 마이그레이션 실행 방식은 배포·#26/#28에서 정한다.
+
+## 작업 큐 — #26
+
+**[확인]** 2026-11-28 `jobs` 테이블과 `unfolding_adapters::jobs`가 [시스템 개요](architecture/system-overview.md)의 작업 계약을 구현한다.
+claim은 `FOR UPDATE SKIP LOCKED`의 짧은 트랜잭션이며 작업 중에는 잠금을 잡지 않는다.
+claim마다 `fence`가 증가하고 heartbeat·완료·실패는 받은 fence가 현재 값일 때만 반영된다.
+lease가 만료되면 남은 시도 안에서 다시 claim되고, 이전 워커는 결과를 게시하지 못한다.
+재시도는 지연(backoff) 후 `queued`, 시도 소진·재시도 불가는 `failed`(데드레터)다.
+`dedupe_key`는 같은 kind의 queued·running·succeeded 작업이 있으면 enqueue를 무시하고, failed·cancelled 뒤에는 다시 허용한다.
+
+**[확인]** 2026-11-28 로컬 PostgreSQL 15에서 8개 동시 워커·20개 작업의 중복 claim 없음, 만료 후 재claim과 이전 fence 거부,
+재시도·데드레터, 취소, 우선순위, dedupe 테스트 8개를 통과했다. 동시성 테스트는 20회 반복에서 실패 0회였다.
+작업 자체는 lease 만료 시 두 번 실행될 수 있으므로 핸들러는 게시를 멱등으로 하고 fence를 확인한다.
+
+**[제안]** 새 마이그레이션은 그 테이블을 쓰는 쿼리를 작성하기 전에 `--example migrate`로 로컬 DB에 먼저 적용한다.
+쿼리 매크로가 컴파일 시점에 DB를 검사하므로, 순서가 바뀌면 예제 자체가 컴파일되지 않는다.

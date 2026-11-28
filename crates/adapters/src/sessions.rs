@@ -74,8 +74,8 @@ impl From<sqlx::Error> for Error {
     }
 }
 
-/// 32 random bytes, URL-safe base64 (43 characters).
-fn new_token() -> Result<String, Error> {
+/// 32 random bytes, URL-safe base64 (43 characters). Also used for OAuth `state`.
+pub fn random_token() -> Result<String, Error> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).map_err(|_| Error::Random)?;
     Ok(URL_SAFE_NO_PAD.encode(bytes))
@@ -92,7 +92,7 @@ fn secs(d: Duration) -> f64 {
 
 /// Starts a session for `user_id`.
 pub async fn issue(pool: &PgPool, user_id: Uuid, policy: Policy) -> Result<Issued, Error> {
-    let token = new_token()?;
+    let token = random_token()?;
     let session_id = sqlx::query_scalar!(
         r#"INSERT INTO sessions (user_id, token_hash, expires_at)
            VALUES ($1, $2, now() + $3::float8 * interval '1 second')
@@ -130,7 +130,7 @@ pub async fn validate(pool: &PgPool, token: &str, policy: Policy) -> Result<Opti
 /// Replaces a live session with a fresh token for the same user. The old token
 /// stops working immediately. `None` when the old token is not live.
 pub async fn rotate(pool: &PgPool, token: &str, policy: Policy) -> Result<Option<Issued>, Error> {
-    let fresh = new_token()?;
+    let fresh = random_token()?;
     let mut tx = pool.begin().await?;
     let revoked = sqlx::query_scalar!(
         r#"UPDATE sessions SET revoked_at = now()
@@ -202,8 +202,8 @@ mod tests {
 
     #[test]
     fn tokens_are_long_unique_and_hash_stably() {
-        let a = new_token().unwrap();
-        let b = new_token().unwrap();
+        let a = random_token().unwrap();
+        let b = random_token().unwrap();
         assert_eq!(a.len(), 43);
         assert_ne!(a, b);
         assert_eq!(hash_token(&a), hash_token(&a));

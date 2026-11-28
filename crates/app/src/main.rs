@@ -1,5 +1,10 @@
 use tracing_subscriber::{Layer, layer::SubscriberExt, util::SubscriberInitExt};
-use unfolding_app::{config::Config, http::router, worker};
+use unfolding_app::{
+    auth::AuthState,
+    config::Config,
+    http::{router, router_with_auth},
+    worker,
+};
 
 const USAGE: &str = "usage: unfolding-app [api|worker]";
 
@@ -28,7 +33,36 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 async fn serve_api(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind(config.bind).await?;
     tracing::info!(address = %listener.local_addr()?, "api_listening");
-    axum::serve(listener, router())
+    let app = match (&config.github, &config.database_url) {
+        (Some(github), Some(url)) => {
+            let pool = unfolding_adapters::db::connect(url.expose(), Default::default())
+                .await
+                .map_err(|_| "could not connect to the database (UNFOLDING_DATABASE_URL)")?;
+            tracing::info!("auth_routes_enabled");
+            router_with_auth(AuthState {
+                pool,
+                app: unfolding_adapters::github_oauth::OAuthApp::new(
+                    github.client_id.clone(),
+                    github.client_secret.expose(),
+                    github.redirect_uri.clone(),
+                ),
+                endpoints: Default::default(),
+                http: unfolding_adapters::github_oauth::http_client()?,
+                policy: Default::default(),
+                web_origin: config.web_origin.clone(),
+            })
+        }
+        (Some(_), None) => {
+            return Err(
+                "UNFOLDING_DATABASE_URL is required when GitHub login is configured".into(),
+            );
+        }
+        _ => {
+            tracing::warn!("auth_routes_disabled");
+            router()
+        }
+    };
+    axum::serve(listener, app)
         .with_graceful_shutdown(shutdown())
         .await?;
     Ok(())

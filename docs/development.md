@@ -174,3 +174,40 @@ login은 표시용이라 로그인마다 갱신한다. GitHub 토큰은 저장�
 **[제안]** 저장소 접근(설치)용 Integration은 이 테이블이 아니라 GitHub 이슈들에서 별도 테이블로 추가한다.
 
 **[확인]** 2026-11-28 로컬 PostgreSQL 15에서 최초 생성·재사용, login 변경, 같은 login의 다른 계정 분리, 12개 동시 최초 로그인(15회 반복 실패 0, 고아 사용자 0), 삭제 cascade 테스트 5개를 통과했다.
+
+## 로그인 라우트 — #28
+
+**[확인]** 2026-11-28 API에 GitHub 로그인이 연결됐다. `UNFOLDING_GITHUB_CLIENT_ID`·`UNFOLDING_GITHUB_CLIENT_SECRET`·`UNFOLDING_DATABASE_URL`이
+모두 있을 때만 인증 라우트가 켜지며(`auth_routes_enabled`), 한 가지만 설정하면 시작을 거부하고 아무것도 없으면 인증 없이 기동한다(`auth_routes_disabled`).
+ID·시크릿 쌍 검증은 단위 테스트가 확인하고, 데이터베이스 URL 누락 시 거부와 비활성 기동은 자동 테스트 없이 아래 수동 확인으로만 확인했다.
+
+| 경로 | 동작 |
+| --- | --- |
+| `GET /auth/github/login` | 무작위 `state`를 짧은(10분) HttpOnly 쿠키로 두고 GitHub로 리다이렉트 |
+| `GET /auth/github/callback` | `state` 쿠키와 쿼리를 상수 시간 비교 → code 교환 → `/user` 조회 → 사용자 확정 → 기존 세션 폐기(실패하면 로그인 거부) → **항상 새 세션 발급** → 웹으로 리다이렉트 |
+| `GET /auth/session` | 쿠키의 세션이 유효하면 `{user_id}`, 아니면 401 |
+| `POST /auth/logout` | `Origin`이 `UNFOLDING_WEB_ORIGIN`과 정확히 같을 때만 세션 폐기, 아니면 403 |
+
+쿠키는 HttpOnly·SameSite=Lax이고 웹 origin이 https이면 Secure가 붙는다(콜백은 github.com에서 오는 최상위 GET이라 Lax로 충분하다).
+`state` 쿠키는 성공·state 불일치·GitHub 거절·잘못된 쿼리(중복 파라미터 포함)를 가리지 않고 콜백이 한 번 처리되면 만료시킨다. 응답은 `no-store`다.
+오류 응답과 로그에는 code·state·토큰·시크릿이 없다(콜백은 정적 라우트 이름만 기록).
+
+**[확인]** 2026-11-28 가짜 GitHub와 실제 DB로 9개 시나리오를 통합 테스트했다: 전체 로그인(쿠키 속성·사용자 생성·세션 조회),
+https origin에서 state·세션·로그아웃 쿠키 모두 Secure, 잘못된 state 4종이 GitHub를 호출하지 않음(호출 0회·세션 0개),
+중복 파라미터 쿼리의 API 오류 본문과 state 만료, 거절된 code의 401·state 만료·비에코,
+재로그인 시 옛 세션 무효·새 토큰·사용자 1명, 쿠키 없는 세션 조회 401, 다른 Origin·Origin 없음의 로그아웃 403과 상태 불변, 헬스·요청 ID 유지.
+**[확인]** 2026-11-28 수동 확인(자동 테스트 아님): 실제 프로세스를 가짜 시크릿으로 띄워 로그인 리다이렉트(실제 Client ID, 콜백 URL, 쿠키)·위조 콜백 400·세션 없는 조회 401·다른 Origin 로그아웃 403,
+로그 파일에서 시크릿·state·code 문자열 0건(`grep -c`), ID만 설정·데이터베이스 URL 없는 설정의 시작 거부와 메시지를 확인했다.
+**[미결정]** 기존 세션 폐기가 DB 오류로 실패하는 경로는 오류 주입 수단이 없어 테스트하지 않았다.
+
+**[미결정]** 실제 GitHub와의 왕복(승인 → 콜백 → 세션)은 아직 검증하지 않았다. client secret을 로컬 환경 변수로만 설정해 직접 확인해야 한다:
+
+```sh
+export UNFOLDING_DATABASE_URL=postgres://postgres@127.0.0.1:5432/unfolding
+export UNFOLDING_GITHUB_CLIENT_ID=<앱의 Client ID>
+export UNFOLDING_GITHUB_CLIENT_SECRET=<저장소 밖에서 관리하는 값>
+cargo run -p unfolding-adapters --example migrate && cargo run -p unfolding-app --locked
+# 브라우저에서 http://127.0.0.1:3001/auth/github/login
+```
+
+**[미결정]** 로그인 화면과 빈 대시보드는 웹 이슈에서 구현한다. CSRF는 `Origin` 검사와 SameSite=Lax 조합이며 이후 상태 변경 API도 같은 검사를 적용해야 한다.

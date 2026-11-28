@@ -2,7 +2,7 @@
 
 > **[확인]** 2026-11-28 제품·아키텍처·디자인 문서 9개와 프로젝트 Skill 3개를 대조했다.
 > 출처: 아래 문서·이슈. 검토는 설계 일관성 확인이며 구현·보안·사용성·운영 검증이 아니다.
-> **[미결정]** #17–#21 결정 기록과 공급자 정책 승인이 남아 있다. #16 혼합 방식은 채택했다.
+> **[미결정]** #18–#21 결정 기록과 공급자 정책 승인이 남아 있다. #16 혼합 방식·#17 GitHub App은 채택했다.
 
 ## 요구사항 추적
 
@@ -39,7 +39,7 @@
 | 이슈 | 필요한 답변/확인 |
 | --- | --- |
 | [#16](https://github.com/zaewc/unfolding/issues/16) | **[확인]** 2026-11-28 소유자 혼합 방식 채택; 체험 수치 상한은 #40에서 검증 |
-| [#17](https://github.com/zaewc/unfolding/issues/17) | GitHub App 우선 제안에 대한 선택 |
+| [#17](https://github.com/zaewc/unfolding/issues/17) | **[확인]** 2026-11-28 소유자 GitHub App 채택; 앱 등록·최소 권한 검증은 #30 |
 | [#18](https://github.com/zaewc/unfolding/issues/18) | 코드 발췌 보관 방식·기간·삭제/백업 기한 |
 | [#19](https://github.com/zaewc/unfolding/issues/19) | 디자인 방향·타이포·색 제안 승인/수정 |
 | [#20](https://github.com/zaewc/unfolding/issues/20) | 스택·모노레포·같은 바이너리 실행 모드 승인 |

@@ -133,7 +133,27 @@ def inputs(case: dict) -> tuple[dict, Path]:
     return golden, GOLDEN / golden["local"]
 
 
+def load_cases(directory: Path) -> tuple[dict[str, dict], set[str]]:
+    """Read case files one by one, so a broken file does not stop the others."""
+    cases, broken = {}, set()
+    for path in sorted(directory.glob("*.json")):
+        try:
+            case = read(path)
+            if not isinstance(case, dict):
+                raise ValueError("case must be a JSON object")
+            cases[path.stem] = case
+        except ERRORS as exc:
+            print(f"{path.stem}: FAIL invalid case or cassette: {exc}")
+            broken.add(path.stem)
+    return cases, broken
+
+
 def self_test(cases: dict[str, dict], thresholds: dict) -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, text in (("array", "[]"), ("cut", "{"), ("good", "{}")):
+            (Path(tmp) / f"{name}.json").write_text(text, encoding="utf-8")
+        assert load_cases(Path(tmp)) == ({"good": {}}, {"array", "cut"})
+
     for name, case in cases.items():
         golden, source = inputs(case)
         cassette = read(CASSETTES / "cassettes" / f"{name}.json")
@@ -188,18 +208,21 @@ def main() -> int:
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
     thresholds = load(GOLDEN / "thresholds.json")
-    cases = {p.stem: read(p) for p in sorted((CASSETTES / "cases").glob("*.json"))}
+    cases, broken = load_cases(CASSETTES / "cases")
     recorded = {p.stem for p in (CASSETTES / "cassettes").glob("*.json")}
     misnamed = [name for name, case in cases.items() if case.get("case_id") != name]
+    orphans = sorted(recorded - set(cases) - broken)
     # No cases, a cassette without its case, or a case_id unlike its file name must not pass.
-    if not cases or misnamed or recorded - set(cases):
-        print(f"FAIL no cases, misnamed {misnamed}, or cassettes without a case {sorted(recorded - set(cases))}")
+    if not cases or misnamed or orphans:
+        print(f"FAIL no cases, misnamed {misnamed}, or cassettes without a case {orphans}")
         return 1
     if args.self_test:
+        if broken:
+            return 1
         self_test(cases, thresholds)
         return 0
 
-    failed = False
+    failed = bool(broken)
     for name, case in cases.items():
         # One unreadable file must not stop the remaining cases.
         try:

@@ -47,7 +47,8 @@ pnpm dev
 
 **[제안]** 웹 개발 서버는 `http://127.0.0.1:3000`에서 확인한다. 외부 폰트·API 키·DB가 필요 없는 골격이다.
 새 의존성은 이슈 범위·대안·유지보수·라이선스·크기를 PR에서 검토한다.
-lockfile은 함께 갱신하고 CI의 앱 검사 도입은 #29에서 진행한다.
+lockfile은 함께 갱신한다. PR마다 `app` 워크플로가 Rust(fmt·clippy·test)와 웹(typecheck·build)을 고정 툴체인으로 검사한다.
+문서·에이전트 지침만 바뀐 PR은 [ci-changes.sh](../scripts/ci-changes.sh)로 무거운 단계만 건너뛰고 필수 체크는 항상 보고한다.
 
 ## #23 로컬 확인 — 2026-11-28
 

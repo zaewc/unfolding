@@ -18,3 +18,4 @@ Claim markers used in every document: **[확인]** verified (source, date) ·
 | [디자인 원칙](design/design-principles.md) | 주석 달린 원고 방향, 시각 계약, 외부 Skill 조사와 Anti-slop 검수 |
 | [정보 구조·화면 명세](design/information-architecture.md) | 화면별 정보·행동·상태, 두 학습 경로와 반응형·접근성 수락 기준 |
 | [제품 디자인 Skill](../.claude/skills/unfolding-product-design/SKILL.md) | 제품 UI·플로우·카피의 작업 절차와 조건별 검수표 |
+| [아키텍처 Skill](../.claude/skills/unfolding-architecture/SKILL.md) | 모듈·데이터·API·작업 변경의 경계·격리·불변 조건 검토 |

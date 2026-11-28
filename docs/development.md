@@ -104,7 +104,7 @@ CI는 `SQLX_OFFLINE=true`로 컴파일하고 `postgres:18.7-alpine` 서비스로
 ```sh
 export DATABASE_URL=postgres://postgres@127.0.0.1:5432/unfolding   # 로컬 PostgreSQL
 cargo test -p unfolding-adapters                                      # 마이그레이션·제약 테스트
-cargo run -p unfolding-adapters --example migrate                     # DATABASE_URL에 마이그레이션 적용
+cargo run -p unfolding-adapters --example migrate                     # 마이그레이션 적용 (UNFOLDING_DATABASE_URL, 없으면 DATABASE_URL)
 scripts/sqlx-prepare.sh                                               # 쿼리·스키마 변경 후 .sqlx/ 갱신
 ```
 

@@ -20,7 +20,8 @@
 
 **[확인]** [Next.js 설치 문서](https://nextjs.org/docs/app/getting-started/installation)는
 Node.js 최소 20.9를 명시한다. 현재 LTS를 선택했으며 시스템 기본 Node/Rust 버전은 변경하지 않았다.
-Rust 외부 crate는 아직 추가하지 않았다. Tailwind·Query·Axum·SQLx 등은 해당 구현 이슈에서 도입한다.
+Rust 공통 오류 응답에 Axum·Serde, 검사에 Tokio·serde_json을 추가했다.
+Tailwind·Query·SQLx와 HTTP 서버 실행은 해당 구현 이슈에서 도입한다.
 
 ## 구조
 

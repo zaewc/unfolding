@@ -43,7 +43,7 @@
 | [#16](https://github.com/zaewc/unfolding/issues/16) | **[확인]** 2026-11-28 소유자 혼합 방식 채택; 체험 수치 상한은 #40에서 검증 |
 | [#17](https://github.com/zaewc/unfolding/issues/17) | **[확인]** 2026-11-28 소유자 GitHub App 채택; 앱 등록·최소 권한 검증은 #30 |
 | [#18](https://github.com/zaewc/unfolding/issues/18) | **[확인]** 2026-11-28 소유자 A안 채택; 기간·삭제/백업 기한은 #101로 분리 |
-| [#19](https://github.com/zaewc/unfolding/issues/19) | **[확인]** 2026-11-28 소유자 주석 달린 원고·타이포·색·레이아웃 채택; 실제 화면 검수는 구현 후 |
+| [#19](https://github.com/zaewc/unfolding/issues/19) | **[확인]** 2026-11-28 소유자 주석 달린 원고·색·레이아웃 채택; 후속 요청 #109로 폰트는 로컬 SUIT·시스템 monospace로 변경 |
 | [#20](https://github.com/zaewc/unfolding/issues/20) | **[확인]** 2026-11-28 소유자 기본 스택·모노레포·API/worker 같은 바이너리 모드 채택; #23에서 검증 |
 | [#21](https://github.com/zaewc/unfolding/issues/21) | **[확인]** 2026-11-28 소유자 자유 Tutor MVP 제외 채택; 1회성 재설명은 별도 검토 후보 |
 | [#22](https://github.com/zaewc/unfolding/issues/22) | **[확인]** 미확인 시 고지 문구를 [보안 정책](architecture/security-and-privacy.md)에 정리; 실제 정책 확인·비공개 전송 승인은 남음 |

@@ -2,7 +2,7 @@
 
 > **[확인]** 2026-11-28 제품·아키텍처·디자인 문서 9개와 프로젝트 Skill 3개를 대조했다.
 > 출처: 아래 문서·이슈. 검토는 설계 일관성 확인이며 구현·보안·사용성·운영 검증이 아니다.
-> **[미결정]** #19–#21 결정 기록과 #99 공급자 정책·#101 보관 기한 승인이 남아 있다. #16–#18 방식은 채택했다.
+> **[미결정]** #19·#21 결정 기록과 #99 공급자 정책·#101 보관 기한 승인이 남아 있다. #16–#18·#20 방식은 채택했다.
 
 ## 요구사항 추적
 
@@ -27,7 +27,7 @@
 | 우선순위 | 발견 | 수정 |
 | --- | --- | --- |
 | P1 | 제출 멱등성만으로 새 attempt의 반복 XP 획득을 막지 못함 | 사용자·모듈·보상 종류와 승인 복습 회차의 유일성 규칙; 레슨 재생성으로 자격 초기화 금지 |
-| P2 | worker crate 후보가 [#26](https://github.com/zaewc/unfolding/issues/26)의 같은 바이너리 모드와 불일치 | API/worker 실행 모드·프로세스 분리를 명시, 별도 worker crate 후보 제거; #20 승인은 여전히 필요 |
+| P2 | worker crate 후보가 [#26](https://github.com/zaewc/unfolding/issues/26)의 같은 바이너리 모드와 불일치 | API/worker 실행 모드·프로세스 분리를 명시, 별도 worker crate 후보 제거; 이후 #20 소유자 승인 (2026-11-28) |
 | P2 | rubric 버전만 있고 Verified의 통과 기준 소유·버전이 모호함 | 필수 개념·통과 기준을 Assessment 버전에 고정하고 서버 판정; 변경은 새 버전 |
 | P2 | User의 외부 자격 소유 설명이 Integration 정의와 충돌 | User는 서비스 식별자, 외부 계정·자격 참조는 Integration 소유로 정리 |
 | P2 | Not Started를 시작 상태로 설명 | 미시작·학습 중·연습 완료·해당 버전 평가 통과로 정렬 |
@@ -42,7 +42,7 @@
 | [#17](https://github.com/zaewc/unfolding/issues/17) | **[확인]** 2026-11-28 소유자 GitHub App 채택; 앱 등록·최소 권한 검증은 #30 |
 | [#18](https://github.com/zaewc/unfolding/issues/18) | **[확인]** 2026-11-28 소유자 A안 채택; 기간·삭제/백업 기한은 #101로 분리 |
 | [#19](https://github.com/zaewc/unfolding/issues/19) | 디자인 방향·타이포·색 제안 승인/수정 |
-| [#20](https://github.com/zaewc/unfolding/issues/20) | 스택·모노레포·같은 바이너리 실행 모드 승인 |
+| [#20](https://github.com/zaewc/unfolding/issues/20) | **[확인]** 2026-11-28 소유자 기본 스택·모노레포·API/worker 같은 바이너리 모드 채택; #23에서 검증 |
 | [#21](https://github.com/zaewc/unfolding/issues/21) | 자유 Tutor의 MVP 포함 여부 |
 | [#22](https://github.com/zaewc/unfolding/issues/22) | **[확인]** 미확인 시 고지 문구를 [보안 정책](architecture/security-and-privacy.md)에 정리; 실제 정책 확인·비공개 전송 승인은 남음 |
 

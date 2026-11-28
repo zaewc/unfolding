@@ -11,3 +11,4 @@ Claim markers used in every document: **[확인]** verified (source, date) ·
 | [제품 요구사항](product/prd.md) | 대상 사용자, 핵심 루프, MVP 수락 기준, 지표와 승인 대기 항목 |
 | [사용자 플로우](product/user-flows.md) | 가입·분석·학습·평가·변경 반영의 정상 경로와 실패·복구 상태 |
 | [시스템 개요](architecture/system-overview.md) | 모듈·프로세스 경계, 기술 선택, 작업 계약과 오류·관측성 |
+| [도메인 모델](architecture/domain-model.md) | 엔티티 관계, 스냅샷·레슨 버전, 기능 정체성과 진척도 불변 조건 |

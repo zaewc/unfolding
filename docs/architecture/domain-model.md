@@ -1,0 +1,89 @@
+# 도메인 모델
+
+> **[제안]** 특정 커밋의 근거·학습 버전·평가 이력을 분리하는 논리 모델이다.
+> 범위: 엔티티 관계·생명주기·불변 조건. 실제 스키마·마이그레이션은 아니다.
+> **[미결정]** 보관 방식 #18과 자격 증명 #16은 관련 속성을 바꿀 수 있다.
+
+## 관계 개요
+
+```mermaid
+erDiagram
+    User ||--o{ ProjectMember : belongs
+    Project ||--o{ ProjectMember : authorizes
+    User ||--o{ Integration : connects
+    Integration ||--o{ Project : grants
+    Project ||--o{ AnalysisSnapshot : versions
+    AnalysisSnapshot ||--o{ CodeReference : anchors
+    Project ||--o{ Feature : identifies
+    Feature ||--o{ FeatureRevision : versions
+    AnalysisSnapshot ||--o{ FeatureRevision : records
+    Feature ||--o{ FeatureTechnology : uses
+    ProjectTechnology ||--o{ FeatureTechnology : supports
+    Project ||--o{ LearningModule : owns
+    LearningPath ||--o{ PathModule : contains
+    LearningModule ||--o{ PathModule : reused
+    LearningModule ||--o{ LessonVersion : teaches
+    AnalysisSnapshot ||--o{ LessonVersion : grounds
+    LessonVersion ||--o{ Assessment : checks
+    Assessment ||--o{ AssessmentAttempt : records
+    User ||--o{ AssessmentAttempt : answers
+    User ||--o{ LearningProgress : tracks
+    LearningModule ||--o{ LearningProgress : measures
+```
+
+**[제안]** 관계도는 주요 연결만 표현한다. 모든 프로젝트 종속 행에는 project ID를 두고
+복합 외래 키/서비스 검증으로 타 프로젝트 ID 혼합을 거부한다. 설치 접근은 서비스 멤버십과
+GitHub의 현재 사용자 접근 권한을 모두 만족해야 한다.
+
+## 엔티티와 책임
+
+| 엔티티 | 정체성·소유 범위 | 내용과 생명주기 |
+| --- | --- | --- |
+| User | 서비스 사용자 | 로그인 식별자; GitHub·DataGSM 자격은 Integration과 분리 |
+| Project·ProjectMember | 프로젝트·사용자 관계 | 안정 repo ID·선택 branch·owner·generation; MVP는 소유자만, 팀 초대 제외 |
+| Integration | 사용자/설치 연결 | provider·외부 ID·권한·상태·비밀 저장 참조; 토큰 평문 속성 없음 |
+| DevelopmentEvent | 공급자 delivery ID | 검증된 이벤트·수신 시각·대상 ref; 중복 키로 수신 처리; 코드 본문 영구 저장 제외 |
+| AnalysisSnapshot | project+target SHA+analyzer version+config hash | 생성 후 불변; 상태·실패 이력은 별도 작업 기록; 게시 포인터만 교체 |
+| CodeReference | snapshot+path+blob SHA+범위 | 심볼·줄/바이트 범위·근거 종류·제외/마스킹 정보; 발췌 저장은 #18 조건부 |
+| Feature·FeatureRevision | 프로젝트 내 안정 ID·스냅샷별 revision | 이름 변경과 정체성 분리; 후보 match와 사용자 판정 기록 |
+| ProjectTechnology | 프로젝트 내 정규화된 기술 ID | manifest 발견·실사용 근거를 구분; 버전은 스냅샷별 관찰값 |
+| FeatureTechnology | 기능·기술 연결 | snapshot/revision과 근거를 포함; 관계 변경은 과거 기록을 덮지 않음 |
+| LearningPath·PathModule | 프로젝트 내 feature/technology 경로 | 공통 모듈을 참조; 순서·선수 모듈은 순환 없이 관리 |
+| LearningModule | 프로젝트 내 개념의 안정 ID | 기능·기술 경로에서 재사용; 선수 지식·학습 목적 |
+| LessonVersion | module+content version | snapshot·reference·prompt/model 버전·내용 hash; draft/validated/published/stale/retired |
+| Assessment·AssessmentAttempt | 레슨 버전·사용자 시도 | 문항·rubric 버전, 답안·점수·피드백; attempt 중복 키·서버 판정 |
+| LearningProgress | user+module | 진행 상태·현재 버전·마지막 검증 버전·이해도 근거; 단순 퍼센트와 구분 |
+| LearningReview | user+module+대상 버전 | 복습 예정·시도·결과; 변경 영향과 시간 경과 사유 구분 |
+| AIUsage | 공급자 계정/서비스+call ID | 예약·미확정·확정·취소, 토큰·크레딧·job; 비밀·프롬프트 저장 없음 |
+| Job | 프로젝트/사용자 작업 | generation·lease/fencing·중복 키·시도·취소·다음 실행 시각 |
+
+**[제안]** Commit 후보는 별도 커밋 미러 테이블 대신 snapshot의 SHA와 이벤트의
+before/after 메타데이터로 시작한다. 정정은 사용자·대상 revision·원문 근거를 갖는
+annotation으로 기록한다. 사용자 주장을 검증된 CodeReference로 바꾸지 않는다.
+
+## 불변 조건
+
+**[제안]** 다음 조건은 구현에서 DB 제약과 도메인 검증으로 나눠 집행한다.
+
+1. snapshot의 코드 근거는 한 target SHA에 속한다. 다른 SHA의 범위를 조합해 한 사실로 게시하지 않는다.
+2. 게시된 LessonVersion과 Assessment는 변경하지 않는다. 수정은 새 버전이며 과거 시도는 원 버전에 남긴다.
+3. Feature 이름·경로가 변해도 자동으로 새 정체성을 만들지 않는다. 이동/심볼/근거 match가
+   모호하면 사용자 판정을 요청한다. 삭제는 retired 표시; split/merge는 계보를 남기고 진척도를 자동 복제하지 않는다.
+4. 같은 개념의 LearningModule을 두 경로에서 열어도 LearningProgress는 하나다.
+   선수 관계는 순환을 거부하고 끊긴 모듈을 필수 학습으로 추천하지 않는다.
+5. Verified는 특정 LessonVersion의 평가 증거를 가리킨다. 콘텐츠가 stale이면 과거 Verified
+   이력은 유지하고 최신 버전의 검증 필요를 별도 표시한다. 자동 통과·성취 초기화는 하지 않는다.
+6. 문항 답·서버 rubric은 제출 전 클라이언트에 보내지 않는다. 점수·XP·완료 기록은 중복 제출에 한 번만 반영한다.
+7. 분석 결과와 콘텐츠 갱신 상태를 분리한다. 스냅샷 성공만으로 레슨 게시를 완료 처리하지 않는다.
+8. 결과 publish는 현재 generation·lease·권한을 만족해야 한다. 삭제/해제 전 시작된 작업도 예외가 아니다.
+9. 캐시는 같은 project/권한 경계 안에서만 재사용한다. 같은 blob SHA만으로 사용자 간 콘텐츠를 공유하지 않는다.
+
+## 삭제와 보관
+
+**[제안]** Project는 active→suspended/disconnected→deleting→deleted로 관리한다.
+접근 차단·작업 취소가 먼저이며 코드·발췌·파생 콘텐츠·캐시·답안의 삭제 상태를 추적한다.
+보안 감사·사용량의 최소 메타데이터만 원문 없이 분리할 수 있다. 보관 기간은 정책 승인 후 정한다.
+삭제 tombstone을 복구·재시도 경로에도 적용해 과거 작업이 프로젝트를 부활시키지 못하게 한다.
+
+**[미결정]** #18은 CodeReference 발췌 저장 유무, #22는 외부 공급자 삭제·보관 범위,
+#16은 AIUsage의 계정 귀속을 확정한다. 이 논리 모델을 운영 스키마가 존재한다는 증거로 쓰지 않는다.

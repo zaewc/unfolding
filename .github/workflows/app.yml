@@ -21,6 +21,21 @@ jobs:
     name: rust
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18.7-alpine
+        env:
+          # Throwaway password for a per-run service container; not a secret.
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      # Queries compile from the committed .sqlx/ metadata; tests use the live
+      # service through DATABASE_URL (each #[sqlx::test] makes its own database).
+      SQLX_OFFLINE: "true"
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
     steps:
       - uses: actions/checkout@v4
         with:
@@ -53,6 +68,11 @@ jobs:
       - name: Test
         if: steps.changes.outputs.code == 'true'
         run: cargo test --workspace --locked
+      - name: SQLx metadata matches the migrated schema
+        if: steps.changes.outputs.code == 'true'
+        run: |
+          cargo run -p unfolding-adapters --example migrate --locked --quiet
+          scripts/sqlx-prepare.sh --check
       - name: Save cargo cache (main only)
         if: steps.changes.outputs.code == 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v4

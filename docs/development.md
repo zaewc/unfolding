@@ -86,3 +86,28 @@ curl http://127.0.0.1:3001/health
 헬스체크·404/405·요청 ID·설정·오류 계약 테스트 5개와 targeted Clippy를 통과했다.
 실제 프로세스의 HTTP·요청 ID·합성 민감 입력 로그 비노출·SIGTERM 정상 종료도 확인했다.
 이 골격은 아직 인증/프로젝트 API를 제공하지 않으며 `/health` 성공은 DB·AI 가용성을 뜻하지 않는다.
+
+## 데이터베이스 — #25
+
+**[확인]** 2026-11-28 [SQLx 0.9.1](https://crates.io/crates/sqlx/0.9.1)(MIT OR Apache-2.0, crates.io 최신 안정)과 PostgreSQL을 쓴다.
+테스트 런타임 tokio는 API와 같은 1.54.1을 dev-dependency로 쓴다.
+마이그레이션은 `crates/adapters/migrations/`에 두고 `unfolding_adapters::db::MIGRATOR`로 바이너리에 포함한다.
+최소 테이블은 `users`(서비스 로그인 식별자만)와 `sessions`(쿠키 토큰의 32바이트 해시만, 원문 미저장)다.
+**[제안]** `sessions`는 도메인 엔티티가 아닌 인증 인프라 테이블이며 [보안 문서](architecture/security-and-privacy.md)의 서버 세션 규칙을 따른다. 세션 발급·검증은 #28에서 구현한다.
+GitHub 계정·자격 증명 참조는 도메인 모델대로 Integration 이슈에서 추가한다.
+
+**[제안]** 테스트 DB 전략: `#[sqlx::test]`가 `DATABASE_URL` 서버에 테스트마다 새 DB를 만들고 마이그레이션을 적용한 뒤 지운다.
+쿼리는 컴파일 타임 검사 매크로를 쓰고, DB 없이 빌드하도록 `.sqlx/` 메타데이터를 커밋한다.
+CI는 `SQLX_OFFLINE=true`로 컴파일하고 `postgres:18.7-alpine` 서비스로 테스트한 뒤
+서비스와 같은 `db::migrate` 경로(예제 `migrate`)로 마이그레이션을 적용하고 [sqlx-prepare.sh](../scripts/sqlx-prepare.sh) `--check`로 메타데이터가 스키마와 맞는지 확인한다(sqlx-cli 불필요).
+
+```sh
+export DATABASE_URL=postgres://postgres@127.0.0.1:5432/unfolding   # 로컬 PostgreSQL
+cargo test -p unfolding-adapters                                      # 마이그레이션·제약 테스트
+cargo run -p unfolding-adapters --example migrate                     # DATABASE_URL에 마이그레이션 적용
+scripts/sqlx-prepare.sh                                               # 쿼리·스키마 변경 후 .sqlx/ 갱신
+```
+
+**[확인]** 2026-11-28 로컬 PostgreSQL 15에서 예제 `migrate`의 적용·재실행, 마이그레이션·토큰 해시 유일성·크기·만료 제약·사용자 삭제 시 세션 삭제 테스트 4개,
+DB 없는 오프라인 clippy, 메타데이터 `--check`(오래된 파일 주입 시 실패 포함)를 통과했다.
+**[미결정]** 운영 DB 버전·TLS 연결(현재 TLS 기능 미포함)·API 기동 시 마이그레이션 실행 방식은 배포·#26/#28에서 정한다.

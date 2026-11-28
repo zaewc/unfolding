@@ -2,7 +2,7 @@
 
 > **[제안]** 저장소 접근·외부 코드 전송·파생 콘텐츠·삭제를 같은 권한 경계로 다룬다.
 > 범위: 위협 모델과 검증할 통제. 실제 보안 구현·법률 검토·운영 보증은 아니다.
-> **[미결정]** #17 GitHub 방식, #18 소스 보관과 공급자 정책 승인이 남아 있다.
+> **[확인]** 2026-11-28 소유자가 #17 GitHub App을 채택했다. #18 보관 방식 기록과 공급자 정책 승인은 남아 있다.
 > **[확인]** #22의 정책 미확인 시 고지 문구를 아래에 기록했다. 비공개 코드 전송 승인은 아니다.
 
 ## 위협과 신뢰 경계
@@ -26,8 +26,11 @@
 [OAuth scope 문서](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps)의
 `repo`는 비공개 저장소를 포함한 읽기/쓰기를 부여한다.
 
-**[제안]** #17 권장안은 GitHub App의 Contents: read·Metadata: read와 필요한
-push/installation/installation_repositories 이벤트다. 추가 권한은 기능 이슈별 근거로 검토한다.
+**[확인]** 2026-11-28 소유자는 [#17](https://github.com/zaewc/unfolding/issues/17)의
+GitHub App 방식을 채택했다. 저장소 연결은 선택 저장소의 Contents: read·Metadata: read와
+push/installation/installation_repositories 이벤트를 기준으로 한다. 앱 등록·권한 동작은 아직 검증하지 않았다.
+
+**[제안]** 추가 권한은 기능 이슈별 근거로 검토한다. OAuth App의 광범위한 repo scope는 요청하지 않는다.
 서비스 로그인·사용자 GitHub 권한·설치 권한을 구분한다. 설치 토큰을 읽을 수 있다는 사실만으로
 그 설치의 모든 저장소를 모든 서비스 사용자에게 노출하지 않는다. 조직 설치와 사용자 접근의 교집합을 확인한다.
 

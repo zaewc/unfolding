@@ -2018,6 +2018,7 @@ dependencies = [
  "sha2",
  "sqlx",
  "tokio",
+ "unfolding-domain",
 ]
 
 [[package]]

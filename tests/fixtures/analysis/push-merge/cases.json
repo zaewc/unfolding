@@ -1,0 +1,109 @@
+{
+  "contract_version": "push-merge-v1",
+  "config": {
+    "debounce_ms": 30000,
+    "pipeline_version_current": "analysis-pipeline-2"
+  },
+  "note": "합성 사례. 시간은 수신 시각(ms)이고 SHA는 테스트용 40자 문자열이다. debounce_ms 30000은 [제안] 값이다.",
+  "cases": [
+    {
+      "id": "burst-same-branch-merges",
+      "input": {
+        "pipeline_version": "analysis-pipeline-2",
+        "events": [
+          {"project": "p1", "branch": "main", "sha": "1111111111111111111111111111111111111111", "received_at_ms": 0},
+          {"project": "p1", "branch": "main", "sha": "2222222222222222222222222222222222222222", "received_at_ms": 5000},
+          {"project": "p1", "branch": "main", "sha": "3333333333333333333333333333333333333333", "received_at_ms": 12000}
+        ]
+      },
+      "expected": {
+        "jobs": [
+          {"project": "p1", "branch": "main", "sha": "3333333333333333333333333333333333333333", "merged_event_count": 3, "idempotency_key": "p1|3333333333333333333333333333333333333333|analysis-pipeline-2"}
+        ],
+        "superseded_shas": ["1111111111111111111111111111111111111111", "2222222222222222222222222222222222222222"]
+      }
+    },
+    {
+      "id": "pushes-beyond-debounce-stay-separate",
+      "input": {
+        "pipeline_version": "analysis-pipeline-2",
+        "events": [
+          {"project": "p1", "branch": "main", "sha": "1111111111111111111111111111111111111111", "received_at_ms": 0},
+          {"project": "p1", "branch": "main", "sha": "2222222222222222222222222222222222222222", "received_at_ms": 45000}
+        ]
+      },
+      "expected": {
+        "jobs": [
+          {"project": "p1", "branch": "main", "sha": "1111111111111111111111111111111111111111", "merged_event_count": 1, "idempotency_key": "p1|1111111111111111111111111111111111111111|analysis-pipeline-2"},
+          {"project": "p1", "branch": "main", "sha": "2222222222222222222222222222222222222222", "merged_event_count": 1, "idempotency_key": "p1|2222222222222222222222222222222222222222|analysis-pipeline-2"}
+        ],
+        "superseded_shas": []
+      }
+    },
+    {
+      "id": "different-branches-not-merged",
+      "input": {
+        "pipeline_version": "analysis-pipeline-2",
+        "events": [
+          {"project": "p1", "branch": "main", "sha": "1111111111111111111111111111111111111111", "received_at_ms": 0},
+          {"project": "p1", "branch": "feature/search", "sha": "4444444444444444444444444444444444444444", "received_at_ms": 1000}
+        ]
+      },
+      "expected": {
+        "jobs": [
+          {"project": "p1", "branch": "main", "sha": "1111111111111111111111111111111111111111", "merged_event_count": 1, "idempotency_key": "p1|1111111111111111111111111111111111111111|analysis-pipeline-2"},
+          {"project": "p1", "branch": "feature/search", "sha": "4444444444444444444444444444444444444444", "merged_event_count": 1, "idempotency_key": "p1|4444444444444444444444444444444444444444|analysis-pipeline-2"}
+        ],
+        "superseded_shas": []
+      }
+    },
+    {
+      "id": "duplicate-delivery-idempotent",
+      "input": {
+        "pipeline_version": "analysis-pipeline-2",
+        "events": [
+          {"project": "p1", "branch": "main", "sha": "1111111111111111111111111111111111111111", "received_at_ms": 0},
+          {"project": "p1", "branch": "main", "sha": "1111111111111111111111111111111111111111", "received_at_ms": 2000}
+        ]
+      },
+      "expected": {
+        "jobs": [
+          {"project": "p1", "branch": "main", "sha": "1111111111111111111111111111111111111111", "merged_event_count": 2, "idempotency_key": "p1|1111111111111111111111111111111111111111|analysis-pipeline-2"}
+        ],
+        "superseded_shas": []
+      }
+    },
+    {
+      "id": "force-push-in-window-keeps-latest",
+      "input": {
+        "pipeline_version": "analysis-pipeline-2",
+        "events": [
+          {"project": "p1", "branch": "main", "sha": "1111111111111111111111111111111111111111", "received_at_ms": 0},
+          {"project": "p1", "branch": "main", "sha": "5555555555555555555555555555555555555555", "received_at_ms": 3000}
+        ]
+      },
+      "expected": {
+        "jobs": [
+          {"project": "p1", "branch": "main", "sha": "5555555555555555555555555555555555555555", "merged_event_count": 2, "idempotency_key": "p1|5555555555555555555555555555555555555555|analysis-pipeline-2"}
+        ],
+        "superseded_shas": ["1111111111111111111111111111111111111111"]
+      }
+    },
+    {
+      "id": "same-sha-new-pipeline-is-new-job",
+      "input": {
+        "pipeline_version": "analysis-pipeline-3",
+        "events": [
+          {"project": "p1", "branch": "main", "sha": "1111111111111111111111111111111111111111", "received_at_ms": 0}
+        ],
+        "existing_job_keys": ["p1|1111111111111111111111111111111111111111|analysis-pipeline-2"]
+      },
+      "expected": {
+        "jobs": [
+          {"project": "p1", "branch": "main", "sha": "1111111111111111111111111111111111111111", "merged_event_count": 1, "idempotency_key": "p1|1111111111111111111111111111111111111111|analysis-pipeline-3"}
+        ],
+        "superseded_shas": []
+      }
+    }
+  ]
+}

@@ -1,0 +1,193 @@
+{
+  "contract_version": "impact-set-v1",
+  "config": {
+    "project_wide_patterns": ["package.json", "tsconfig*.json", "Cargo.toml", "Cargo.lock"]
+  },
+  "note": "합성 사례. graph.edges는 'from이 to를 import한다'는 뜻이다. 역의존은 이 edges에서 계산한다. project_wide_patterns는 [제안] 값이다.",
+  "cases": [
+    {
+      "id": "leaf-change",
+      "input": {
+        "graph": {
+          "modules": ["src/a/leaf.ts", "src/b/other.ts"],
+          "edges": [],
+          "unsupported": []
+        },
+        "references": [
+          {"kind": "feature", "id": "feature-leaf", "modules": ["src/a/leaf.ts"]}
+        ],
+        "changed": [{"path": "src/a/leaf.ts", "change": "modified"}]
+      },
+      "expected": {
+        "project_wide": false,
+        "impacted_modules": [{"path": "src/a/leaf.ts", "reason": "changed"}],
+        "features": ["feature-leaf"],
+        "technologies": [],
+        "lessons": [],
+        "partial": false
+      }
+    },
+    {
+      "id": "common-module-change",
+      "input": {
+        "graph": {
+          "modules": ["src/utils/format.ts", "src/a.ts", "src/b.ts", "src/c.ts"],
+          "edges": [
+            {"from": "src/a.ts", "to": "src/utils/format.ts"},
+            {"from": "src/b.ts", "to": "src/a.ts"},
+            {"from": "src/c.ts", "to": "src/utils/format.ts"}
+          ],
+          "unsupported": []
+        },
+        "references": [
+          {"kind": "feature", "id": "feature-x", "modules": ["src/b.ts"]},
+          {"kind": "lesson", "id": "lesson-format", "modules": ["src/c.ts"]},
+          {"kind": "technology", "id": "tech-date", "modules": ["src/utils/format.ts"]}
+        ],
+        "changed": [{"path": "src/utils/format.ts", "change": "modified"}]
+      },
+      "expected": {
+        "project_wide": false,
+        "impacted_modules": [
+          {"path": "src/utils/format.ts", "reason": "changed"},
+          {"path": "src/a.ts", "reason": "imports_changed"},
+          {"path": "src/c.ts", "reason": "imports_changed"},
+          {"path": "src/b.ts", "reason": "transitive_import"}
+        ],
+        "features": ["feature-x"],
+        "technologies": ["tech-date"],
+        "lessons": ["lesson-format"],
+        "partial": false
+      }
+    },
+    {
+      "id": "cycle-terminates",
+      "input": {
+        "graph": {
+          "modules": ["src/x.ts", "src/y.ts"],
+          "edges": [
+            {"from": "src/x.ts", "to": "src/y.ts"},
+            {"from": "src/y.ts", "to": "src/x.ts"}
+          ],
+          "unsupported": []
+        },
+        "references": [
+          {"kind": "feature", "id": "feature-cycle", "modules": ["src/y.ts"]}
+        ],
+        "changed": [{"path": "src/x.ts", "change": "modified"}]
+      },
+      "expected": {
+        "project_wide": false,
+        "impacted_modules": [
+          {"path": "src/x.ts", "reason": "changed"},
+          {"path": "src/y.ts", "reason": "imports_changed"}
+        ],
+        "features": ["feature-cycle"],
+        "technologies": [],
+        "lessons": [],
+        "partial": false
+      }
+    },
+    {
+      "id": "deleted-file-breaks-importers",
+      "input": {
+        "graph": {
+          "modules": ["src/user.ts"],
+          "edges": [
+            {"from": "src/user.ts", "to": "src/old.ts"}
+          ],
+          "unsupported": []
+        },
+        "references": [
+          {"kind": "feature", "id": "feature-user", "modules": ["src/user.ts"]}
+        ],
+        "changed": [{"path": "src/old.ts", "change": "deleted"}]
+      },
+      "expected": {
+        "project_wide": false,
+        "impacted_modules": [
+          {"path": "src/user.ts", "reason": "import_target_deleted"}
+        ],
+        "deleted": ["src/old.ts"],
+        "features": ["feature-user"],
+        "technologies": [],
+        "lessons": [],
+        "partial": false
+      }
+    },
+    {
+      "id": "unresolved-dynamic-import-is-partial",
+      "input": {
+        "graph": {
+          "modules": ["src/util.ts", "src/dyn.ts"],
+          "edges": [],
+          "unsupported": [
+            {"from": "src/dyn.ts", "reason": "dynamic_import_unresolved"}
+          ]
+        },
+        "references": [
+          {"kind": "feature", "id": "feature-dyn", "modules": ["src/dyn.ts"]}
+        ],
+        "changed": [{"path": "src/util.ts", "change": "modified"}]
+      },
+      "expected": {
+        "project_wide": false,
+        "impacted_modules": [
+          {"path": "src/util.ts", "reason": "changed"},
+          {"path": "src/dyn.ts", "reason": "possibly_impacted_unresolved"}
+        ],
+        "features": [],
+        "technologies": [],
+        "lessons": [],
+        "partial": true
+      }
+    },
+    {
+      "id": "project-wide-manifest-change",
+      "input": {
+        "graph": {
+          "modules": ["src/a.ts", "src/b.ts"],
+          "edges": [{"from": "src/b.ts", "to": "src/a.ts"}],
+          "unsupported": []
+        },
+        "references": [
+          {"kind": "feature", "id": "feature-a", "modules": ["src/a.ts"]}
+        ],
+        "changed": [{"path": "package.json", "change": "modified"}]
+      },
+      "expected": {
+        "project_wide": true,
+        "impacted_modules": [
+          {"path": "src/a.ts", "reason": "project_wide"},
+          {"path": "src/b.ts", "reason": "project_wide"}
+        ],
+        "features": ["feature-a"],
+        "technologies": [],
+        "lessons": [],
+        "partial": false
+      }
+    },
+    {
+      "id": "unreferenced-module-has-no-learning-impact",
+      "input": {
+        "graph": {
+          "modules": ["src/internal.ts"],
+          "edges": [],
+          "unsupported": []
+        },
+        "references": [],
+        "changed": [{"path": "src/internal.ts", "change": "modified"}]
+      },
+      "expected": {
+        "project_wide": false,
+        "impacted_modules": [
+          {"path": "src/internal.ts", "reason": "changed"}
+        ],
+        "features": [],
+        "technologies": [],
+        "lessons": [],
+        "partial": false
+      }
+    }
+  ]
+}

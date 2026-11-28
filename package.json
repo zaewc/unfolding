@@ -9,6 +9,7 @@
     "dev": "pnpm --filter @unfolding/web dev",
     "build:web": "pnpm --filter @unfolding/web build",
     "build:rust": "cargo build --workspace --locked",
-    "typecheck": "pnpm --filter @unfolding/web typecheck"
+    "typecheck": "pnpm --filter @unfolding/web typecheck",
+    "test:web": "pnpm --filter @unfolding/web test"
   }
 }

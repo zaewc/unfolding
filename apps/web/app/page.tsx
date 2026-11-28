@@ -1,9 +1,26 @@
-export default function Home() {
-  return (
-    <main>
-      <p className="wordmark">unfolding</p>
-      <h1>학습 환경을 준비하고 있습니다.</h1>
-      <p>저장소 연결과 학습 기능은 아직 준비 중입니다.</p>
-    </main>
-  );
+import { cookies } from "next/headers";
+import { readSession, SESSION_COOKIE } from "../lib/api";
+import { Dashboard, type Notice, SignIn, Unavailable } from "./screens";
+
+function readNotice(value: string | string[] | undefined): Notice {
+  return value === "logout-failed" || value === "logout-refused" ? value : null;
+}
+
+export default async function Home({
+  searchParams,
+}: {
+  searchParams: Promise<{ notice?: string | string[] }>;
+}) {
+  const jar = await cookies();
+  const session = await readSession(jar.get(SESSION_COOKIE)?.value);
+  switch (session.kind) {
+    case "signed-in": {
+      const { notice } = await searchParams;
+      return <Dashboard login={session.login} notice={readNotice(notice)} />;
+    }
+    case "signed-out":
+      return <SignIn />;
+    case "unavailable":
+      return <Unavailable />;
+  }
 }

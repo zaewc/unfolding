@@ -121,6 +121,9 @@ jobs:
       - name: Typecheck
         if: steps.changes.outputs.code == 'true'
         run: pnpm typecheck
+      - name: Test
+        if: steps.changes.outputs.code == 'true'
+        run: pnpm test:web
       - name: Build
         if: steps.changes.outputs.code == 'true'
         run: pnpm build:web

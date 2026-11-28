@@ -1,0 +1,112 @@
+name: app
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  NEXT_TELEMETRY_DISABLED: "1"
+
+jobs:
+  rust:
+    name: rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: changes
+        env:
+          EVENT: ${{ github.event_name }}
+        run: scripts/ci-changes.sh
+      - name: Install pinned toolchain (rust-toolchain.toml)
+        if: steps.changes.outputs.code == 'true'
+        run: rustup toolchain install
+      - name: Restore cargo cache
+        if: steps.changes.outputs.code == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+      - name: Format
+        if: steps.changes.outputs.code == 'true'
+        run: cargo fmt --all --check
+      - name: Clippy
+        if: steps.changes.outputs.code == 'true'
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Test
+        if: steps.changes.outputs.code == 'true'
+        run: cargo test --workspace --locked
+      - name: Save cargo cache (main only)
+        if: steps.changes.outputs.code == 'true' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+
+  web:
+    name: web
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: changes
+        env:
+          EVENT: ${{ github.event_name }}
+        run: scripts/ci-changes.sh
+      - name: Set up Node (.nvmrc)
+        if: steps.changes.outputs.code == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Install pnpm (packageManager)
+        if: steps.changes.outputs.code == 'true'
+        run: |
+          version=$(node -p "require('./package.json').packageManager.split('@')[1]")
+          npm install --global "pnpm@${version}"
+          echo "STORE=$(pnpm store path --silent)" >>"$GITHUB_ENV"
+      - name: Restore pnpm store
+        if: steps.changes.outputs.code == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.STORE }}
+          key: pnpm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: pnpm-${{ runner.os }}-
+      - name: Install
+        if: steps.changes.outputs.code == 'true'
+        run: pnpm install --frozen-lockfile
+      - name: Typecheck
+        if: steps.changes.outputs.code == 'true'
+        run: pnpm typecheck
+      - name: Build
+        if: steps.changes.outputs.code == 'true'
+        run: pnpm build:web
+      - name: Save pnpm store (main only)
+        if: steps.changes.outputs.code == 'true' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.STORE }}
+          key: pnpm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}

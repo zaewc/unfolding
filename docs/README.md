@@ -20,3 +20,4 @@ Claim markers used in every document: **[확인]** verified (source, date) ·
 | [제품 디자인 Skill](../.claude/skills/unfolding-product-design/SKILL.md) | 제품 UI·플로우·카피의 작업 절차와 조건별 검수표 |
 | [아키텍처 Skill](../.claude/skills/unfolding-architecture/SKILL.md) | 모듈·데이터·API·작업 변경의 경계·격리·불변 조건 검토 |
 | [AI 분석 Skill](../.claude/skills/unfolding-ai-analysis/SKILL.md) | 프롬프트 계약·근거·공급자 호출·비용·주입 방어의 작업 절차 |
+| [M0 교차 검토](planning-review.md) | 요구사항 추적, 설계 불일치 수정, 남은 결정과 검증 범위 |

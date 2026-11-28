@@ -27,7 +27,8 @@
 
 ## 프로세스와 작업 계약
 
-**[제안]** API는 인증·인가·입력 검증 후 작업 생성까지 응답한다. 긴 분석은 워커가 수행하고
+**[제안]** 이슈 #26에 맞춰 API/worker는 같은 바이너리의 실행 모드로 시작하고 실행
+프로세스만 분리한다. API는 인증·인가·입력 검증 후 작업 생성까지 응답한다. 긴 분석은 워커가 수행하고
 프론트는 조회/구독으로 단계 상태를 받는다. MVP에는 별도 마이크로서비스나 메시지 브로커를 추가하지 않는다.
 
 **[제안]** PostgreSQL 작업 테이블에 job ID·tenant/project·kind·입력 SHA·generation·
@@ -54,7 +55,7 @@ target SHA를 다시 검사한다. 중복 실행이 생겨도 산출물·평가�
 | Redis MVP 제외 | 공유 DB 큐로 초기 운영 단순화 | 처리량·전역 잠금 요구 증가 시 재검토 | 부하 증거가 생길 때 별도 결정 |
 | Docker·Serde·tracing·utoipa | 배포·직렬화·관측·계약 후보 | 필수 구성으로 미리 설치하지 않음 | 해당 구현 이슈에서 필요성·대안·라이선스 검토 |
 
-**[제안]** 저장소 후보: `apps/web`, `crates/api`, `crates/worker`, `crates/domain`,
+**[제안]** 저장소 후보: `apps/web`, `crates/app`(API/worker 실행 모드), `crates/domain`,
 `crates/adapters`, `contracts`. 빈 디렉터리나 프레임워크는 M0에서 만들지 않는다.
 API 계약에서 클라이언트 타입을 생성하는 방안을 검토하고 Rust/TS 모델 수동 복제는 최소화한다.
 

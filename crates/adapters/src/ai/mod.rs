@@ -2,6 +2,8 @@
 //! `reasoning_content` is never read, and provider error text, which may
 //! echo the request, never leaves this module.
 
+pub mod ledger;
+
 use std::fmt;
 
 use reqwest::{Client, StatusCode};

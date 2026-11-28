@@ -2,5 +2,6 @@
 
 pub mod db;
 pub mod github_oauth;
+pub mod identities;
 pub mod jobs;
 pub mod sessions;

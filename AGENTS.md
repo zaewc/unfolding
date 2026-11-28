@@ -10,9 +10,9 @@ it with code evidence, builds feature- and technology-based learning paths, teac
 in 3–10 minute lessons, verifies understanding, and updates lessons when the code
 changes. "Your code is your curriculum."
 
-**Status: planning.** No application code yet. Product code starts only from an
-issue in milestone M1 or later, after the blocking `type:decision` issues are
-answered by the owner.
+**Status: M1 foundation.** Empty Next.js and Rust apps are in place; product
+features start only from an M1-or-later issue. Owner decisions #16–#21 are answered.
+Real-data retention and private-code transfer remain gated by #101 and #99.
 
 ## Where things are
 

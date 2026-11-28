@@ -7,8 +7,9 @@ GitHub 저장소를 연결하면 실제 코드를 근거로 프로젝트의 기�
 
 ## 현재 상태
 
-기획·설계 단계입니다. 아직 서비스 코드는 없습니다.
+M1 기반 작업 중입니다. 빈 Next.js·Rust 앱과 고정 툴체인을 준비했으며 서비스 기능은 아직 없습니다.
 
 - 설계 문서: [docs/README.md](docs/README.md)
+- 개발 환경·실행: [docs/development.md](docs/development.md)
 - 로드맵과 작업: GitHub [Milestones](https://github.com/zaewc/unfolding/milestones)와 [Issues](https://github.com/zaewc/unfolding/issues)
 - AI 코딩 에이전트 작업 규칙: [AGENTS.md](AGENTS.md)

@@ -1,0 +1,14 @@
+{
+  "name": "unfolding",
+  "private": true,
+  "packageManager": "pnpm@12.23.0",
+  "engines": {
+    "node": "26.13.1"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @unfolding/web dev",
+    "build:web": "pnpm --filter @unfolding/web build",
+    "build:rust": "cargo build --workspace --locked",
+    "typecheck": "pnpm --filter @unfolding/web typecheck"
+  }
+}

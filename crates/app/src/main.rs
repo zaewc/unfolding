@@ -1,8 +1,11 @@
 use tracing_subscriber::{Layer, layer::SubscriberExt, util::SubscriberInitExt};
-use unfolding_app::{config::Config, http::router};
+use unfolding_app::{config::Config, http::router, worker};
+
+const USAGE: &str = "usage: unfolding-app [api|worker]";
 
 #[tokio::main(worker_threads = 2)]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mode = std::env::args().nth(1);
     let config = Config::from_env()?;
     tracing_subscriber::registry()
         .with(
@@ -15,11 +18,38 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ),
         )
         .try_init()?;
+    match mode.as_deref() {
+        None | Some("api") => serve_api(config).await,
+        Some("worker") => run_worker(config).await,
+        Some(_) => Err(USAGE.into()),
+    }
+}
+
+async fn serve_api(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind(config.bind).await?;
     tracing::info!(address = %listener.local_addr()?, "api_listening");
     axum::serve(listener, router())
         .with_graceful_shutdown(shutdown())
         .await?;
+    Ok(())
+}
+
+/// Migrations are applied by the deploy step, never implicitly here.
+async fn run_worker(config: Config) -> Result<(), Box<dyn std::error::Error>> {
+    let url = config
+        .database_url
+        .ok_or("UNFOLDING_DATABASE_URL is required in worker mode")?;
+    let pool = unfolding_adapters::db::connect(url.expose(), Default::default())
+        .await
+        .map_err(|_| "could not connect to the database (UNFOLDING_DATABASE_URL)")?;
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    tokio::spawn(async move {
+        shutdown().await;
+        let _ = stop.send(true);
+    });
+    // Job kinds register here as their issues land (analysis, lessons, ...).
+    let registry = worker::Registry::default();
+    worker::run(pool, registry, worker::Settings::default(), stopped).await;
     Ok(())
 }
 
@@ -39,5 +69,5 @@ async fn shutdown() {
     #[cfg(not(unix))]
     let terminate = std::future::pending::<()>();
     tokio::select! { _ = interrupt => {}, _ = terminate => {} }
-    tracing::info!("api_shutdown");
+    tracing::info!("shutdown_signal");
 }

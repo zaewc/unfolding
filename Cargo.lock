@@ -1457,10 +1457,12 @@ dependencies = [
  "axum",
  "serde",
  "serde_json",
+ "sqlx",
  "tokio",
  "tower",
  "tracing",
  "tracing-subscriber",
+ "unfolding-adapters",
  "uuid",
 ]
 

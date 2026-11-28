@@ -7,7 +7,9 @@
 use std::time::Duration;
 
 use sqlx::migrate::Migrator;
-use sqlx::postgres::{PgPool, PgPoolOptions};
+use sqlx::postgres::PgPoolOptions;
+
+pub use sqlx::postgres::PgPool;
 
 /// Migrations embedded from `crates/adapters/migrations` at compile time.
 pub static MIGRATOR: Migrator = sqlx::migrate!();

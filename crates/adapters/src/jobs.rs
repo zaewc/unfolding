@@ -224,3 +224,16 @@ pub async fn reap_expired(pool: &PgPool) -> Result<u64, sqlx::Error> {
     .await?;
     Ok(reaped.rows_affected())
 }
+
+/// Finishes a running job whose cancellation was requested, if `fence` still owns it.
+pub async fn acknowledge_cancel(pool: &PgPool, id: Uuid, fence: i64) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query!(
+        r#"UPDATE jobs SET state = 'cancelled', lease_until = NULL, finished_at = now(), updated_at = now()
+           WHERE id = $1 AND fence = $2 AND state = 'running' AND cancel_requested"#,
+        id,
+        fence,
+    )
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}

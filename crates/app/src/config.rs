@@ -5,6 +5,23 @@ use tracing::level_filters::LevelFilter;
 pub struct Config {
     pub bind: SocketAddr,
     pub log_level: LevelFilter,
+    /// Required by worker mode; the API does not use the database yet.
+    pub database_url: Option<DatabaseUrl>,
+}
+
+/// A connection string that may embed a password; `Debug` never prints it.
+pub struct DatabaseUrl(String);
+
+impl DatabaseUrl {
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for DatabaseUrl {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DatabaseUrl(<redacted>)")
+    }
 }
 
 impl Config {
@@ -31,6 +48,11 @@ impl Config {
             log_level: value(&lookup, "UNFOLDING_LOG_LEVEL", "info")?
                 .parse()
                 .map_err(|_| "UNFOLDING_LOG_LEVEL must be off/error/warn/info/debug/trace")?,
+            database_url: match lookup("UNFOLDING_DATABASE_URL") {
+                Ok(url) if !url.is_empty() => Some(DatabaseUrl(url)),
+                Ok(_) | Err(VarError::NotPresent) => None,
+                Err(_) => return Err("UNFOLDING_DATABASE_URL must be valid Unicode".into()),
+            },
         })
     }
 }
@@ -54,6 +76,26 @@ mod tests {
         .unwrap();
         assert_eq!(config.bind.to_string(), "[::1]:4000");
         assert_eq!(config.log_level, LevelFilter::DEBUG);
+    }
+
+    #[test]
+    fn database_url_is_optional_and_never_debug_printed() {
+        assert!(
+            Config::from_lookup(|_| Err(VarError::NotPresent))
+                .unwrap()
+                .database_url
+                .is_none()
+        );
+        let config = Config::from_lookup(|key| match key {
+            "UNFOLDING_DATABASE_URL" => Ok("postgres://user:hunter2@db/app".into()),
+            _ => Err(VarError::NotPresent),
+        })
+        .unwrap();
+        assert_eq!(
+            config.database_url.as_ref().unwrap().expose(),
+            "postgres://user:hunter2@db/app"
+        );
+        assert!(!format!("{config:?}").contains("hunter2"));
     }
 
     #[test]

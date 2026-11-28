@@ -1,0 +1,27 @@
+reviews:
+  language: ko-KR
+  profile: "chill"
+  high_level_summary: false
+  poem: false
+  review_status: false
+  path_instructions:
+    - path: "docs/**/*.md"
+      instructions: |
+        Report only actionable problems: a claim about an external API, version,
+        limit or price stated as fact without a [확인] marker and source; a
+        contradiction with another document in docs/; an entity or term that
+        differs from docs/architecture/domain-model.md; a security or privacy
+        gap. Do not comment on wording, tone or formatting.
+    - path: ".claude/hooks/**"
+      instructions: |
+        Look for rules that can be bypassed by simple rewording, false blocks on
+        ordinary commands, and paths where the hook fails closed on its own error
+        (it must fail open; CI is the boundary). Report concrete cases only.
+    - path: ".github/workflows/**"
+      instructions: |
+        Check least-privilege permissions, event data interpolated into run:,
+        and checks that could pass without testing anything. Concrete risks only.
+    - path: ".claude/skills/**"
+      instructions: |
+        Check that each step is actionable and that the skill does not duplicate
+        content already in docs/. Report only missing or contradictory steps.

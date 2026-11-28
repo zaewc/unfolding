@@ -15,7 +15,8 @@ Read that section rather than copying numeric limits here.
 - Bound repair calls and retries; distinguish authentication, quota, concurrency,
   validation, upstream failure and ambiguous timeout outcomes.
 - Do not move a user's request to a different billing account without consent.
-- Enforce current source-transfer/retention policy; #22 remains an owner gate.
+- Enforce source-transfer/retention policy; #99 and #101 remain owner gates.
+  The unverified-policy notice from #22 does not authorize private-code transfer.
 - Do not infer embedding or speech contracts from chat compatibility.
 
 Report the source/check date, actual calls made, measurements and unknowns.

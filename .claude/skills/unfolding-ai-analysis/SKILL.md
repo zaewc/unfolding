@@ -6,7 +6,7 @@ description: Designs or reviews unfolding prompts, repository-analysis stages an
 # Unfolding AI analysis
 
 1. Read the issue and index; load only the affected analysis/AI/security sections.
-   Check credential choice #16, Tutor scope #21 and provider policy #22.
+   Check decisions #16 and #21; unresolved provider/retention gates are #99/#101.
 2. Separate deterministic extraction from model interpretation. Identify the role,
    immutable input SHA, allowed references, output contract and uncovered scope.
 3. Use [prompt-contract.md](prompt-contract.md) for a new or changed prompt stage.

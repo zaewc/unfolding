@@ -22,5 +22,6 @@ Claim markers used in every document: **[확인]** verified (source, date) ·
 | [AI 분석 Skill](../.claude/skills/unfolding-ai-analysis/SKILL.md) | 프롬프트 계약·근거·공급자 호출·비용·주입 방어의 작업 절차 |
 | [M0 교차 검토](planning-review.md) | 요구사항 추적, 설계 불일치 수정, 남은 결정과 검증 범위 |
 | [분석 골든셋](../tests/fixtures/golden/README.md) | 고정 SHA 저장소의 기대 기능·기술, 결과 형식과 채점 기준 |
+| [AI 카세트 리플레이](../tests/fixtures/ai-cassettes/README.md) | 카세트 키·재녹화 조건·주입 canary와 현재 미구현 범위 |
 | [개발 환경](development.md) | 고정 툴체인·빈 앱 구조와 로컬 실행·검증 범위 |
 | [API 계약 위치](../contracts/README.md) | 이후 API 계약·타입 생성 경계와 현재 미구현 범위 |

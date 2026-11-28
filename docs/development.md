@@ -24,7 +24,7 @@ Rust 외부 crate는 아직 추가하지 않았다. Tailwind·Query·Axum·SQLx 
 
 ## 구조
 
-- `apps/web`: Next.js App Router의 빈 앱. 현재 `/`는 텍스트 응답이며 제품 UI는 #27에서 구현한다.
+- `apps/web`: Next.js App Router의 최소 앱. `/`는 로컬 SUIT를 사용하는 준비 상태 화면이며 제품 UI는 #27에서 구현한다.
 - `crates/app`: API/worker가 들어갈 바이너리. 지금은 이름만 출력하고 종료한다.
 - `crates/domain`, `crates/adapters`: 도메인·외부 연결의 빈 라이브러리 경계.
 - [contracts](../contracts/README.md): 이후 API 계약 위치. 아직 생성기는 없다.
@@ -47,7 +47,7 @@ pnpm dev
 새 의존성은 이슈 범위·대안·유지보수·라이선스·크기를 PR에서 검토한다.
 lockfile은 함께 갱신하고 CI의 앱 검사 도입은 #29에서 진행한다.
 
-## 로컬 확인 — 2026-11-28
+## #23 로컬 확인 — 2026-11-28
 
 **[확인]** Rust 1.100.1·Node 26.13.1·pnpm 12.23.0에서 workspace 빌드,
 Next.js 프로덕션 빌드, `pnpm typecheck`, frozen lockfile 재설치를 통과했다.
@@ -58,3 +58,11 @@ Rust 바이너리의 이름 출력과 Next.js `/`의 HTTP 200·텍스트 응답�
 동시에 시작한 타입 검사·기동도 실패했다. 원래 캐시 권한에서 frozen 설치를 복구한 뒤
 타입 검사·기동을 확인했다. Rust 빌드는 통과했지만 로컬 Xcode 캐시 경고가 있었다.
 이 결과는 OS 경고 해소나 이미지 최적화·서비스 기능·배포 검증을 뜻하지 않는다.
+
+## 로컬 폰트 — #109
+
+**[확인]** 2026-11-28 사용자 제공 SUIT 9개 OTF를 루트 `fonts/`에서 원본 그대로 사용한다.
+`next/font/local`로 본문·UI에 연결하고 코드는 시스템 monospace를 사용한다.
+[라이선스](../fonts/OFL.txt)를 함께 보존하며 새 폰트 의존성·외부 다운로드는 추가하지 않았다.
+폰트 반영 후 빌드·타입 검사와 HTML/CSS·9개 로컬 폰트 HTTP 제공·원본 해시 검증을 통과했다.
+**[미결정]** 브라우저 연결 장애로 실제 렌더·계산 스타일 검수는 #109에서 이어서 확인한다.

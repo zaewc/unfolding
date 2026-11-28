@@ -1,0 +1,41 @@
+body {
+  margin: 0;
+  background: #fff;
+  color: #20252b;
+  font-family: var(--font-suit), system-ui, sans-serif;
+  font-size: 16px;
+  line-height: 1.7;
+  font-synthesis: none;
+}
+
+main {
+  box-sizing: border-box;
+  max-inline-size: 48rem;
+  margin-inline: auto;
+  padding: 3rem 1.5rem;
+}
+
+p {
+  margin: 0 0 1rem;
+  color: #505b65;
+}
+
+.wordmark {
+  color: #245c4a;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+h1 {
+  margin: 0 0 1rem;
+  font-size: 1.5rem;
+  font-weight: 600;
+  line-height: 1.4;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+code,
+pre {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}

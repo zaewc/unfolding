@@ -2,7 +2,7 @@
 
 > **[제안]** 실제 저장소의 코드 근거로 기능·기술 학습을 연결하고 이해도를 검증한다.
 > 범위: M0 제품 요구사항과 MVP 경계. 구현·출시·사용자 검증 결과를 뜻하지 않는다.
-> **[확인]** 2026-11-28 #16–#18·#20 방식을 채택했다. #19·#21 기록과 보관 기한·공급자 정책 승인은 남아 있다.
+> **[확인]** 2026-11-28 #16–#20 방식을 채택했다. #21 기록과 보관 기한·공급자 정책 승인은 남아 있다.
 
 ## 제품과 사용자
 
@@ -73,7 +73,7 @@ XP·배지·유연한 Streak은 핵심 학습을 지연시키지 않는 범위�
 | [#16](https://github.com/zaewc/unfolding/issues/16) | **[확인]** 혼합 방식 채택 (2026-11-28 소유자 승인) | 기본 DataGSM 위임·비사용자 플랫폼 소량 체험; 수치 상한은 #40, 자동 과금 계정 전환 금지 |
 | [#17](https://github.com/zaewc/unfolding/issues/17) | **[확인]** GitHub App 채택 (2026-11-28 소유자 승인) | 선택 저장소·Contents/Metadata 읽기, 서비스 로그인과 설치 권한 구분; 등록·검증은 #30 |
 | [#18](https://github.com/zaewc/unfolding/issues/18) | **[확인]** A안 채택 (2026-11-28 소유자 승인) | 참조 발췌만 암호화·해제 시 삭제; 전체 소스는 작업 임시 공간만, 기한은 #101 |
-| [#19](https://github.com/zaewc/unfolding/issues/19) | 제품 디자인 방향 | 학습·코드·근거 중심 방향을 별도 비교 후 승인 |
+| [#19](https://github.com/zaewc/unfolding/issues/19) | **[확인]** 주석 달린 원고 방향 채택 (2026-11-28 소유자 승인) | IBM Plex Sans KR/Mono·흰 표면/잉크/녹색 강조·읽기/코드/근거 레이아웃; 실제 검수는 #27 이후 |
 | [#20](https://github.com/zaewc/unfolding/issues/20) | **[확인]** 스택·모노레포 채택 (2026-11-28 소유자 승인) | Next.js/React 19/TS strict/Tailwind v4/Query v5·Rust/Axum/Tokio/SQLx·PostgreSQL, Redis 제외; 구체 버전·빌드는 #23 |
 | [#21](https://github.com/zaewc/unfolding/issues/21) | Tutor 역할 후보 vs MVP·출력 예산 | 자유 질의는 후순위 제안 |
 | [#22](https://github.com/zaewc/unfolding/issues/22) | 비공개 코드 전송 vs 공급자 보관 정책 미확인 | 확인·정책 승인 전 비공개 코드 전송을 차단하는 안 |

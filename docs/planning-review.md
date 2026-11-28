@@ -2,7 +2,7 @@
 
 > **[확인]** 2026-11-28 제품·아키텍처·디자인 문서 9개와 프로젝트 Skill 3개를 대조했다.
 > 출처: 아래 문서·이슈. 검토는 설계 일관성 확인이며 구현·보안·사용성·운영 검증이 아니다.
-> **[미결정]** #19·#21 결정 기록과 #99 공급자 정책·#101 보관 기한 승인이 남아 있다. #16–#18·#20 방식은 채택했다.
+> **[미결정]** #21 결정 기록과 #99 공급자 정책·#101 보관 기한 승인이 남아 있다. #16–#20 방식은 채택했다.
 
 ## 요구사항 추적
 
@@ -41,7 +41,7 @@
 | [#16](https://github.com/zaewc/unfolding/issues/16) | **[확인]** 2026-11-28 소유자 혼합 방식 채택; 체험 수치 상한은 #40에서 검증 |
 | [#17](https://github.com/zaewc/unfolding/issues/17) | **[확인]** 2026-11-28 소유자 GitHub App 채택; 앱 등록·최소 권한 검증은 #30 |
 | [#18](https://github.com/zaewc/unfolding/issues/18) | **[확인]** 2026-11-28 소유자 A안 채택; 기간·삭제/백업 기한은 #101로 분리 |
-| [#19](https://github.com/zaewc/unfolding/issues/19) | 디자인 방향·타이포·색 제안 승인/수정 |
+| [#19](https://github.com/zaewc/unfolding/issues/19) | **[확인]** 2026-11-28 소유자 주석 달린 원고·타이포·색·레이아웃 채택; 실제 화면 검수는 구현 후 |
 | [#20](https://github.com/zaewc/unfolding/issues/20) | **[확인]** 2026-11-28 소유자 기본 스택·모노레포·API/worker 같은 바이너리 모드 채택; #23에서 검증 |
 | [#21](https://github.com/zaewc/unfolding/issues/21) | 자유 Tutor의 MVP 포함 여부 |
 | [#22](https://github.com/zaewc/unfolding/issues/22) | **[확인]** 미확인 시 고지 문구를 [보안 정책](architecture/security-and-privacy.md)에 정리; 실제 정책 확인·비공개 전송 승인은 남음 |

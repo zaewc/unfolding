@@ -7,6 +7,32 @@ pub struct Config {
     pub log_level: LevelFilter,
     /// Required by worker mode; the API does not use the database yet.
     pub database_url: Option<DatabaseUrl>,
+    /// GitHub App login; `None` leaves the auth routes unmounted.
+    pub github: Option<GithubApp>,
+    /// The browser origin of the web app (CSRF check and post-login redirect).
+    pub web_origin: String,
+}
+
+#[derive(Debug)]
+pub struct GithubApp {
+    pub client_id: String,
+    pub client_secret: Secret,
+    pub redirect_uri: String,
+}
+
+/// A credential; `Debug` never prints it.
+pub struct Secret(String);
+
+impl Secret {
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret(<redacted>)")
+    }
 }
 
 /// A connection string that may embed a password; `Debug` never prints it.
@@ -53,7 +79,61 @@ impl Config {
                 Ok(_) | Err(VarError::NotPresent) => None,
                 Err(_) => return Err("UNFOLDING_DATABASE_URL must be valid Unicode".into()),
             },
+            github: Self::github(&lookup)?,
+            web_origin: web_origin(value(
+                &lookup,
+                "UNFOLDING_WEB_ORIGIN",
+                "http://127.0.0.1:3000",
+            )?)?,
         })
+    }
+}
+
+/// A bare http(s) origin: scheme, host (or `[v6]`) and optional port, nothing else.
+/// The value is compared byte-for-byte with `Origin` and used in a redirect
+/// header, so anything outside this character set is refused.
+fn web_origin(origin: String) -> Result<String, String> {
+    let host = origin
+        .strip_prefix("http://")
+        .or_else(|| origin.strip_prefix("https://"));
+    match host {
+        Some(host)
+            if !host.is_empty()
+                && host
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b".-:[]".contains(&c)) =>
+        {
+            Ok(origin)
+        }
+        _ => Err("UNFOLDING_WEB_ORIGIN must be an origin like http://127.0.0.1:3000".into()),
+    }
+}
+
+impl Config {
+    fn github(
+        lookup: &impl Fn(&str) -> Result<String, VarError>,
+    ) -> Result<Option<GithubApp>, String> {
+        let get = |name: &str| match lookup(name) {
+            Ok(value) if !value.is_empty() => Ok(Some(value)),
+            Ok(_) | Err(VarError::NotPresent) => Ok(None),
+            Err(_) => Err(format!("{name} must be valid Unicode")),
+        };
+        let id = get("UNFOLDING_GITHUB_CLIENT_ID")?;
+        let secret = get("UNFOLDING_GITHUB_CLIENT_SECRET")?;
+        let redirect = get("UNFOLDING_GITHUB_REDIRECT_URI")?
+            .unwrap_or_else(|| "http://127.0.0.1:3001/auth/github/callback".into());
+        match (id, secret) {
+            (None, None) => Ok(None),
+            (Some(client_id), Some(secret)) => Ok(Some(GithubApp {
+                client_id,
+                client_secret: Secret(secret),
+                redirect_uri: redirect,
+            })),
+            _ => Err(
+                "UNFOLDING_GITHUB_CLIENT_ID and UNFOLDING_GITHUB_CLIENT_SECRET must be set together"
+                    .into(),
+            ),
+        }
     }
 }
 
@@ -66,12 +146,10 @@ mod tests {
         let default = Config::from_lookup(|_| Err(VarError::NotPresent)).unwrap();
         assert_eq!(default.bind.to_string(), "127.0.0.1:3001");
         assert_eq!(default.log_level, LevelFilter::INFO);
-        let config = Config::from_lookup(|key| {
-            Ok(if key == "UNFOLDING_BIND" {
-                "[::1]:4000".into()
-            } else {
-                "debug".into()
-            })
+        let config = Config::from_lookup(|key| match key {
+            "UNFOLDING_BIND" => Ok("[::1]:4000".into()),
+            "UNFOLDING_LOG_LEVEL" => Ok("debug".into()),
+            _ => Err(VarError::NotPresent),
         })
         .unwrap();
         assert_eq!(config.bind.to_string(), "[::1]:4000");
@@ -112,5 +190,52 @@ mod tests {
             assert!(error.contains(key));
             assert!(!error.contains("sensitive-invalid-input"));
         }
+    }
+
+    fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Result<String, VarError> + 'a {
+        move |key| {
+            pairs
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map(|(_, v)| (*v).to_owned())
+                .ok_or(VarError::NotPresent)
+        }
+    }
+
+    #[test]
+    fn github_login_needs_both_settings_and_hides_the_secret() {
+        assert!(Config::from_lookup(env(&[])).unwrap().github.is_none());
+        let config = Config::from_lookup(env(&[
+            ("UNFOLDING_GITHUB_CLIENT_ID", "Iv1.x"),
+            ("UNFOLDING_GITHUB_CLIENT_SECRET", "hunter2"),
+        ]))
+        .unwrap();
+        let github = config.github.as_ref().unwrap();
+        assert_eq!(github.client_secret.expose(), "hunter2");
+        assert_eq!(
+            github.redirect_uri,
+            "http://127.0.0.1:3001/auth/github/callback"
+        );
+        assert!(!format!("{config:?}").contains("hunter2"));
+        let half =
+            Config::from_lookup(env(&[("UNFOLDING_GITHUB_CLIENT_ID", "Iv1.x")])).unwrap_err();
+        assert!(half.contains("UNFOLDING_GITHUB_CLIENT_SECRET") && !half.contains("Iv1.x"));
+    }
+
+    #[test]
+    fn web_origin_must_be_a_bare_origin() {
+        for bad in [
+            "marker-a",
+            "http://",
+            "http://marker-b/path",
+            "ftp://marker-c",
+        ] {
+            let error = Config::from_lookup(env(&[("UNFOLDING_WEB_ORIGIN", bad)])).unwrap_err();
+            assert!(error.contains("UNFOLDING_WEB_ORIGIN"), "{error}");
+            assert!(!error.contains("marker"), "input echoed: {error}");
+        }
+        let ok =
+            Config::from_lookup(env(&[("UNFOLDING_WEB_ORIGIN", "https://app.example")])).unwrap();
+        assert_eq!(ok.web_origin, "https://app.example");
     }
 }

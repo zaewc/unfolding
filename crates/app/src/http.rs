@@ -13,8 +13,18 @@ use tracing::Instrument;
 pub use crate::error::{ApiError, ErrorKind, RequestId};
 
 pub fn router() -> Router {
+    assemble(Router::new())
+}
+
+/// The API with GitHub login, session and logout routes mounted.
+pub fn router_with_auth(auth: crate::auth::AuthState) -> Router {
+    assemble(crate::auth::routes(auth))
+}
+
+fn assemble(extra: Router) -> Router {
     Router::new()
         .route("/health", get(health))
+        .merge(extra)
         .fallback(not_found)
         .method_not_allowed_fallback(method_not_allowed)
         .layer(middleware::from_fn(request_context))

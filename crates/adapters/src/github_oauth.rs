@@ -9,7 +9,10 @@
 use std::fmt;
 use std::time::Duration;
 
-use reqwest::{Client, Url};
+use reqwest::Url;
+
+pub use reqwest::Client as HttpClient;
+use reqwest::Client;
 use serde::Deserialize;
 
 const AUTHORIZE_URL: &str = "https://github.com/login/oauth/authorize";

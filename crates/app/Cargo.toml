@@ -6,9 +6,13 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-axum = { version = "=0.8.9", default-features = false, features = ["json"] }
+axum = { version = "=0.8.9", default-features = false, features = ["http1", "json", "matched-path", "tokio"] }
+tokio = { version = "=1.54.1", features = ["macros", "net", "rt-multi-thread", "signal"] }
 serde = { version = "=1.0.229", features = ["derive"] }
+tracing = { version = "=0.1.44", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["fmt", "json", "registry", "std"] }
+uuid = { version = "=1.29.3", features = ["v4"] }
 
 [dev-dependencies]
-tokio = { version = "=1.54.1", features = ["macros", "rt"] }
 serde_json = "=1.0.154"
+tower = { version = "=0.5.3", features = ["util"] }

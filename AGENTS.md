@@ -10,7 +10,7 @@ it with code evidence, builds feature- and technology-based learning paths, teac
 in 3–10 minute lessons, verifies understanding, and updates lessons when the code
 changes. "Your code is your curriculum."
 
-**Status: M1 foundation.** Empty Next.js and Rust apps are in place; product
+**Status: M1 foundation.** A minimal Next.js page and Axum API are in place; product
 features start only from an M1-or-later issue. Owner decisions #16–#21 are answered.
 Real-data retention and private-code transfer remain gated by #101 and #99.
 

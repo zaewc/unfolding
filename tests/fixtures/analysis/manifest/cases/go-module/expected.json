@@ -1,0 +1,12 @@
+{
+  "case": "go-module",
+  "contract_version": "manifest-v1",
+  "manifests": [
+    {"path": "go.mod", "ecosystem": "go", "lockfile": null}
+  ],
+  "dependencies": [
+    {"ecosystem": "go", "manifest_path": "go.mod", "name": "github.com/gin-gonic/gin", "declared": "v1.10.0", "resolved": "v1.10.0", "scope": "runtime", "source": "registry"},
+    {"ecosystem": "go", "manifest_path": "go.mod", "name": "golang.org/x/text", "declared": "v0.14.0", "resolved": "v0.14.0", "scope": "indirect", "source": "registry"}
+  ],
+  "unsupported": []
+}

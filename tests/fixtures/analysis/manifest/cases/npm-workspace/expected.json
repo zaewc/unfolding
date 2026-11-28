@@ -1,0 +1,14 @@
+{
+  "case": "npm-workspace",
+  "contract_version": "manifest-v1",
+  "manifests": [
+    {"path": "package.json", "ecosystem": "npm", "lockfile": null},
+    {"path": "packages/web/package.json", "ecosystem": "npm", "lockfile": null},
+    {"path": "packages/ui/package.json", "ecosystem": "npm", "lockfile": null}
+  ],
+  "dependencies": [
+    {"ecosystem": "npm", "manifest_path": "packages/web/package.json", "name": "@sample/ui", "declared": "*", "resolved": null, "scope": "runtime", "source": "workspace"},
+    {"ecosystem": "npm", "manifest_path": "packages/ui/package.json", "name": "clsx", "declared": "2.1.1", "resolved": null, "scope": "runtime", "source": "registry"}
+  ],
+  "unsupported": []
+}

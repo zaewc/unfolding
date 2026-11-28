@@ -1,0 +1,16 @@
+{
+  "case": "python-requirements",
+  "contract_version": "manifest-v1",
+  "manifests": [
+    {"path": "requirements.txt", "ecosystem": "python", "lockfile": null}
+  ],
+  "dependencies": [
+    {"ecosystem": "python", "manifest_path": "requirements.txt", "name": "fastapi", "declared": "==0.115.0", "resolved": "0.115.0", "scope": "runtime", "source": "registry"},
+    {"ecosystem": "python", "manifest_path": "requirements.txt", "name": "uvicorn", "declared": ">=0.30", "resolved": null, "scope": "runtime", "source": "registry"},
+    {"ecosystem": "python", "manifest_path": "requirements.txt", "name": "httpx", "declared": null, "resolved": null, "scope": "runtime", "source": "registry"},
+    {"ecosystem": "python", "manifest_path": "requirements.txt", "name": "private-lib", "declared": "@v1.2.0", "resolved": null, "scope": "runtime", "source": "git"}
+  ],
+  "unsupported": [
+    {"path": "requirements.txt", "reason": "include_not_followed", "detail": "-r dev.txt"}
+  ]
+}

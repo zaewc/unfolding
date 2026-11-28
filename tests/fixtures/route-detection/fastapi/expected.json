@@ -1,0 +1,13 @@
+{
+  "framework": "fastapi",
+  "rule_ids": ["fastapi-decorator"],
+  "routes": [
+    {"file": "main.py", "line": 6, "method": "GET", "path": "/items/{item_id}"}
+  ],
+  "ignored": [
+    {"file": "cache.py", "reason": "receiver_not_fastapi_instance"}
+  ],
+  "unsupported": [
+    {"file": "routers.py", "line": 6, "method": "GET", "path": "/ping", "reason": "router_prefix_not_resolved"}
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "framework": "nextjs",
+  "rule_ids": ["nextjs-app-route"],
+  "routes": [
+    {"file": "app/api/users/[id]/route.ts", "line": 3, "method": "GET", "path": "/api/users/[id]"},
+    {"file": "app/api/users/[id]/route.ts", "line": 8, "method": "DELETE", "path": "/api/users/[id]"}
+  ],
+  "ignored": [
+    {"file": "app/api/helpers/route.ts", "reason": "no_http_method_export"},
+    {"file": "components/route.ts", "reason": "not_under_app_dir"},
+    {"file": "app/blog/page.tsx", "reason": "page_not_route"}
+  ],
+  "unsupported": []
+}

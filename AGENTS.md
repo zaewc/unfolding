@@ -27,6 +27,8 @@ answered by the owner.
 ## Working loop
 
 1. **Pick** one open issue: lowest milestone first, then P0. `gh issue view <n>`.
+   Before starting work, add `zaewc`: `gh issue edit <n> --add-assignee zaewc`.
+   Keep existing assignees.
 2. **Read** only the docs the issue needs (via the index) and the files you will touch.
 3. **Plan the smallest change.** More than ~400 changed lines or mixed concerns:
    split into separate issues.

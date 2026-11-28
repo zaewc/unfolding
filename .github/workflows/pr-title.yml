@@ -1,0 +1,33 @@
+name: pr-title
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+jobs:
+  conventional-commit:
+    name: conventional-commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check PR title follows Conventional Commits
+        env:
+          # Passed via env, never interpolated into the script, so a crafted
+          # title cannot inject shell code.
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          types='feat|fix|docs|test|refactor|perf|build|ci|chore|revert'
+          re="^(${types})(\([a-z0-9][a-z0-9-]*\))?!?: [a-z0-9\`].{1,90}$"
+          if [[ "$TITLE" =~ $re ]]; then
+            echo "ok: $TITLE"
+          else
+            echo "::error title=PR title::'$TITLE' must match 'type(scope): summary' in English (types: ${types//|/, }; lowercase start; at most ~100 characters). Fix: gh pr edit <n> --title '<type>(<scope>): <summary>'"
+            exit 1
+          fi
+          shopt -s nocasematch
+          if [[ "$TITLE" =~ co-authored-by|generated\ with ]]; then
+            echo "::error title=PR title::attribution text is not allowed"
+            exit 1
+          fi

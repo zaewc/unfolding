@@ -1,0 +1,19 @@
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+
+# Secrets
+.env
+.env.*
+!.env.example
+*.pem
+
+# Build outputs (future apps)
+node_modules/
+.next/
+target/
+dist/
+
+# Local Claude settings
+.claude/settings.local.json

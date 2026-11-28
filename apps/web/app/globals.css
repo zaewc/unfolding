@@ -18,6 +18,8 @@ main {
 p {
   margin: 0 0 1rem;
   color: #505b65;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 
 .wordmark {
@@ -38,4 +40,111 @@ h1 {
 code,
 pre {
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+h2 {
+  margin: 0 0 0.75rem;
+  font-size: 1.125rem;
+  font-weight: 600;
+  line-height: 1.5;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+strong {
+  font-weight: 600;
+}
+
+.note {
+  max-inline-size: 36rem;
+  font-size: 0.875rem;
+  line-height: 1.6;
+}
+
+.action {
+  margin-block: 1.5rem;
+}
+
+.bar {
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  max-inline-size: 48rem;
+  margin-inline: auto;
+  padding: 1rem 1.5rem 0;
+}
+
+.bar .wordmark {
+  margin: 0;
+}
+
+.account {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  min-inline-size: 0;
+}
+
+.who {
+  min-inline-size: 0;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.account form {
+  margin: 0;
+}
+
+.button {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 2.75rem;
+  padding: 0 1.25rem;
+  border: 1px solid #505b65;
+  border-radius: 4px;
+  background: #fff;
+  color: #20252b;
+  font: inherit;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.2;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.button:hover {
+  background: #f1f3f5;
+}
+
+.button.primary {
+  border-color: #245c4a;
+  background: #245c4a;
+  color: #fff;
+}
+
+.button.primary:hover {
+  border-color: #1b4739;
+  background: #1b4739;
+}
+
+:focus-visible {
+  outline: 2px solid #245c4a;
+  outline-offset: 2px;
+}
+
+.problem {
+  padding: 0.75rem 1rem;
+  border: 1px solid #8a2c2c;
+  border-inline-start-width: 4px;
+  color: #20252b;
+}
+
+.problem strong {
+  color: #8a2c2c;
 }

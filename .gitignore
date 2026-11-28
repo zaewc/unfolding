@@ -14,6 +14,7 @@ node_modules/
 .next/
 target/
 dist/
+*.tsbuildinfo
 
 # Local Claude settings
 .claude/settings.local.json

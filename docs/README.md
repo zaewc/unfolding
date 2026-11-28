@@ -14,3 +14,4 @@ Claim markers used in every document: **[확인]** verified (source, date) ·
 | [도메인 모델](architecture/domain-model.md) | 엔티티 관계, 스냅샷·레슨 버전, 기능 정체성과 진척도 불변 조건 |
 | [저장소·증분 분석](architecture/repository-analysis.md) | 추출·AI 해석·근거 검증, 캐시와 변경 영향·예외 처리 |
 | [AI 아키텍처·비용](architecture/ai-architecture.md) | JEB 확인 범위, 역할 계약, 출력 검증·계정별 큐·예산과 용량 가정 |
+| [보안·개인정보](architecture/security-and-privacy.md) | GitHub 권한, 코드 전송·격리, 비신뢰 입력과 보관·삭제 통제 |

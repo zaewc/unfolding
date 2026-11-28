@@ -1,0 +1,134 @@
+//! Worker loop against a real database: success, retry to dead letter, and
+//! cancellation of a running handler.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use serde_json::json;
+use sqlx::PgPool;
+use tokio::sync::watch;
+use unfolding_adapters::jobs::{self, NewJob};
+use unfolding_app::worker::{self, JobError, Registry, Settings};
+
+fn fast() -> Settings {
+    Settings {
+        lease: Duration::from_secs(5),
+        heartbeat: Duration::from_millis(50),
+        idle_poll: Duration::from_millis(20),
+        retry_base: Duration::from_millis(10),
+        retry_max: Duration::from_millis(50),
+    }
+}
+
+async fn state(pool: &PgPool) -> String {
+    sqlx::query_scalar("SELECT state FROM jobs LIMIT 1")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+async fn wait_for(pool: &PgPool, want: &str) {
+    for _ in 0..250 {
+        if state(pool).await == want {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("job never reached {want}; last state {}", state(pool).await);
+}
+
+async fn with_worker(pool: &PgPool, registry: Registry, until: &str) {
+    let (stop, shutdown) = watch::channel(false);
+    let handle = tokio::spawn(worker::run(pool.clone(), registry, fast(), shutdown));
+    wait_for(pool, until).await;
+    stop.send(true).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), handle)
+        .await
+        .expect("worker stops on shutdown")
+        .unwrap();
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn successful_handler_completes_the_job(pool: PgPool) {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let mut registry = Registry::default();
+    let seen = calls.clone();
+    registry.register("ok", move |_job| {
+        let seen = seen.clone();
+        async move {
+            seen.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    });
+    jobs::enqueue(&pool, &NewJob::new("ok", json!({})))
+        .await
+        .unwrap();
+    with_worker(&pool, registry, "succeeded").await;
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn retryable_failures_end_in_dead_letter(pool: PgPool) {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let mut registry = Registry::default();
+    let seen = calls.clone();
+    registry.register("flaky", move |_job| {
+        let seen = seen.clone();
+        async move {
+            seen.fetch_add(1, Ordering::SeqCst);
+            Err(JobError {
+                code: "upstream_error",
+                retryable: true,
+            })
+        }
+    });
+    let mut job = NewJob::new("flaky", json!({}));
+    job.max_attempts = 3;
+    jobs::enqueue(&pool, &job).await.unwrap();
+    with_worker(&pool, registry, "failed").await;
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn cancellation_stops_a_running_handler(pool: PgPool) {
+    let finished = Arc::new(AtomicUsize::new(0));
+    let mut registry = Registry::default();
+    let done = finished.clone();
+    registry.register("slow", move |_job| {
+        let done = done.clone();
+        async move {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            done.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    });
+    let id = jobs::enqueue(&pool, &NewJob::new("slow", json!({})))
+        .await
+        .unwrap()
+        .unwrap();
+    let (stop, shutdown) = watch::channel(false);
+    let handle = tokio::spawn(worker::run(pool.clone(), registry, fast(), shutdown));
+    wait_for(&pool, "running").await;
+    assert!(jobs::cancel(&pool, id).await.unwrap());
+    wait_for(&pool, "cancelled").await;
+    stop.send(true).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), handle)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(finished.load(Ordering::SeqCst), 0, "handler was dropped");
+}
+
+#[test]
+fn backoff_doubles_and_caps() {
+    let s = Settings {
+        retry_base: Duration::from_secs(5),
+        retry_max: Duration::from_secs(60),
+        ..Settings::default()
+    };
+    assert_eq!(worker::backoff(&s, 1), Duration::from_secs(5));
+    assert_eq!(worker::backoff(&s, 3), Duration::from_secs(20));
+    assert_eq!(worker::backoff(&s, 10), Duration::from_secs(60));
+    assert_eq!(worker::backoff(&s, 0), Duration::from_secs(5));
+}

@@ -127,3 +127,14 @@ lease가 만료되면 남은 시도 안에서 다시 claim되고, 이전 워커�
 
 **[제안]** 새 마이그레이션은 그 테이블을 쓰는 쿼리를 작성하기 전에 `--example migrate`로 로컬 DB에 먼저 적용한다.
 쿼리 매크로가 컴파일 시점에 DB를 검사하므로, 순서가 바뀌면 예제 자체가 컴파일되지 않는다.
+
+**[확인]** 2026-11-28 같은 바이너리의 `worker` 모드가 등록된 kind의 작업을 한 번에 하나씩 실행한다.
+작업 중 heartbeat로 lease를 연장하고, 취소 요청·lease 상실 시 핸들러를 중단하며 결과를 게시하지 않는다.
+실패는 지수 backoff(기본 5초부터 최대 15분)로 재시도한다. 로그는 job id·kind·attempt·오류 코드만 남기고 payload는 남기지 않는다.
+마이그레이션은 배포 단계에서 적용하며 API·워커가 암묵적으로 실행하지 않는다.
+
+```sh
+UNFOLDING_DATABASE_URL=postgres://... cargo run -p unfolding-app --locked -- worker   # api가 기본 모드
+```
+
+**[미결정]** 현재 등록된 작업 kind는 없다. 분석·레슨 생성 kind는 해당 이슈에서 등록한다.

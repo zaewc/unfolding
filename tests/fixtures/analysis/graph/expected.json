@@ -1,0 +1,51 @@
+{
+  "contract_version": "graph-v1",
+  "note": "합성 프로젝트 3종. 경로는 각 프로젝트 루트 기준이다. edges의 kind는 static, reexport, dynamic, module, symbol 중 하나다.",
+  "projects": {
+    "ts": {
+      "edges": [
+        {"from": "src/app.ts", "line": 1, "to": "src/lib/format.ts", "kind": "static", "symbols": ["fmt"]},
+        {"from": "src/app.ts", "line": 2, "to": "src/lib/index.ts", "kind": "static", "symbols": ["lib"]},
+        {"from": "src/lib/index.ts", "line": 1, "to": "src/lib/format.ts", "kind": "reexport", "symbols": ["fmt"]},
+        {"from": "src/lazy.ts", "line": 2, "to": "src/lib/format.ts", "kind": "dynamic", "symbols": []}
+      ],
+      "external": [
+        {"from": "src/app.ts", "line": 3, "module": "react"}
+      ],
+      "symbols": [
+        {"file": "src/app.ts", "name": "main", "kind": "function", "line": 4, "exported": true},
+        {"file": "src/lib/format.ts", "name": "fmt", "kind": "function", "line": 1, "exported": true},
+        {"file": "src/lib/index.ts", "name": "lib", "kind": "variable", "line": 2, "exported": true},
+        {"file": "src/lazy.ts", "name": "load", "kind": "function", "line": 1, "exported": true}
+      ],
+      "reverse_index": {
+        "src/lib/format.ts": ["src/app.ts", "src/lib/index.ts", "src/lazy.ts"],
+        "src/lib/index.ts": ["src/app.ts"]
+      }
+    },
+    "python": {
+      "edges": [
+        {"from": "app.py", "line": 1, "to": "pkg/core.py", "kind": "module", "symbols": []},
+        {"from": "pkg/core.py", "line": 1, "to": "pkg/util.py", "kind": "module", "symbols": ["util"]},
+        {"from": "pkg/core.py", "line": 2, "to": "pkg/util.py", "kind": "symbol", "symbols": ["helper"]}
+      ],
+      "external": [],
+      "symbols": [
+        {"file": "app.py", "name": "main", "kind": "function", "line": 3, "exported": true},
+        {"file": "pkg/core.py", "name": "run", "kind": "function", "line": 4, "exported": true},
+        {"file": "pkg/util.py", "name": "helper", "kind": "function", "line": 1, "exported": true}
+      ]
+    },
+    "rust": {
+      "edges": [
+        {"from": "src/main.rs", "line": 1, "to": "src/util.rs", "kind": "module", "symbols": []},
+        {"from": "src/main.rs", "line": 2, "to": "src/util.rs", "kind": "symbol", "symbols": ["helper"]}
+      ],
+      "external": [],
+      "symbols": [
+        {"file": "src/main.rs", "name": "main", "kind": "function", "line": 4, "exported": false},
+        {"file": "src/util.rs", "name": "helper", "kind": "function", "line": 1, "exported": true}
+      ]
+    }
+  }
+}

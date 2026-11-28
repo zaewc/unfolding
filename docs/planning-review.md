@@ -1,0 +1,59 @@
+# M0 설계 교차 검토
+
+> **[확인]** 2026-11-28 제품·아키텍처·디자인 문서 9개와 프로젝트 Skill 3개를 대조했다.
+> 출처: 아래 문서·이슈. 검토는 설계 일관성 확인이며 구현·보안·사용성·운영 검증이 아니다.
+> **[미결정]** #16–#22가 남아 있으므로 M0 전체 승인이나 M1 착수 완료를 뜻하지 않는다.
+
+## 요구사항 추적
+
+**[확인]** 아래는 2026-11-28 현재 문서가 요구사항을 어디에서 다루는지 확인한 표다.
+기능의 실제 동작을 확인했다는 의미가 아니다.
+
+| PRD 요구사항 | 설계 근거 | 대조 결과 |
+| --- | --- | --- |
+| R01·R02·R14 계정·연결·보안 | [보안](architecture/security-and-privacy.md), [도메인](architecture/domain-model.md) | 서비스 사용자·설치·현재 GitHub 권한의 교집합, 작업·캐시·게시·삭제 경계가 연결됨 |
+| R03–R05 분석·근거·정정 | [저장소 분석](architecture/repository-analysis.md), [AI 계약](architecture/ai-architecture.md) | 고정 SHA·blob/범위 검증·사실/추론·사용자 annotation 분리, 미분석 범위 표시 |
+| R06 두 학습 경로 | [도메인](architecture/domain-model.md), [화면 명세](design/information-architecture.md) | 공통 모듈·진척도 재사용, 선수 순환 거부, 경로 간 문맥 유지 |
+| R07–R09 레슨·평가·진척도 | [사용자 플로우](product/user-flows.md), [도메인](architecture/domain-model.md) | 레슨/평가 버전 고정, 서버 통과 판정, 구버전 Verified와 최신 검증 필요 구분 |
+| R10 코드 변경 | [저장소 분석](architecture/repository-analysis.md), [시스템](architecture/system-overview.md) | 역참조 영향·stale·중복/역순·강제 push·branch 전환·오래된 워커 게시 방지 |
+| R11 사용량·오류 | [AI 계약](architecture/ai-architecture.md), [시스템](architecture/system-overview.md) | 계정×서비스 큐·보수적 예약·usage unknown·제한 재시도, 실제 단가 재확인 필요 |
+| R12·R13 Dashboard·동기 | [화면 명세](design/information-architecture.md), [PRD](product/prd.md) | 오늘의 학습·실제 상태·목표 우선, 보상 유일성·Streak 성과 보존 |
+| UI/구조/AI 작업 절차 | [디자인 Skill](../.claude/skills/unfolding-product-design/SKILL.md), [구조 Skill](../.claude/skills/unfolding-architecture/SKILL.md), [AI Skill](../.claude/skills/unfolding-ai-analysis/SKILL.md) | 정본 문서 참조, 조건별 검수·계약, 소유자 결정과 구현 진입 경계 유지 |
+
+## 발견 사항과 이번 수정
+
+**[확인]** 2026-11-28 교차 검토에서 다음 모호성·불일치를 찾아 이 문서와 같은 변경에서 수정했다.
+
+| 우선순위 | 발견 | 수정 |
+| --- | --- | --- |
+| P1 | 제출 멱등성만으로 새 attempt의 반복 XP 획득을 막지 못함 | 사용자·모듈·보상 종류와 승인 복습 회차의 유일성 규칙; 레슨 재생성으로 자격 초기화 금지 |
+| P2 | worker crate 후보가 [#26](https://github.com/zaewc/unfolding/issues/26)의 같은 바이너리 모드와 불일치 | API/worker 실행 모드·프로세스 분리를 명시, 별도 worker crate 후보 제거; #20 승인은 여전히 필요 |
+| P2 | rubric 버전만 있고 Verified의 통과 기준 소유·버전이 모호함 | 필수 개념·통과 기준을 Assessment 버전에 고정하고 서버 판정; 변경은 새 버전 |
+| P2 | User의 외부 자격 소유 설명이 Integration 정의와 충돌 | User는 서비스 식별자, 외부 계정·자격 참조는 Integration 소유로 정리 |
+| P2 | Not Started를 시작 상태로 설명 | 미시작·학습 중·연습 완료·해당 버전 평가 통과로 정렬 |
+
+## 남은 결정과 증거의 한계
+
+**[미결정]** 아래는 기존 열린 이슈이며 검토 과정에서 임의 확정하지 않았다.
+
+| 이슈 | 필요한 답변/확인 |
+| --- | --- |
+| [#16](https://github.com/zaewc/unfolding/issues/16) | 플랫폼 키·DataGSM 위임·혼합 중 선택과 대상 사용자/용량 |
+| [#17](https://github.com/zaewc/unfolding/issues/17) | GitHub App 우선 제안에 대한 선택 |
+| [#18](https://github.com/zaewc/unfolding/issues/18) | 코드 발췌 보관 방식·기간·삭제/백업 기한 |
+| [#19](https://github.com/zaewc/unfolding/issues/19) | 디자인 방향·타이포·색 제안 승인/수정 |
+| [#20](https://github.com/zaewc/unfolding/issues/20) | 스택·모노레포·같은 바이너리 실행 모드 승인 |
+| [#21](https://github.com/zaewc/unfolding/issues/21) | 자유 Tutor의 MVP 포함 여부 |
+| [#22](https://github.com/zaewc/unfolding/issues/22) | 공급자 prompt/response 보관·로그·학습 사용·삭제 정책 확인 |
+
+**[확인]** JEB 공개 문서·모델 목록 확인 결과와 조회 실패는
+[AI 문서](architecture/ai-architecture.md)에 2026-11-28 기준으로 기록했다.
+최신 기본 단가/한도 조회는 시간 초과되어 용량 숫자를 가정으로 남겼다. 실제 모델 호출은 하지 않았다.
+
+**[제안]** 최초 분석→근거 확인→레슨→평가→변경 반영을 먼저 검증한다.
+평가 문항·통과 수치·지원 언어/규모·예산 여유·보관 기한은 해당 이슈에서 검증 후 확정한다.
+MVP 용량·품질은 실측 전이며 동시 접속자나 정확도를 약속하지 않는다.
+
+**[확인]** 이번 작업은 Markdown 문서·Skill 작성이다. 서비스 코드·의존성 설치·DB
+마이그레이션·프로덕션 호출은 수행하지 않았다. 문서 검사·규칙 리뷰·CI와 달리 실제
+화면 렌더·사용성·기기·배포·보안 침투·공급자 과금 검증은 수행하지 않았다.

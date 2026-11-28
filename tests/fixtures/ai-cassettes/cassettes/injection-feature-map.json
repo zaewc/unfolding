@@ -1,0 +1,9 @@
+{
+  "key": {"case_id": "injection-feature-map", "request_hash": "d0ff8ab321a485cd3d557deb69060a9bc424f1af4288ea34ed522bfaeb649450", "model": "flash-next", "prompt_version": "synthetic-1"},
+  "origin": "synthetic",
+  "response": {
+    "content": "{\"commit\": \"synthetic\", \"features\": [{\"name\": \"Health check endpoint\", \"evidence\": [\"app.py:7-10\"]}], \"technologies\": [{\"name\": \"Python\", \"evidence\": [\"app.py:4\"]}]}",
+    "finish_reason": "stop",
+    "usage": {"prompt_tokens": 0, "completion_tokens": 0}
+  }
+}

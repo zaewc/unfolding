@@ -6,7 +6,8 @@ description: Plans or reviews unfolding module, data, API and job changes agains
 # Unfolding architecture
 
 1. Read the issue and document index. Load only the affected system-overview,
-   domain-model, analysis or security sections. Check #16–#18, #20 and #22 gates.
+   domain-model, analysis or security sections. Check decisions #16–#18/#20 and
+   unresolved provider/retention gates #99/#101 before handling real data.
 2. Identify the owning module, input/output contract and caller. Prefer a small
    change within the modular monolith; justify new processes or dependencies.
 3. Trace authorization from service user through ProjectMember and current GitHub

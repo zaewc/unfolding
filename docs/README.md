@@ -16,3 +16,4 @@ Claim markers used in every document: **[확인]** verified (source, date) ·
 | [AI 아키텍처·비용](architecture/ai-architecture.md) | JEB 확인 범위, 역할 계약, 출력 검증·계정별 큐·예산과 용량 가정 |
 | [보안·개인정보](architecture/security-and-privacy.md) | GitHub 권한, 코드 전송·격리, 비신뢰 입력과 보관·삭제 통제 |
 | [디자인 원칙](design/design-principles.md) | 주석 달린 원고 방향, 시각 계약, 외부 Skill 조사와 Anti-slop 검수 |
+| [정보 구조·화면 명세](design/information-architecture.md) | 화면별 정보·행동·상태, 두 학습 경로와 반응형·접근성 수락 기준 |

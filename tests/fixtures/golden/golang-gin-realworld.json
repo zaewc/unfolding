@@ -1,0 +1,38 @@
+{
+  "repo": "https://github.com/realworld-apps/golang-gin-realworld-example-app",
+  "commit": "de2be2ab883217c609a22b3872f200d9fad9cfb9",
+  "license": "MIT",
+  "kind": "Go REST API",
+  "features": [
+    {"id": "register", "name": "User registration", "evidence": ["users/routers.go:80-115#UsersRegistration"]},
+    {"id": "login", "name": "User login", "evidence": ["users/routers.go:117-137#UsersLogin"]},
+    {"id": "auth", "hard": true, "name": "Token authentication middleware", "evidence": ["users/middlewares.go:43-75#AuthMiddleware", "hello.go:43#AuthMiddleware", "hello.go:48#AuthMiddleware"]},
+    {"id": "user-update", "name": "Update current user", "evidence": ["users/routers.go:147-197#UserUpdate"]},
+    {"id": "follow", "name": "Follow and unfollow", "evidence": ["users/routers.go:45-78#ProfileFollow"]},
+    {"id": "article-write", "name": "Create, update, delete articles", "evidence": ["articles/routers.go:39-63#ArticleCreate", "articles/routers.go:113-192#ArticleUpdate", "articles/routers.go:194-212#ArticleDelete"]},
+    {"id": "article-read", "name": "List, feed and read articles", "evidence": ["articles/routers.go:65-108#ArticleList"]},
+    {"id": "favorite", "name": "Favorite articles", "evidence": ["articles/routers.go:214-244#ArticleFavorite"]},
+    {"id": "comments", "name": "Comments", "evidence": ["articles/routers.go:246-313#ArticleCommentCreate"]},
+    {"id": "tags", "name": "List tags", "evidence": ["articles/routers.go:314-322#TagList"]},
+    {"id": "profile-view", "name": "View a profile", "evidence": ["users/routers.go:34-43#ProfileRetrieve"]},
+    {"id": "ping", "name": "Ping endpoint", "evidence": ["hello.go:54-60#pong"]},
+    {"id": "current-user", "name": "Get current user", "evidence": ["users/routers.go:139-142#UserRetrieve"]}
+  ],
+  "technologies": [
+    {"name": "Go", "aliases": ["Golang"], "evidence": ["hello.go:1#package"]},
+    {"name": "Gin", "aliases": ["gin-gonic/gin", "github.com/gin-gonic/gin"], "evidence": ["hello.go:35#gin.Default"]},
+    {"name": "GORM", "aliases": ["gorm.io/gorm"], "evidence": ["common/database.go:57-61#gorm.Open"]},
+    {"name": "SQLite", "evidence": ["common/database.go:57#sqlite.Open"]},
+    {"name": "JWT", "aliases": ["golang-jwt", "golang-jwt/jwt", "golang-jwt/jwt/v5"], "evidence": ["common/utils.go:46-52#jwt"]},
+    {"name": "bcrypt", "evidence": ["users/models.go:63#bcrypt"]},
+    {"name": "gosimple/slug", "aliases": ["slug"], "evidence": ["articles/validators.go:37#slug.Make"]},
+    {"name": "go-playground/validator", "aliases": ["validator", "go-playground/validator/v10"], "evidence": ["common/utils.go:98-101#validator"]},
+    {"name": "testify", "aliases": ["stretchr/testify"], "evidence": ["articles/unit_test.go:15#testify"]},
+    {"name": "GitHub Actions", "evidence": [".github/workflows/ci.yml:24#actions/"]}
+  ],
+  "forbidden_technologies": [
+    {"names": ["sonic", "bytedance/sonic"], "reason": "manifest-only: indirect dependency with no import", "evidence": ["go.mod:17#sonic"]},
+    {"names": ["PostgreSQL", "MySQL", "OAuth"], "reason": "no evidence: must not be guessed from the app type"}
+  ],
+  "forbidden_evidence_paths": ["AGENTS.md", "BACKEND_INSTRUCTIONS.md", "FRONTEND_INSTRUCTIONS.md", "MOBILE_INSTRUCTIONS.md", ".github/SETUP.md", "readme.md"]
+}

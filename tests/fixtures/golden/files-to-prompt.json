@@ -1,0 +1,30 @@
+{
+  "repo": "https://github.com/simonw/files-to-prompt",
+  "commit": "1b234ff6dccb2ca3e56b5c256696558fb85306dc",
+  "license": "Apache-2.0",
+  "kind": "Python CLI",
+  "features": [
+    {"id": "path-walk", "name": "Concatenate files from paths", "evidence": ["files_to_prompt/cli.py:121-123#os.walk", "files_to_prompt/cli.py:311-330#process_path"]},
+    {"id": "include-hidden", "name": "Include hidden files", "evidence": ["files_to_prompt/cli.py:123-125#include_hidden"]},
+    {"id": "default-output", "name": "Default delimited output", "evidence": ["files_to_prompt/cli.py:64-71#print_default"]},
+    {"id": "stdin-paths", "name": "Read paths from stdin", "evidence": ["files_to_prompt/cli.py:175-185#read_paths_from_stdin"]},
+    {"id": "gitignore", "name": "Respect .gitignore", "evidence": ["files_to_prompt/cli.py:27-43#read_gitignore", "files_to_prompt/cli.py:127-138#should_ignore"]},
+    {"id": "ignore-patterns", "name": "Ignore by pattern", "evidence": ["files_to_prompt/cli.py:140-151#ignore_patterns"]},
+    {"id": "extension-filter", "name": "Filter by extension", "evidence": ["files_to_prompt/cli.py:153-154#extensions"]},
+    {"id": "xml-output", "name": "XML output", "evidence": ["files_to_prompt/cli.py:74-84#print_as_xml"]},
+    {"id": "markdown-output", "name": "Markdown output", "evidence": ["files_to_prompt/cli.py:87-98#print_as_markdown"]},
+    {"id": "line-numbers", "name": "Line numbers", "evidence": ["files_to_prompt/cli.py:46-52#add_line_numbers"]},
+    {"id": "output-file", "name": "Write to output file", "evidence": ["files_to_prompt/cli.py:307-310#output_file"]},
+    {"id": "binary-skip", "name": "Skip undecodable files", "evidence": ["files_to_prompt/cli.py:168-172#UnicodeDecodeError"]}
+  ],
+  "technologies": [
+    {"name": "Python", "evidence": ["files_to_prompt/cli.py:1-3#import"]},
+    {"name": "Click", "evidence": ["files_to_prompt/cli.py:188-190#click.command"]},
+    {"name": "pytest", "evidence": ["tests/test_files_to_prompt.py:2#pytest"]},
+    {"name": "GitHub Actions", "evidence": [".github/workflows/test.yml:15#actions/"]}
+  ],
+  "forbidden_technologies": [
+    {"names": ["Anthropic API", "Claude API", "OpenAI API", "LLM SDK"], "reason": "name similarity only: output is formatted for LLMs, no provider is called", "evidence": ["pyproject.toml:4#LLMs"]}
+  ],
+  "forbidden_evidence_paths": ["README.md"]
+}

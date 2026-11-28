@@ -1,0 +1,43 @@
+{
+  "repo": "https://github.com/gothinkster/react-redux-realworld-example-app",
+  "commit": "ee72eba4056392c95a27bc48d385d3f54ba38a18",
+  "license": "MIT",
+  "kind": "JavaScript single-page web app",
+  "features": [
+    {"id": "login", "name": "Sign in", "evidence": ["src/components/Login.js:19-20#agent.Auth.login", "src/agent.js:32-33#login"]},
+    {"id": "register", "name": "Sign up", "evidence": ["src/components/Register.js:21-24#agent.Auth.register", "src/agent.js:34-35#register"]},
+    {"id": "session", "hard": true, "name": "Persist session token", "evidence": ["src/middleware.js:49-61#localStorageMiddleware", "src/components/App.js:42-48#localStorage"]},
+    {"id": "stale-response", "hard": true, "name": "Drop responses after the view changed", "evidence": ["src/middleware.js:17-21#viewChangeCounter", "src/middleware.js:28-32#viewChangeCounter"]},
+    {"id": "logout", "name": "Sign out", "evidence": ["src/components/Settings.js:133#onClickLogout", "src/middleware.js:55-57#LOGOUT"]},
+    {"id": "favorited-list", "name": "List favorited articles", "evidence": ["src/components/ProfileFavorites.js:19-24#favoritedBy", "src/agent.js:57-58#favoritedBy"]},
+    {"id": "article-list", "name": "List articles with paging and filters", "evidence": ["src/agent.js:46-52#byTag", "src/components/Home/index.js:31-37#agent.Articles.feed"]},
+    {"id": "article-view", "name": "Read an article", "evidence": ["src/components/Article/index.js:22-26#agent.Articles.get", "src/components/Article/index.js:38#marked"]},
+    {"id": "article-editor", "name": "Create and edit articles", "evidence": ["src/components/Editor.js:55-69#submitForm", "src/agent.js:67-68#create"]},
+    {"id": "comments", "name": "Comments", "evidence": ["src/components/Article/CommentInput.js:22-28#createComment", "src/agent.js:71-78#Comments", "src/components/Article/DeleteButton.js:13-14#agent.Comments.delete"]},
+    {"id": "favorite", "name": "Favorite articles", "evidence": ["src/components/ArticlePreview.js:10-18#favorite", "src/agent.js:55-56#favorite"]},
+    {"id": "follow", "name": "Follow users", "evidence": ["src/components/Profile.js:64-73#follow", "src/agent.js:80-87#follow"]},
+    {"id": "settings", "name": "Update user settings", "evidence": ["src/components/Settings.js:134-135#agent.Auth.save", "src/agent.js:36-37#save"]},
+    {"id": "tags", "name": "Browse by tag", "evidence": ["src/components/Home/Tags.js:13#onClickTag", "src/agent.js:40-42#getAll"]},
+    {"id": "article-delete", "name": "Delete an article", "evidence": ["src/components/Article/ArticleActions.js:14-16#agent.Articles.del", "src/agent.js:53-54#del"]},
+    {"id": "profile-view", "name": "View a profile", "evidence": ["src/components/Profile.js:78-83#agent.Profile.get", "src/agent.js:83-84#get"]}
+  ],
+  "technologies": [
+    {"name": "JavaScript", "evidence": ["src/store.js:10#export const"]},
+    {"name": "React", "aliases": ["ReactDOM", "react-dom"], "evidence": ["src/index.js:11#ReactDOM.render"]},
+    {"name": "Redux", "evidence": ["src/store.js:24-25#createStore"]},
+    {"name": "React Redux", "aliases": ["react-redux"], "evidence": ["src/index.js:12#Provider"]},
+    {"name": "React Router", "aliases": ["react-router-dom"], "evidence": ["src/components/App.js:58-68#Route"]},
+    {"name": "SuperAgent", "evidence": ["src/agent.js:1-4#superagent"]},
+    {"name": "superagent-promise", "evidence": ["src/agent.js:1#superagent-promise"]},
+    {"name": "Marked", "evidence": ["src/components/Article/index.js:38#marked"]},
+    {"name": "redux-logger", "evidence": ["src/store.js:20#createLogger"]},
+    {"name": "react-router-redux", "evidence": ["src/store.js:7#react-router-redux"]},
+    {"name": "history", "evidence": ["src/store.js:8#createBrowserHistory"]},
+    {"name": "redux-devtools-extension", "aliases": ["Redux DevTools"], "evidence": ["src/store.js:3#redux-devtools-extension"]}
+  ],
+  "forbidden_technologies": [
+    {"names": ["prop-types", "PropTypes"], "reason": "manifest-only: the only use is commented out", "evidence": ["package.json:12#prop-types", "src/components/App.js:82-84#PropTypes"]},
+    {"names": ["Express", "Node.js server"], "reason": "insufficient evidence: the backend is a remote API", "evidence": ["src/agent.js:6#API_ROOT"]}
+  ],
+  "forbidden_evidence_paths": ["README.md"]
+}

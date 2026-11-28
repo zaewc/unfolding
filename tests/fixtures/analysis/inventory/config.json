@@ -1,0 +1,9 @@
+{
+  "contract_version": "inventory-v1",
+  "max_file_bytes": 1048576,
+  "user_exclude": ["docs/generated/**"],
+  "vendor_dirs": ["node_modules/", "vendor/", "third_party/"],
+  "generated_patterns": ["dist/**", "build/**", "*.min.js"],
+  "secret_file_patterns": [".env*", "*.pem", "*.key", "id_rsa*"],
+  "binary_extensions": [".png", ".jpg", ".gif", ".pdf", ".zip"]
+}

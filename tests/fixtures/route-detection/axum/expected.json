@@ -1,0 +1,12 @@
+{
+  "framework": "axum",
+  "rule_ids": ["axum-route-call"],
+  "routes": [
+    {"file": "src/main.rs", "line": 13, "method": "GET", "path": "/health"},
+    {"file": "src/main.rs", "line": 14, "method": "POST", "path": "/items"}
+  ],
+  "ignored": [
+    {"file": "src/lookup.rs", "reason": "no_axum_import"}
+  ],
+  "unsupported": []
+}

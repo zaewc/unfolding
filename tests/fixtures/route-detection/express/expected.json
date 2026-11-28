@@ -1,0 +1,12 @@
+{
+  "framework": "express",
+  "rule_ids": ["express-method-call"],
+  "routes": [
+    {"file": "server.js", "line": 6, "method": "GET", "path": "/health"},
+    {"file": "server.js", "line": 10, "method": "POST", "path": "/items"}
+  ],
+  "ignored": [
+    {"file": "cache.js", "reason": "no_express_import"}
+  ],
+  "unsupported": []
+}

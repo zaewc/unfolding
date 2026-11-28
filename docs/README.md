@@ -9,3 +9,4 @@ Claim markers used in every document: **[확인]** verified (source, date) ·
 | Document | What it answers |
 | --- | --- |
 | [제품 요구사항](product/prd.md) | 대상 사용자, 핵심 루프, MVP 수락 기준, 지표와 승인 대기 항목 |
+| [사용자 플로우](product/user-flows.md) | 가입·분석·학습·평가·변경 반영의 정상 경로와 실패·복구 상태 |

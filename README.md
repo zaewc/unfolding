@@ -7,7 +7,7 @@ GitHub 저장소를 연결하면 실제 코드를 근거로 프로젝트의 기�
 
 ## 현재 상태
 
-M1 기반 작업 중입니다. 빈 Next.js·Rust 앱과 고정 툴체인을 준비했으며 서비스 기능은 아직 없습니다.
+M1 기반 작업 중입니다. Next.js 준비 화면·Axum API 골격과 고정 툴체인을 갖췄으며 서비스 기능을 이어서 구현합니다.
 
 - 설계 문서: [docs/README.md](docs/README.md)
 - 개발 환경·실행: [docs/development.md](docs/development.md)

@@ -1,7 +1,8 @@
 # 개발 환경과 빈 앱 실행
 
 > **[확인]** 2026-11-28 #23의 고정 툴체인으로 빈 Rust·Next.js 앱 빌드와 타입·기동 검사를 통과했다.
-> 범위: 로컬 골격 빌드. 서비스 기능·DB·GitHub 연결·AI 호출·배포 검증은 포함하지 않는다.
+> **[확인]** 2026-11-28 #24의 Axum API·환경 설정·요청 ID·오류·JSON 로그와 정상 종료를 로컬에서 검증했다.
+> 범위: 로컬 골격. 서비스 기능·DB·GitHub 연결·AI 호출·배포 검증은 포함하지 않는다.
 > **[미결정]** 실제 데이터 보관·외부 전송 승인은 #101·#99의 경계를 유지한다.
 
 ## 선택 근거 — 2026-11-28
@@ -20,13 +21,13 @@
 
 **[확인]** [Next.js 설치 문서](https://nextjs.org/docs/app/getting-started/installation)는
 Node.js 최소 20.9를 명시한다. 현재 LTS를 선택했으며 시스템 기본 Node/Rust 버전은 변경하지 않았다.
-Rust 공통 오류 응답에 Axum·Serde, 검사에 Tokio·serde_json을 추가했다.
-Tailwind·Query·SQLx와 HTTP 서버 실행은 해당 구현 이슈에서 도입한다.
+Rust API에 Axum·Tokio·Serde·tracing/subscriber·UUID, 검사에 tower·serde_json을 추가했다.
+Tailwind·Query·SQLx는 해당 구현 이슈에서 도입한다. 의존성 선택·라이선스·크기는 #24/#115 PR에 기록한다.
 
 ## 구조
 
 - `apps/web`: Next.js App Router의 최소 앱. `/`는 로컬 SUIT를 사용하는 준비 상태 화면이며 제품 UI는 #27에서 구현한다.
-- `crates/app`: API/worker가 들어갈 바이너리. 지금은 이름만 출력하고 종료한다.
+- `crates/app`: Axum API 바이너리와 공통 오류 계약. worker 실행 모드는 #26에서 구현한다.
 - `crates/domain`, `crates/adapters`: 도메인·외부 연결의 빈 라이브러리 경계.
 - [contracts](../contracts/README.md): 이후 API 계약 위치. 아직 생성기는 없다.
 
@@ -67,3 +68,20 @@ Rust 바이너리의 이름 출력과 Next.js `/`의 HTTP 200·텍스트 응답�
 [라이선스](../fonts/OFL.txt)를 함께 보존하며 새 폰트 의존성·외부 다운로드는 추가하지 않았다.
 폰트 반영 후 빌드·타입 검사와 HTML/CSS·9개 로컬 폰트 HTTP 제공·원본 해시 검증을 통과했다.
 **[미결정]** 브라우저 연결 장애로 실제 렌더·계산 스타일 검수는 #109에서 이어서 확인한다.
+
+## API 실행 — #24
+
+**[확인]** 2026-11-28 `cargo run -p unfolding-app --locked`는 기본 `127.0.0.1:3001`에 바인딩한다.
+`UNFOLDING_BIND`로 IP:port, `UNFOLDING_LOG_LEVEL`로 off/error/warn/info/debug/trace를 설정한다.
+프로세스 환경만 읽으며 환경 파일을 로드하지 않는다. 잘못된 설정은 이름만 알리고 값은 출력하지 않는다.
+
+```sh
+UNFOLDING_BIND=127.0.0.1:3001 cargo run -p unfolding-app --locked
+curl http://127.0.0.1:3001/health
+```
+
+**[확인]** 2026-11-28 요청 로그는 app target의 JSON event·request_id·method·정적 route·status·elapsed_ms다.
+원문 URL·query·본문·헤더는 기록하지 않고 외부 라이브러리 target은 기본 필터에서 제외한다.
+헬스체크·404/405·요청 ID·설정·오류 계약 테스트 5개와 targeted Clippy를 통과했다.
+실제 프로세스의 HTTP·요청 ID·합성 민감 입력 로그 비노출·SIGTERM 정상 종료도 확인했다.
+이 골격은 아직 인증/프로젝트 API를 제공하지 않으며 `/health` 성공은 DB·AI 가용성을 뜻하지 않는다.

@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO ai_usage (account, service, call_id, job_id, model, state)\n               VALUES ($1, $2, $3, $4, $5, 'reserved')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f873c244179dd18f3ebb76adcec41d984a9e99820301f67a3cc52372d55f6821"
+}

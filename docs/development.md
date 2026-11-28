@@ -185,7 +185,7 @@ ID·시크릿 쌍 검증은 단위 테스트가 확인하고, 데이터베이스
 | --- | --- |
 | `GET /auth/github/login` | 무작위 `state`를 짧은(10분) HttpOnly 쿠키로 두고 GitHub로 리다이렉트 |
 | `GET /auth/github/callback` | `state` 쿠키와 쿼리를 상수 시간 비교 → code 교환 → `/user` 조회 → 사용자 확정 → 기존 세션 폐기(실패하면 로그인 거부) → **항상 새 세션 발급** → 웹으로 리다이렉트 |
-| `GET /auth/session` | 쿠키의 세션이 유효하면 `{user_id}`, 아니면 401 |
+| `GET /auth/session` | 쿠키의 세션이 유효하면 `{user_id, login}`(`login`은 표시용이며 식별자가 아님), 아니면 401 |
 | `POST /auth/logout` | `Origin`이 `UNFOLDING_WEB_ORIGIN`과 정확히 같을 때만 세션 폐기, 아니면 403 |
 
 쿠키는 HttpOnly·SameSite=Lax이고 웹 origin이 https이면 Secure가 붙는다(콜백은 github.com에서 오는 최상위 GET이라 Lax로 충분하다).

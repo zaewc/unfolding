@@ -131,10 +131,18 @@ struct Memory {
 
 impl UsageLedger for Memory {
     async fn begin(&self, call: &CallStart) -> Result<(), LedgerError> {
-        if self.refuses {
+        let mut reserved = self.reserved.lock().unwrap();
+        let records = self.records.lock().unwrap();
+        // Same refusals as the port requires: repeated call id, or an unsettled job.
+        let taken = reserved.iter().any(|earlier| {
+            let settled = records.iter().any(|record| record.call == *earlier);
+            (&earlier.account, &earlier.service) == (&call.account, &call.service)
+                && (earlier.call_id == call.call_id || (earlier.job_id == call.job_id && !settled))
+        });
+        if self.refuses || taken {
             return Err(LedgerError);
         }
-        self.reserved.lock().unwrap().push(call.clone());
+        reserved.push(call.clone());
         Ok(())
     }
 
@@ -253,7 +261,11 @@ async fn gateway_records_numbers_but_no_content() {
     assert_eq!(done.usage, USAGE);
     let mut slow = request("slow");
     slow.timeout = Duration::from_millis(200);
-    complete(&jeb, &ledger, CONTEXT, &slow).await.unwrap_err();
+    let second = CallContext {
+        call_id: "call-2",
+        ..CONTEXT
+    };
+    complete(&jeb, &ledger, second, &slow).await.unwrap_err();
 
     let records = ledger.records.lock().unwrap();
     // 600 * 1000 + 400 * 100 + 20 * 30_000 micro-credits.
@@ -292,6 +304,21 @@ async fn an_unrecorded_answer_is_withheld() {
             provider: None
         }
     );
+    // The unsettled reservation blocks the job's next call.
+    let retry = CallContext {
+        call_id: "call-2",
+        ..CONTEXT
+    };
+    assert_eq!(
+        complete(&jeb, &ledger, retry, &request("ok"))
+            .await
+            .unwrap_err(),
+        GatewayError::NotStarted
+    );
+    let ledger = Memory {
+        broken: true,
+        ..Memory::default()
+    };
     assert_eq!(
         complete(&jeb, &ledger, CONTEXT, &request("429 insufficient_quota"))
             .await

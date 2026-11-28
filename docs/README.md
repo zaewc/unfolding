@@ -8,3 +8,4 @@ Claim markers used in every document: **[확인]** verified (source, date) ·
 
 | Document | What it answers |
 | --- | --- |
+| [제품 요구사항](product/prd.md) | 대상 사용자, 핵심 루프, MVP 수락 기준, 지표와 승인 대기 항목 |

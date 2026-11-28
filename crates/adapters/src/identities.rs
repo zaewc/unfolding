@@ -46,3 +46,13 @@ pub async fn user_for_github(
     }
     Err(sqlx::Error::RowNotFound)
 }
+
+/// The display name last seen for a user's GitHub account, if linked.
+pub async fn login_for_user(pool: &PgPool, user_id: Uuid) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar!(
+        "SELECT login FROM github_identities WHERE user_id = $1",
+        user_id
+    )
+    .fetch_optional(pool)
+    .await
+}

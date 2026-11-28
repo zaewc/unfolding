@@ -215,6 +215,8 @@ async fn complete_login(
 #[derive(Serialize)]
 struct SessionView {
     user_id: String,
+    /// GitHub display name; can change, never an identifier.
+    login: Option<String>,
 }
 
 async fn session(
@@ -229,9 +231,13 @@ async fn session(
         .await
         .map_err(|_| error(ErrorKind::Internal, &id))?
         .ok_or_else(|| error(ErrorKind::Unauthorized, &id))?;
+    let login = identities::login_for_user(&auth.pool, active.user_id)
+        .await
+        .map_err(|_| error(ErrorKind::Internal, &id))?;
     Ok(with_cookies(
         Json(SessionView {
             user_id: active.user_id.to_string(),
+            login,
         })
         .into_response(),
         Vec::new(),

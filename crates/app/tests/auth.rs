@@ -206,6 +206,10 @@ async fn full_login_creates_a_user_a_protected_cookie_and_a_working_session(pool
             .await
             .unwrap();
     assert_eq!(body["user_id"], user_id);
+    assert_eq!(
+        body["login"], "octo",
+        "display name comes from the identity"
+    );
 }
 
 #[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]

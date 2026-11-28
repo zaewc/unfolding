@@ -88,3 +88,21 @@ async fn deleting_the_user_removes_the_identity(pool: PgPool) {
         .unwrap();
     assert_eq!(identities_count(&pool).await, 0);
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn login_is_looked_up_by_user_and_absent_without_an_identity(pool: PgPool) {
+    let user = identities::user_for_github(&pool, 8, "octo").await.unwrap();
+    assert_eq!(
+        identities::login_for_user(&pool, user)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("octo")
+    );
+    let bare: sqlx::types::Uuid =
+        sqlx::query_scalar("INSERT INTO users DEFAULT VALUES RETURNING id")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(identities::login_for_user(&pool, bare).await.unwrap(), None);
+}

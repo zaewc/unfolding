@@ -1,0 +1,45 @@
+{
+  "contract_version": "baseline-decision-v1",
+  "config": {
+    "compare_commit_limit": 500,
+    "pipeline_version_current": "analysis-pipeline-2"
+  },
+  "note": "합성 사례. SHA는 테스트용 40자 문자열이다. compare_commit_limit 500은 [제안] 값이며 벤치마크로 확정한다.",
+  "cases": [
+    {
+      "id": "ancestor-small-push",
+      "input": {"project_id": "p1", "branch_before": "main", "branch_after": "main", "baseline_sha": "1111111111111111111111111111111111111111", "target_sha": "2222222222222222222222222222222222222222", "baseline_snapshot_exists": true, "is_ancestor": true, "compare_commit_count": 3, "pipeline_version_baseline": "analysis-pipeline-2"},
+      "expected": {"decision": "incremental", "reason": "ancestor_within_limit", "reuse_blob_cache": true}
+    },
+    {
+      "id": "force-push-non-ancestor",
+      "input": {"project_id": "p1", "branch_before": "main", "branch_after": "main", "baseline_sha": "1111111111111111111111111111111111111111", "target_sha": "3333333333333333333333333333333333333333", "baseline_snapshot_exists": true, "is_ancestor": false, "compare_commit_count": null, "pipeline_version_baseline": "analysis-pipeline-2"},
+      "expected": {"decision": "full_reanalysis", "reason": "baseline_not_ancestor", "reuse_blob_cache": true}
+    },
+    {
+      "id": "compare-limit-exceeded",
+      "input": {"project_id": "p1", "branch_before": "main", "branch_after": "main", "baseline_sha": "1111111111111111111111111111111111111111", "target_sha": "4444444444444444444444444444444444444444", "baseline_snapshot_exists": true, "is_ancestor": true, "compare_commit_count": 800, "pipeline_version_baseline": "analysis-pipeline-2"},
+      "expected": {"decision": "full_reanalysis", "reason": "compare_limit_exceeded", "reuse_blob_cache": true}
+    },
+    {
+      "id": "baseline-snapshot-missing",
+      "input": {"project_id": "p1", "branch_before": "main", "branch_after": "main", "baseline_sha": "1111111111111111111111111111111111111111", "target_sha": "2222222222222222222222222222222222222222", "baseline_snapshot_exists": false, "is_ancestor": true, "compare_commit_count": 3, "pipeline_version_baseline": "analysis-pipeline-2"},
+      "expected": {"decision": "full_reanalysis", "reason": "baseline_snapshot_missing", "reuse_blob_cache": true}
+    },
+    {
+      "id": "branch-switched",
+      "input": {"project_id": "p1", "branch_before": "main", "branch_after": "feature/search", "baseline_sha": "1111111111111111111111111111111111111111", "target_sha": "5555555555555555555555555555555555555555", "baseline_snapshot_exists": true, "is_ancestor": false, "compare_commit_count": null, "pipeline_version_baseline": "analysis-pipeline-2"},
+      "expected": {"decision": "full_reanalysis", "reason": "branch_changed", "reuse_blob_cache": true}
+    },
+    {
+      "id": "pipeline-version-changed",
+      "input": {"project_id": "p1", "branch_before": "main", "branch_after": "main", "baseline_sha": "1111111111111111111111111111111111111111", "target_sha": "2222222222222222222222222222222222222222", "baseline_snapshot_exists": true, "is_ancestor": true, "compare_commit_count": 3, "pipeline_version_baseline": "analysis-pipeline-1"},
+      "expected": {"decision": "full_reanalysis", "reason": "pipeline_version_changed", "reuse_blob_cache": false}
+    },
+    {
+      "id": "same-sha-noop",
+      "input": {"project_id": "p1", "branch_before": "main", "branch_after": "main", "baseline_sha": "2222222222222222222222222222222222222222", "target_sha": "2222222222222222222222222222222222222222", "baseline_snapshot_exists": true, "is_ancestor": true, "compare_commit_count": 0, "pipeline_version_baseline": "analysis-pipeline-2"},
+      "expected": {"decision": "noop", "reason": "same_sha", "reuse_blob_cache": false}
+    }
+  ]
+}

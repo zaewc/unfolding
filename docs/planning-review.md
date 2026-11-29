@@ -3,6 +3,7 @@
 > **[확인]** 2026-11-28 제품·아키텍처·디자인 문서 9개와 프로젝트 Skill 3개를 대조했다.
 > 출처: 아래 문서·이슈. 검토는 설계 일관성 확인이며 구현·보안·사용성·운영 검증이 아니다.
 > **[확인]** 2026-11-28 소유자 #16–#21 결정과 #22 미확인 고지 기록을 마쳤다. M1 골격은 각 이슈에서 진행한다.
+> **[확인]** 2026-11-29 #170의 Spatial / Explorative 결정이 #19의 전체 방향을 대체한다. 현재 기준은 [공간 디자인 시스템](design/spatial-design-system.md)이다.
 > **[미결정]** 실제 데이터 보관·전송 및 출시 전에 #99 공급자 정책·#101 보관 기한 승인이 필요하다.
 
 ## 요구사항 추적
@@ -43,7 +44,7 @@
 | [#16](https://github.com/zaewc/unfolding/issues/16) | **[확인]** 2026-11-28 소유자 혼합 방식 채택; 체험 수치 상한은 #40에서 검증 |
 | [#17](https://github.com/zaewc/unfolding/issues/17) | **[확인]** 2026-11-28 소유자 GitHub App 채택; 앱 등록·최소 권한 검증은 #30 |
 | [#18](https://github.com/zaewc/unfolding/issues/18) | **[확인]** 2026-11-28 소유자 A안 채택; 기간·삭제/백업 기한은 #101로 분리 |
-| [#19](https://github.com/zaewc/unfolding/issues/19) | **[확인]** 2026-11-28 소유자 주석 달린 원고·색·레이아웃 채택; 후속 요청 #109로 폰트는 로컬 SUIT·시스템 monospace로 변경 |
+| [#19](https://github.com/zaewc/unfolding/issues/19) → [#170](https://github.com/zaewc/unfolding/issues/170) | **[확인]** 2026-11-29 Spatial / Explorative로 전체 방향 대체; 레슨 읽기 원칙·#109 SUIT·#163 팔레트 유지. 구조/프로토타입 검토는 별도 |
 | [#20](https://github.com/zaewc/unfolding/issues/20) | **[확인]** 2026-11-28 소유자 기본 스택·모노레포·API/worker 같은 바이너리 모드 채택; #23에서 검증 |
 | [#21](https://github.com/zaewc/unfolding/issues/21) | **[확인]** 2026-11-28 소유자 자유 Tutor MVP 제외 채택; 1회성 재설명은 별도 검토 후보 |
 | [#22](https://github.com/zaewc/unfolding/issues/22) | **[확인]** 미확인 시 고지 문구를 [보안 정책](architecture/security-and-privacy.md)에 정리; 실제 정책 확인·비공개 전송 승인은 남음 |

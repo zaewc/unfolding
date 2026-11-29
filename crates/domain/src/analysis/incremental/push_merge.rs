@@ -57,14 +57,16 @@ pub fn merge(
         }
     }
 
+    let mut emitted: Vec<String> = Vec::new();
     groups
         .iter()
         .filter_map(|group| {
             let last = group[group.len() - 1];
             let key = format!("{}|{}|{}", last.project, last.sha, pipeline_version);
-            if existing_keys.contains(&key.as_str()) {
+            if existing_keys.contains(&key.as_str()) || emitted.contains(&key) {
                 return None;
             }
+            emitted.push(key.clone());
             let mut superseded: Vec<String> = Vec::new();
             for e in &group[..group.len() - 1] {
                 if e.sha != last.sha && !superseded.iter().any(|s| s == e.sha) {
@@ -209,5 +211,18 @@ mod tests {
         let existing: Vec<&str> = existing.iter().map(|s| s.as_str()).collect();
         let jobs = merge(&[ev("main", S1, 0)], PIPE, &existing, &cfg());
         assert!(jobs.is_empty());
+    }
+
+    #[test]
+    fn same_key_from_two_groups_in_one_call_emits_once() {
+        let jobs = merge(
+            &[ev("main", S1, 0), ev("main", S1, 45_000)],
+            PIPE,
+            &[],
+            &cfg(),
+        );
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].merged_event_count, 1);
+        assert_eq!(jobs[0].idempotency_key, key(S1, PIPE));
     }
 }

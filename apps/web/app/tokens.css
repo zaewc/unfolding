@@ -1,0 +1,25 @@
+/* Design tokens from docs/design/design-principles.md. Only the theme and
+   utilities layers are imported (no preflight), so existing screens keep their
+   current styles. `static` keeps every variable in the output even when no
+   utility uses it. Light theme only; dark waits for a contrast check. */
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+@theme static {
+  --color-*: initial;
+  --color-surface: #fff;
+  --color-surface-hover: #f1f3f5;
+  --color-ink: #20252b;
+  --color-ink-muted: #505b65;
+  --color-border-control: #505b65;
+  --color-accent: #245c4a;
+  --color-accent-strong: #1b4739;
+  --color-on-accent: #fff;
+  --color-focus: #245c4a;
+  --color-error: #8a2c2c;
+
+  --font-sans: var(--font-suit), system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+
+  /* Spacing is --spacing (0.25rem) times n: 1, 2, 3, 4, 6, 8 give 4/8/12/16/24/32px. */
+}

@@ -13,6 +13,7 @@ Claim markers used in every document: **[확인]** verified (source, date) ·
 | [사용자 플로우](product/user-flows.md) | 가입·분석·학습·평가·변경 반영의 정상 경로와 실패·복구 상태 |
 | [시스템 개요](architecture/system-overview.md) | 모듈·프로세스 경계, 기술 선택, 작업 계약과 오류·관측성 |
 | [도메인 모델](architecture/domain-model.md) | 엔티티 관계, 스냅샷·레슨 버전, 기능 정체성과 진척도 불변 조건 |
+| [GitHub App 등록과 최소 권한](architecture/github-app.md) | App 권한·이벤트 목록, 개발/운영 분리, 개인 키 보관, 설정 이름, 소유자 수동 등록 절차 |
 | [Developer Knowledge Graph](architecture/developer-knowledge-graph.md) | 기존 엔티티 재사용, 경험·문서·근거 확장, PostgreSQL 투영·성취/권한 경계 |
 | [ADR-0001: 사용자 지식 overlay](architecture/decisions/0001-developer-knowledge-overlay.md) | Proposed 상태의 확장 경계·대안·trade-off와 소유자 검토 조건 |
 | [저장소·증분 분석](architecture/repository-analysis.md) | 추출·AI 해석·근거 검증, 캐시와 변경 영향·예외 처리 |

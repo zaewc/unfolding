@@ -2,7 +2,8 @@
 
 > **[제안]** 상태 Proposed. 코드의 존재·작성 기여·정량 성과·실제 이해도는 다른 증거 축이다.
 > **[확인]** 2026-11-29 [기존 근거 계약](repository-analysis.md)·[도메인](domain-model.md)·[출력 검사](../../crates/domain/src/ai/output.rs)를 확인했다. 경험 EvidenceLink 구현은 없다.
-> **[미결정]** #183 검증 축·기여/측정 수락 기준, #185 무효화, #178 개인정보 정책. 설계 문서 병합은 검증 완료가 아니다.
+> **[제안]** #183: 축별 state 집합·정정 이력·fixture F1–F10을 문서화했다(실행 NOT RUN).
+> **[미결정]** 기여 identity 증거 범위, #185 무효화, #178 개인정보 정책. 설계 문서 병합은 검증 완료가 아니다.
 
 ## 배경과 문제 / 목표 / 비목표
 
@@ -88,3 +89,43 @@ AI confidence를 증거 점수로 쓰는 대안은 제외한다. 근거 설명·
 각 명제에 어떤 축이 확인/미확인/상충인지 설명하고, 접근 차단과 평가 이력 보존을 동시에 검증해야 한다.
 **[미결정]** #183 명제별 수락 조건·기여 identity 증거·측정 검토 수준, #185 변경/삭제 lineage 성능, #178 보관/권한 확대 범위.
 실제 기여 귀속 정확도·수치 재현·대규모 무효화 성능은 NOT RUN이다.
+
+## 세부 계약 / 축 상태 / 정정 이력 (#183)
+
+**[제안]** 각 축은 `{state, reason_code, evidence_refs[], method_version, checked_at}`를 갖고, 상태는 축마다 닫힌 집합이다.
+축 사이 상태를 합성하는 필드(총점·종합 배지)는 계약에 두지 않는다.
+
+| 축 | 허용 state | 비고 |
+| --- | --- | --- |
+| self_report | `stated` / `retracted` | 원문 DocumentSpan과 검토 revision 필수 |
+| repository_observation | `observed` / `not_observed` / `out_of_scope` | `observed`는 같은 snapshot의 CodeReference만; 정적 관찰과 실행 사실 구분 |
+| attribution | `attributed` / `partial` / `unknown` / `unavailable` | `partial`=공동·대리·리뷰만; 이메일/계정명 일치만으로 `attributed` 금지 |
+| claim_support | `supported` / `insufficient` / `unmeasured` | 명제별 수락 조건 충족 여부; 수치는 측정환경·방법·baseline·artifact가 모두 있어야 `supported` |
+| conflict | `none` / `open` / `resolved_by_user` | `open`이면 충돌 항목을 함께 노출하고 다른 축을 덮어쓰지 않음 |
+
+**[제안]** 정정 이력은 append-only `EvidenceLinkRevision {link_id, revision, actor(user|system|ai_candidate), action(accept|correct|reject|retract|supersede), prev_revision, reason_code, created_at}`로 둔다.
+원문·AI 후보·검증 판정·사용자 판정은 서로 다른 레코드이며, 정정은 이전 revision을 삭제하지 않고 `supersede`한다.
+근거 삭제·권한 철회는 해당 참조만 tombstone하고 다른 독립 근거와 과거 판정 이력은 보존한다(열람은 즉시 차단).
+
+## Fixture 계획 (수락 기준 매핑)
+
+**[제안]** 모두 합성 데이터로 작성하며 실제 사용자 문서·비공개 코드는 쓰지 않는다. 기대값은 축별 state로 기술한다.
+
+| # | 시나리오 | 기대 축 상태 |
+| --- | --- | --- |
+| F1 | 구현은 있으나 해당 사용자 기여 근거 없음 | self_report=stated, observation=observed, attribution=unknown, support=insufficient |
+| F2 | “N% 개선” 주장에 측정 자료 없음 | observation=observed(구현), support=unmeasured; 수치 명제는 Unverified |
+| F3 | 공동 작업·대리 commit | attribution=partial; “단독 구현” 명제는 승인하지 않음 |
+| F4 | 이메일/계정명만 일치 | attribution=unknown(귀속 방법 한계 기록) |
+| F5 | 상충 측정(자기보고 수치 vs 업로드 artifact) | conflict=open; 두 값을 병기, 평균 금지 |
+| F6 | manifest에만 라이브러리 존재 | observation=not_observed(직접 구현 명제); 의존성 선언은 별도 기록 |
+| F7 | 근거 파일 삭제/rename | 해당 ref tombstone, 새 snapshot 재검증 전 support 재계산 대기, 이력 보존 |
+| F8 | 사용자 정정 후 재정정 | revision 체인 `correct`→`supersede`; 원문·이전 판정 조회 가능 |
+| F9 | 철회 중 job 진행 | generation fence로 게시 차단, 부분 산출물 정리 |
+| F10 | 구버전 Assessment의 Verified | 과거 Attempt 보존, “현재 재검증 필요”를 별도 표시 |
+
+## 검토 판정
+
+**[추론]** 위 계약과 fixture는 #183 수락 기준(구현만·수치 없음·공동·상충·삭제·정정 이력)을 문서 수준에서 모두 대응한다.
+**[미결정]** 저장 스키마 확정과 기여 identity 증거 범위는 #178/#185 및 승인된 구현 이슈에서 결정한다.
+**NOT RUN**: fixture 실행·귀속 정확도·수치 재현은 구현 이슈 이전이므로 수행하지 않았다.

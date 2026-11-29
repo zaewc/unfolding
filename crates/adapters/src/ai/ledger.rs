@@ -4,7 +4,7 @@
 use std::time::{Duration, UNIX_EPOCH};
 
 use sqlx::PgPool;
-use unfolding_domain::ai::budget::{Limits, Spend, admit, used};
+use unfolding_domain::ai::budget::{Limits, Refusal, Spend, admit, next_reset, used};
 use unfolding_domain::ai::{
     BeginError, CallStart, Charge, ErrorKind, LedgerError, Usage, UsageLedger, UsageRecord,
 };
@@ -56,7 +56,8 @@ impl UsageLedger for PgLedger {
         // shortcut: 계정의 지난 행까지 훑는다. 느려지면 `settled_at` 인덱스를 추가한다.
         let rows = sqlx::query!(
             r#"SELECT COALESCE(micro_credits, reserved_micro_credits, 0) AS "amount!",
-                   floor(extract(epoch FROM settled_at))::bigint AS settled_at
+                   floor(extract(epoch FROM settled_at))::bigint AS settled_at,
+                   COALESCE(error_kind = 'quota_exhausted', false) AS "quota!"
                FROM ai_usage
                WHERE account = $1 AND service = $2
                  AND (state = 'reserved' OR settled_at > clock_timestamp() - interval '1 day')"#,
@@ -67,11 +68,23 @@ impl UsageLedger for PgLedger {
         .await
         .map_err(broken)?;
 
+        let at = |secs: i64| UNIX_EPOCH + Duration::from_secs(secs.max(0) as u64);
+        let now = at(now);
+        // 공급자가 오늘 한도 소진을 알렸으면 로컬 원장의 잔액과 관계없이 정지한다.
+        // shortcut: 한도를 올려도 KST 자정까지 정지한다. 필요하면 사용자 재개를 추가한다.
+        let reset = next_reset(now);
+        if rows
+            .iter()
+            .any(|row| row.quota && row.settled_at.is_some_and(|s| next_reset(at(s)) == reset))
+        {
+            return Err(BeginError::Refused(Refusal::QuotaExhausted {
+                until: reset,
+            }));
+        }
         let running = rows.iter().filter(|row| row.settled_at.is_none()).count();
         if running >= limits.concurrent_calls as usize {
             return Err(BeginError::LaneBusy);
         }
-        let at = |secs: i64| UNIX_EPOCH + Duration::from_secs(secs.max(0) as u64);
         let spends: Vec<_> = rows
             .iter()
             .map(|row| {
@@ -87,9 +100,9 @@ impl UsageLedger for PgLedger {
             .collect();
         admit(
             limits.daily_micro_credits,
-            used(&spends, at(now)),
+            used(&spends, now),
             call.reserved_micro_credits,
-            at(now),
+            now,
         )
         .map_err(BeginError::Refused)?;
 

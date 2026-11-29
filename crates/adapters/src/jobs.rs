@@ -193,6 +193,60 @@ pub async fn fail(
     })
 }
 
+/// [`defer`]의 결과.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeferOutcome {
+    Deferred,
+    /// 대기 상한을 넘어 `failed`로 끝냈다. `last_error`는 마지막 대기 사유다.
+    Expired,
+    Cancelled,
+    /// fence가 낡아 아무것도 바꾸지 않았다.
+    Lost,
+}
+
+/// 한도 대기: 이번 시도를 되돌리고 `after` 뒤에 다시 실행한다. 사유(`last_error`)와
+/// 재개 시각(`run_at`)이 사용자 안내의 근거다. 대기는 시도 횟수를 쓰지 않으므로
+/// 생성 후 `max_age`가 지나면 실패로 끝낸다. 취소 요청이 있으면 취소만 한다.
+pub async fn defer(
+    pool: &PgPool,
+    id: Uuid,
+    fence: i64,
+    reason: &str,
+    after: Duration,
+    max_age: Duration,
+) -> Result<DeferOutcome, sqlx::Error> {
+    let state = sqlx::query_scalar!(
+        r#"UPDATE jobs SET
+               state = CASE WHEN cancel_requested THEN 'cancelled'
+                            WHEN created_at + $5::float8 * interval '1 second' <= now() THEN 'failed'
+                            ELSE 'queued' END,
+               finished_at = CASE WHEN cancel_requested
+                                    OR created_at + $5::float8 * interval '1 second' <= now()
+                                  THEN now() END,
+               attempts = CASE WHEN cancel_requested THEN attempts
+                               ELSE GREATEST(attempts - 1, 0) END,
+               run_at = CASE WHEN cancel_requested THEN run_at
+                             ELSE now() + $4::float8 * interval '1 second' END,
+               last_error = CASE WHEN cancel_requested THEN last_error ELSE $3 END,
+               lease_until = NULL, updated_at = now()
+           WHERE id = $1 AND fence = $2 AND state = 'running'
+           RETURNING state"#,
+        id,
+        fence,
+        reason,
+        secs(after),
+        secs(max_age),
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(match state.as_deref() {
+        Some("queued") => DeferOutcome::Deferred,
+        Some("cancelled") => DeferOutcome::Cancelled,
+        Some(_) => DeferOutcome::Expired,
+        None => DeferOutcome::Lost,
+    })
+}
+
 /// Cancels a queued job immediately, or asks a running one to stop (seen on its
 /// next heartbeat). Returns `false` for finished or unknown jobs.
 pub async fn cancel(pool: &PgPool, id: Uuid) -> Result<bool, sqlx::Error> {

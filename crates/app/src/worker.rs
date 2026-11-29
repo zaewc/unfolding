@@ -20,6 +20,9 @@ use unfolding_adapters::jobs::{self, Claimed, Lease};
 pub struct JobError {
     pub code: &'static str,
     pub retryable: bool,
+    /// 한도 대기. 있으면 `retryable` 대신 시도 횟수를 쓰지 않고 이만큼 미룬다.
+    /// 다시 실행해도 `attempt`가 같으므로 호출 식별자는 `fence`로 만든다.
+    pub wait: Option<Duration>,
 }
 
 type HandlerFuture = Pin<Box<dyn Future<Output = Result<(), JobError>> + Send>>;
@@ -55,6 +58,8 @@ pub struct Settings {
     pub idle_poll: Duration,
     pub retry_base: Duration,
     pub retry_max: Duration,
+    /// 한도 대기를 반복하는 job은 생성 후 이 시간이 지나면 실패한다.
+    pub max_wait: Duration,
 }
 
 impl Default for Settings {
@@ -65,6 +70,7 @@ impl Default for Settings {
             idle_poll: Duration::from_secs(2),
             retry_base: Duration::from_secs(5),
             retry_max: Duration::from_secs(15 * 60),
+            max_wait: Duration::from_secs(72 * 60 * 60),
         }
     }
 }
@@ -152,6 +158,17 @@ async fn run_one(pool: &PgPool, registry: &Registry, settings: &Settings, job: C
             Ok(true) => tracing::info!(job_id = %id, kind = %kind, "job_succeeded"),
             Ok(false) => tracing::warn!(job_id = %id, kind = %kind, "job_stale_fence"),
             Err(error) => tracing::warn!(job_id = %id, error = %error, "job_complete_failed"),
+        },
+        Some(Err(JobError {
+            code,
+            wait: Some(after),
+            ..
+        })) => match jobs::defer(pool, id, fence, code, after, settings.max_wait).await {
+            Ok(outcome) => tracing::info!(
+                job_id = %id, kind = %kind, code, wait_secs = after.as_secs(),
+                outcome = ?outcome, "job_deferred"
+            ),
+            Err(error) => tracing::warn!(job_id = %id, error = %error, "job_defer_failed"),
         },
         Some(Err(failure)) => {
             let delay = backoff(settings, attempt);

@@ -24,12 +24,6 @@ p {
   overflow-wrap: anywhere;
 }
 
-.wordmark {
-  color: var(--color-accent);
-  font-size: 0.875rem;
-  font-weight: 600;
-}
-
 h1 {
   margin: 0 0 1rem;
   font-size: 1.5rem;
@@ -65,22 +59,6 @@ strong {
 
 .action {
   margin-block: 1.5rem;
-}
-
-.bar {
-  box-sizing: border-box;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem 1rem;
-  max-inline-size: 48rem;
-  margin-inline: auto;
-  padding: 1rem 1.5rem 0;
-}
-
-.bar .wordmark {
-  margin: 0;
 }
 
 .account {
@@ -149,4 +127,45 @@ strong {
 
 .problem strong {
   color: var(--color-error);
+}
+
+.brandbar {
+  background: var(--color-brand-surface);
+  color: var(--color-on-brand);
+}
+
+.brandbar-inner {
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  max-inline-size: 48rem;
+  margin-inline: auto;
+  padding: 0.75rem 1.5rem;
+}
+
+.brand {
+  display: inline-flex;
+}
+
+.brand img {
+  display: block;
+  block-size: auto;
+  max-inline-size: 100%;
+}
+
+.brandbar .button {
+  border-color: var(--color-on-brand);
+  background: transparent;
+  color: var(--color-on-brand);
+}
+
+.brandbar .button:hover {
+  background: rgb(255 255 255 / 0.14);
+}
+
+.brandbar :focus-visible {
+  outline-color: var(--color-on-brand);
 }

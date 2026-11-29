@@ -26,7 +26,7 @@ fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
 }
 
 fn hex_decode(text: &str) -> Option<Vec<u8>> {
-    if !text.len().is_multiple_of(2) || !text.is_ascii() {
+    if !text.len().is_multiple_of(2) || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     (0..text.len())
@@ -125,6 +125,7 @@ mod tests {
             "",
             "sha256=",
             "sha256=zz",
+            "sha256=+0",
             &good[7..],
             &good.replace("sha256=", "sha1="),
             &good[..good.len() - 2],

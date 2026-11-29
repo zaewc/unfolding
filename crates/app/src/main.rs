@@ -50,8 +50,6 @@ async fn serve_api(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 policy: Default::default(),
                 web_origin: config.web_origin.clone(),
             }));
-        } else {
-            tracing::warn!("auth_routes_disabled");
         }
         if let Some(secret) = &config.webhook_secret {
             tracing::info!("webhook_route_enabled");
@@ -62,7 +60,8 @@ async fn serve_api(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 },
             ));
         }
-    } else {
+    }
+    if config.github.is_none() {
         tracing::warn!("auth_routes_disabled");
     }
     let app = router_with(extra);

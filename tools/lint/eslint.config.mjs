@@ -11,7 +11,7 @@ const web = path.resolve(import.meta.dirname, "../../apps/web");
 export default defineConfig([
   globalIgnores(["**/.next/**", "**/node_modules/**", "**/next-env.d.ts"]),
   ...nextVitals,
-  { settings: { next: { rootDir: "apps/web" } } },
+  { settings: { next: { rootDir: web } } },
   {
     files: ["apps/web/**/*.{ts,tsx}"],
     extends: [tseslint.configs.strictTypeChecked, tseslint.configs.stylisticTypeChecked],
@@ -20,7 +20,6 @@ export default defineConfig([
     },
     rules: {
       "@typescript-eslint/consistent-type-imports": "error",
-      "@typescript-eslint/no-unnecessary-condition": "error",
       "@typescript-eslint/restrict-template-expressions": [
         "error",
         { allowNumber: true },
@@ -45,7 +44,8 @@ export default defineConfig([
   },
   {
     // node:test registers tests synchronously and its runner awaits them; the
-    // returned promises are not meant to be awaited by the caller.
+    // returned promises are not meant to be awaited by the caller. This turns the
+    // rule off for every test file, so await real async work inside the tests.
     files: ["apps/web/**/*.test.ts"],
     rules: { "@typescript-eslint/no-floating-promises": "off" },
   },

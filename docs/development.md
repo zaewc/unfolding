@@ -2,7 +2,7 @@
 
 > **[확인]** 2026-11-28 #23의 고정 툴체인으로 빈 Rust·Next.js 앱 빌드와 타입·기동 검사를 통과했다.
 > **[확인]** 2026-11-28 #24의 Axum API·환경 설정·요청 ID·오류·JSON 로그와 정상 종료를 로컬에서 검증했다.
-> 범위: 개발 환경과 로컬 실행·검증 기록(툴체인, API, DB·작업 큐·세션, GitHub 로그인, 웹 로그인 화면).
+> 범위: 개발 환경과 로컬 실행·검증 기록(툴체인, API, DB·작업 큐·세션, GitHub 로그인, 웹 로그인 화면, 웹훅 수신, 웹 린트).
 > 저장소 연결·분석·AI 호출·배포 검증은 포함하지 않는다.
 > **[미결정]** 실제 데이터 보관·외부 전송 승인은 #101·#99의 경계를 유지한다.
 
@@ -304,15 +304,17 @@ HMAC은 새 의존성 없이 기존 `sha2`로 구현했고 RFC 4231 벡터 2개(
 
 ## 웹 린트 — #120
 
-**[확인]** 2026-11-29 소유자가 ESLint를 엄격하게 쓰기로 정했다. 대안은 Biome(의존성 1개·빠름)이었으나 타입 인식 규칙과 Next.js 전용 규칙의 폭에서 ESLint를 택했다.
+**[확인]** 2026-11-29 소유자가 ESLint를 엄격하게 쓰라고 요청했다(#120 진행 지시, 대화). 대안은 Biome이었다(의존성이 1개이고 빠를 것으로 본다 **[추론]**). 타입 인식 규칙과 Next.js 전용 규칙의 폭에서 ESLint를 택했다 **[추론]**.
 `pnpm lint`가 `apps/web`을 검사하고 CI web job의 Lint 단계가 `--max-warnings 0`으로 실행한다.
 규칙: `eslint-config-next`(core-web-vitals: react·react-hooks·jsx-a11y·next) + typescript-eslint `strictTypeChecked`·`stylisticTypeChecked`
 + `eqeqeq`·`curly`·`no-console`·`consistent-type-imports`·`no-unnecessary-condition` 등. 의도적 위반 파일로 7건이 모두 잡힘을 확인했다(수동).
-기존 코드의 지적(테스트의 `Array<T>`·`type`→`interface`·`String(Request)`, `<a href="/">`→`next/link`)은 이 변경에서 고쳤다.
+**[확인]** 2026-11-29 `pnpm lint`는 기존 코드를 고친 뒤 오류·경고 0건으로 통과했다(TypeScript 6.0.3이 TypeScript 7.0.2용 `tsconfig.json`을 읽는 조합 포함). `pnpm test:web` 8건·`pnpm typecheck`·`pnpm build:web`도 통과했다.
+기존 코드의 지적(테스트의 `Array<T>`·`type`→`interface`·`String(Request)`, 로고의 `<a href="/">`→`next/link`, `postcss.config.mjs`의 익명 default export)은 이 변경에서 고쳤다.
+"다시 시도" 링크는 일부러 일반 `<a>`로 두고 해당 줄만 규칙을 끈다. 전체 새로고침이어야 세션을 API에서 다시 읽는다(클라이언트 이동이 라우터 캐시를 재사용하는지는 확인하지 않았다 **[추론]**).
 
 **[확인]** 2026-11-29 도구는 `tools/lint` 워크스페이스 패키지에 격리했다. 이유(모두 로컬 확인):
 웹 앱의 `typescript` 7.0.2는 JS API가 없어(`require('typescript').createSourceFile`이 `undefined`) typescript-eslint가 동작하지 않고,
 typescript-eslint 8.74.0의 peer 범위는 `typescript <6.1.0`이다. 그래서 린트 패키지만 `typescript` 6.0.3을 쓰고 앱의 `tsc`는 7.0.2를 유지한다.
 ESLint는 9.39.5다. 10.16.0은 `eslint-plugin-import`·`jsx-a11y`·`react`의 peer 범위(`^9`까지) 밖이다. pnpm이 9.39.5에 deprecated 표시를 보여 주므로 플러그인이 10을 지원하면 올린다 **[추론]**(deprecated 사유는 확인하지 않았다).
-라이선스는 eslint·typescript-eslint·eslint-config-next MIT, typescript 6.0.3 Apache-2.0이다. 잠금 파일이 크게 늘지만(생성 파일) 빌드 시간 도구이며 배포 번들에는 들어가지 않는다.
+라이선스는 eslint·typescript-eslint·eslint-config-next MIT, typescript 6.0.3 Apache-2.0이다. 잠금 파일이 크게 늘지만(생성 파일) 개발 의존성이라 배포 번들에 들어가지 않는 것으로 본다 **[추론]**.
 **[미결정]** 앱이 TypeScript 7.1 이상의 JS API를 쓰게 되면 `tools/lint`의 별도 `typescript`는 없앨 수 있다.

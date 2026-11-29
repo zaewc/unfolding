@@ -70,9 +70,12 @@ export function Unavailable() {
           다시 시도해 주세요.
         </p>
         <p className="action">
-          <Link className="button" href="/">
+          {/* A plain anchor on purpose: a full reload guarantees the session is re-read from
+            the API; a client-side navigation to the same route might reuse the router cache. */}
+        {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+        <a className="button" href="/">
             다시 시도
-          </Link>
+          </a>
         </p>
       </main>
     </>

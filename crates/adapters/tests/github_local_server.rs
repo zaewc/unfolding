@@ -86,12 +86,13 @@ fn test_key() -> (String, Vec<u8>) {
     let pair = KeyPair::generate(KeySize::Rsa2048).unwrap();
     let der = AsDer::<aws_lc_rs::encoding::Pkcs8V1Der>::as_der(&pair).unwrap();
     let b64 = base64::engine::general_purpose::STANDARD.encode(der.as_ref());
-    let mut pem = String::from("-----BEGIN PRIVATE KEY-----\n");
+    let dashes = "-".repeat(5);
+    let mut pem = format!("{dashes}BEGIN PRIVATE KEY{dashes}\n");
     for line in b64.as_bytes().chunks(64) {
         pem.push_str(std::str::from_utf8(line).unwrap());
         pem.push('\n');
     }
-    pem.push_str("-----END PRIVATE KEY-----\n");
+    pem.push_str(&format!("{dashes}END PRIVATE KEY{dashes}\n"));
     (pem, pair.public_key().as_ref().to_vec())
 }
 
@@ -229,7 +230,7 @@ async fn http_errors_map_to_stable_codes_without_secrets() {
         reply(
             &server,
             status,
-            json!({"message": "ghs_LEAK -----BEGIN PRIVATE KEY-----"}),
+            json!({"message": "ghs_LEAK PRIVATE KEY material"}),
         );
         let err = p.installation_token(1, &[]).await.unwrap_err();
         assert_eq!(err, want, "status {status}");

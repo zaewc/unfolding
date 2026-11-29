@@ -3,6 +3,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use serde::Deserialize;
+use unfolding_domain::ai::budget::Limits;
 use unfolding_domain::ai::output::{
     OutputError, StageError, check_reference, complete_valid, parse,
 };
@@ -162,7 +163,7 @@ impl Provider for Script {
 struct Calls(Mutex<Vec<(String, String)>>);
 
 impl UsageLedger for Calls {
-    async fn begin(&self, call: &CallStart) -> Result<(), LedgerError> {
+    async fn begin(&self, call: &CallStart, _: Limits) -> Result<(), BeginError> {
         let ids = (call.call_id.clone(), call.job_id.clone());
         self.0.lock().unwrap().push(ids);
         Ok(())
@@ -194,6 +195,11 @@ async fn run(replies: Vec<Result<&str, ErrorKind>>) -> Run {
             input: 1,
             cached_input: 1,
             output: 1,
+        },
+        limits: Limits {
+            daily_micro_credits: u64::MAX,
+            concurrent_calls: 1,
+            margin_percent: 0,
         },
     };
     let request = ChatRequest {

@@ -1,9 +1,12 @@
 //! PostgreSQL usage ledger. A row is inserted as `reserved` before the call and
 //! settled once afterwards; a settled row is never overwritten.
 
+use std::time::{Duration, UNIX_EPOCH};
+
 use sqlx::PgPool;
+use unfolding_domain::ai::budget::{Limits, Spend, admit, used};
 use unfolding_domain::ai::{
-    CallStart, Charge, ErrorKind, LedgerError, Usage, UsageLedger, UsageRecord,
+    BeginError, CallStart, Charge, ErrorKind, LedgerError, Usage, UsageLedger, UsageRecord,
 };
 
 #[derive(Debug, Clone)]
@@ -31,22 +34,82 @@ fn error_code(kind: ErrorKind) -> &'static str {
 }
 
 impl UsageLedger for PgLedger {
-    async fn begin(&self, call: &CallStart) -> Result<(), LedgerError> {
-        // The primary key and `ai_usage_one_reserved_idx` do the refusing, so two
-        // workers cannot both reserve.
+    async fn begin(&self, call: &CallStart, limits: Limits) -> Result<(), BeginError> {
+        let broken = |_: sqlx::Error| BeginError::Ledger;
+        let mut tx = self.0.begin().await.map_err(broken)?;
+        // 계정×서비스 lane 잠금. 트랜잭션이 끝나면 풀리므로 여러 워커의 검사와 삽입이
+        // 겹치지 않는다.
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, hashtextextended($2, 0)))")
+            .bind(&call.account)
+            .bind(&call.service)
+            .execute(&mut *tx)
+            .await
+            .map_err(broken)?;
+        // 잠금을 기다린 시간이 있으므로 `now()`가 아닌 `clock_timestamp()`를 읽는다.
+        let now = sqlx::query_scalar!(
+            r#"SELECT floor(extract(epoch FROM clock_timestamp()))::bigint AS "now!""#
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(broken)?;
+        // 오늘(KST) 마감분은 모두 최근 24시간 안에 있고, 날짜 판정은 `used`가 한다.
+        // shortcut: 계정의 지난 행까지 훑는다. 느려지면 `settled_at` 인덱스를 추가한다.
+        let rows = sqlx::query!(
+            r#"SELECT COALESCE(micro_credits, reserved_micro_credits, 0) AS "amount!",
+                   floor(extract(epoch FROM settled_at))::bigint AS settled_at
+               FROM ai_usage
+               WHERE account = $1 AND service = $2
+                 AND (state = 'reserved' OR settled_at > clock_timestamp() - interval '1 day')"#,
+            call.account,
+            call.service,
+        )
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(broken)?;
+
+        let running = rows.iter().filter(|row| row.settled_at.is_none()).count();
+        if running >= limits.concurrent_calls as usize {
+            return Err(BeginError::LaneBusy);
+        }
+        let at = |secs: i64| UNIX_EPOCH + Duration::from_secs(secs.max(0) as u64);
+        let spends: Vec<_> = rows
+            .iter()
+            .map(|row| {
+                let amount = row.amount.max(0) as u64;
+                match row.settled_at {
+                    None => Spend::Reserved(amount),
+                    Some(secs) => Spend::Settled {
+                        amount,
+                        at: at(secs),
+                    },
+                }
+            })
+            .collect();
+        admit(
+            limits.daily_micro_credits,
+            used(&spends, at(now)),
+            call.reserved_micro_credits,
+            at(now),
+        )
+        .map_err(BeginError::Refused)?;
+
+        // 중복 call id와 미정산 job은 기본키와 `ai_usage_one_reserved_idx`가 거절한다.
+        let reserved = column(call.reserved_micro_credits).map_err(|_| BeginError::Ledger)?;
         sqlx::query!(
-            r#"INSERT INTO ai_usage (account, service, call_id, job_id, model, state)
-               VALUES ($1, $2, $3, $4, $5, 'reserved')"#,
+            r#"INSERT INTO ai_usage
+                   (account, service, call_id, job_id, model, state, reserved_micro_credits)
+               VALUES ($1, $2, $3, $4, $5, 'reserved', $6)"#,
             call.account,
             call.service,
             call.call_id,
             call.job_id,
             call.model,
+            reserved,
         )
-        .execute(&self.0)
+        .execute(&mut *tx)
         .await
-        .map_err(|_| LedgerError)?;
-        Ok(())
+        .map_err(broken)?;
+        tx.commit().await.map_err(broken)
     }
 
     async fn settle(&self, record: UsageRecord) -> Result<(), LedgerError> {

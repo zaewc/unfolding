@@ -1,0 +1,24 @@
+#!/bin/sh
+# Fast local checks on what is staged. CI is the real gate: a missing tool only
+# warns here (fail open), but a failing check blocks the commit.
+staged=$(git diff --cached --name-only --diff-filter=ACMR)
+
+if printf '%s\n' "$staged" | grep -Eq '^(apps/web/|tools/lint/|package\.json$|pnpm-lock\.yaml$)'; then
+  want=$(tr -d 'v \n' <.nvmrc 2>/dev/null)
+  have=$(node -p 'process.versions.node' 2>/dev/null)
+  if ! command -v pnpm >/dev/null 2>&1; then
+    echo "husky: pnpm not found, skipping lint (CI still runs it)" >&2
+  elif [ "$have" != "$want" ]; then
+    echo "husky: Node ${have:-none}, .nvmrc wants $want; skipping lint (run 'nvm use'; CI still runs it)" >&2
+  else
+    pnpm lint || exit 1
+  fi
+fi
+
+if printf '%s\n' "$staged" | grep -Eq '\.rs$|^Cargo\.(toml|lock)$|/Cargo\.toml$'; then
+  if command -v cargo >/dev/null 2>&1; then
+    cargo fmt --all --check || { echo "husky: run 'cargo fmt --all' and stage the result" >&2; exit 1; }
+  else
+    echo "husky: cargo not found, skipping fmt check (CI still runs it)" >&2
+  fi
+fi

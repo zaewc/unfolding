@@ -2,7 +2,7 @@
 
 > **[확인]** 2026-11-28 #23의 고정 툴체인으로 빈 Rust·Next.js 앱 빌드와 타입·기동 검사를 통과했다.
 > **[확인]** 2026-11-28 #24의 Axum API·환경 설정·요청 ID·오류·JSON 로그와 정상 종료를 로컬에서 검증했다.
-> 범위: 개발 환경과 로컬 실행·검증 기록(툴체인, API, DB·작업 큐·세션, GitHub 로그인, 웹 로그인 화면, 웹훅 수신, 웹 린트).
+> 범위: 개발 환경과 로컬 실행·검증 기록(툴체인, API, DB·작업 큐·세션, GitHub 로그인, 웹 로그인 화면, 웹훅 수신, 웹 린트, 커밋 훅).
 > 저장소 연결·분석·AI 호출·배포 검증은 포함하지 않는다.
 > **[미결정]** 실제 데이터 보관·외부 전송 승인은 #101·#99의 경계를 유지한다.
 
@@ -318,3 +318,14 @@ typescript-eslint 8.74.0의 peer 범위는 `typescript <6.1.0`이다. 그래서 
 ESLint는 9.39.5다. 10.16.0은 `eslint-plugin-import`·`jsx-a11y`·`react`의 peer 범위(`^9`까지) 밖이다. pnpm이 9.39.5에 deprecated 표시를 보여 주므로 플러그인이 10을 지원하면 올린다 **[추론]**(deprecated 사유는 확인하지 않았다).
 라이선스는 eslint·typescript-eslint·eslint-config-next MIT, typescript 6.0.3 Apache-2.0이다. 잠금 파일이 크게 늘지만(생성 파일) 개발 의존성이라 배포 번들에 들어가지 않는 것으로 본다 **[추론]**.
 **[미결정]** 앱이 TypeScript 7.1 이상의 JS API를 쓰게 되면 `tools/lint`의 별도 `typescript`는 없앨 수 있다.
+
+## 커밋 훅(husky) — #167
+
+**[확인]** 2026-11-29 husky 9.1.7(MIT)로 `.husky/pre-commit`을 두었다. 스테이징된 파일이 웹(`apps/web/`·`tools/lint/`·`package.json`·`pnpm-lock.yaml`)이면 `pnpm lint`,
+Rust(`*.rs`·`Cargo.toml`·`Cargo.lock`)면 `cargo fmt --all --check`를 실행하고 실패하면 커밋을 막는다. CI(`app` 워크플로)가 최종 경계이며 CI에서는 `HUSKY=0`이다.
+도구(`pnpm`·`cargo`)가 PATH에 없으면 경고만 하고 통과한다(fail open, CI가 보완). `--no-verify` 금지 규칙은 그대로다([AGENTS.md](../AGENTS.md)).
+**[확인]** 2026-11-29 시험(수동): 웹 린트 위반(`==`)이 스테이징되면 커밋 차단, 포맷이 틀린 Rust 파일이 스테이징되면 커밋 차단, 정상 변경은 통과.
+시험 중 크레이트에 연결되지 않은 새 `.rs` 파일은 rustfmt가 검사하지 않아 통과하는 것을 확인했다(모듈로 선언된 파일만 검사된다).
+**활성화:** 새로 `pnpm install`이 설치 작업을 할 때 `prepare`가 실행되어 `core.hooksPath`가 `.husky/_`로 설정된다.
+이미 설치가 끝난 체크아웃에서는 `pnpm install`이 아무것도 하지 않아 `prepare`가 돌지 않으므로(확인함) 한 번 `pnpm prepare`를 실행한다. 로컬 git 설정이 바뀐다는 점을 알아 둔다.
+GUI 도구(VS Code의 커밋 버튼 등)에서 `pnpm`·`cargo`를 못 찾으면 경고 후 통과한다. 필요하면 husky 9의 `~/.config/husky/init.sh`에서 nvm·cargo 경로를 불러온다 **[추론]**(이 방법은 시험하지 않았다).

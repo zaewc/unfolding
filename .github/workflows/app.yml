@@ -15,6 +15,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   NEXT_TELEMETRY_DISABLED: "1"
+  HUSKY: "0" # no git hooks in CI; the checks run as steps
 
 jobs:
   rust:

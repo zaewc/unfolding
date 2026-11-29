@@ -14,6 +14,9 @@ changes. "Your code is your curriculum."
 features start only from an M1-or-later issue. Owner decisions #16–#21 are answered.
 Real-data retention and private-code transfer remain gated by #101 and #99.
 
+**Design lock (#170): B. Spatial / Explorative — Unfolding Interface.** Read
+`docs/design/spatial-design-system.md`; full UI requires architecture and prototype review.
+
 ## Where things are
 
 | Need | Go to |

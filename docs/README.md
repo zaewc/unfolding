@@ -15,8 +15,13 @@ Claim markers used in every document: **[확인]** verified (source, date) ·
 | [저장소·증분 분석](architecture/repository-analysis.md) | 추출·AI 해석·근거 검증, 캐시와 변경 영향·예외 처리 |
 | [AI 아키텍처·비용](architecture/ai-architecture.md) | JEB 확인 범위, 역할 계약, 출력 검증·계정별 큐·예산과 용량 가정 |
 | [보안·개인정보](architecture/security-and-privacy.md) | GitHub 권한, 코드 전송·격리, 비신뢰 입력과 보관·삭제 통제 |
-| [디자인 원칙](design/design-principles.md) | 주석 달린 원고 방향, 시각 계약, 외부 Skill 조사와 Anti-slop 검수 |
+| [디자인 원칙](design/design-principles.md) | 공간 탐색 방향으로의 결정 변경, 폰트·팔레트 이력과 Anti-slop 검수 |
 | [정보 구조·화면 명세](design/information-architecture.md) | 화면별 정보·행동·상태, 두 학습 경로와 반응형·접근성 수락 기준 |
+| [공간 디자인 시스템](design/spatial-design-system.md) | Spatial / Explorative 고정 방향, 표면·깊이·화면 역할과 구조/프로토타입 검토 게이트 |
+| [Knowledge Atlas](design/knowledge-atlas.md) | 관계 의미·점진 공개, 결정적 배치·증분 안정성, React Flow 평가와 AI 경계 |
+| [Code Anatomy](design/code-anatomy.md) | 기능의 정적 실행·데이터 흐름, 단계별 코드 근거·추적 한계와 복구 |
+| [공간 상호작용](design/spatial-interactions.md) | pan·zoom·선택·확장·초점·Trace·검색·복귀·키보드 계약과 Motion 평가 |
+| [반응형 탐색](design/responsive-exploration.md) | 국소 지도·관계 목록·검사 표면 전환과 모바일·무모션·접근성 검수 과제 |
 | [제품 디자인 Skill](../.claude/skills/unfolding-product-design/SKILL.md) | 제품 UI·플로우·카피의 작업 절차와 조건별 검수표 |
 | [아키텍처 Skill](../.claude/skills/unfolding-architecture/SKILL.md) | 모듈·데이터·API·작업 변경의 경계·격리·불변 조건 검토 |
 | [AI 분석 Skill](../.claude/skills/unfolding-ai-analysis/SKILL.md) | 프롬프트 계약·근거·공급자 호출·비용·주입 방어의 작업 절차 |

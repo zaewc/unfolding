@@ -241,7 +241,7 @@ async fn deferred_job_keeps_its_attempts_until_the_wait_limit(pool: PgPool) {
             .unwrap()
     };
     let due = async || {
-        sqlx::query("UPDATE jobs SET state = 'queued', finished_at = NULL, run_at = now()")
+        sqlx::query("UPDATE jobs SET state = 'queued', finished_at = NULL, run_at = now(), wait_deadline = NULL")
             .execute(&pool)
             .await
             .unwrap();
@@ -285,4 +285,28 @@ async fn deferred_job_keeps_its_attempts_until_the_wait_limit(pool: PgPool) {
         stored().await,
         ("cancelled".into(), 1, "ai_lane_busy".into())
     );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_job_past_its_wait_deadline_never_starts_again(pool: PgPool) {
+    jobs::enqueue(&pool, &NewJob::new("test", json!({})))
+        .await
+        .unwrap();
+    let job = jobs::claim(&pool, &kinds(), LEASE).await.unwrap().unwrap();
+    let hour = Duration::from_secs(3600);
+    jobs::defer(&pool, job.id, job.fence, "ai_budget_wait", hour, hour)
+        .await
+        .unwrap();
+    // 재개 시각과 마감이 모두 지난 뒤에 워커가 돌아온 상황.
+    sqlx::query("UPDATE jobs SET run_at = now(), wait_deadline = now()")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(jobs::claim(&pool, &kinds(), LEASE).await.unwrap().is_none());
+    assert_eq!(jobs::reap_expired(&pool).await.unwrap(), 1);
+    let stored: (String, String) = sqlx::query_as("SELECT state, last_error FROM jobs")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, ("failed".into(), "ai_budget_wait".into()));
 }

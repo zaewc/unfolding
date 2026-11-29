@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE ai_usage SET state = 'unconfirmed', settled_at = expires_at\n               WHERE account = $1 AND service = $2\n                 AND state = 'reserved' AND expires_at < clock_timestamp()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "cc27f0aeeb244b3742761abf9980648100277b55891803976bca564d41ade5f3"
+}

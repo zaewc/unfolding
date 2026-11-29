@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE jobs SET state = 'running', attempts = attempts + 1, fence = fence + 1,\n                  lease_until = now() + $2::float8 * interval '1 second', updated_at = now()\n           WHERE id = (\n               SELECT id FROM jobs\n               WHERE kind = ANY($1)\n                 AND NOT cancel_requested\n                 AND ((state = 'queued' AND run_at <= now())\n                   OR (state = 'running' AND lease_until < now() AND attempts < max_attempts))\n               ORDER BY priority DESC, run_at, created_at\n               FOR UPDATE SKIP LOCKED\n               LIMIT 1)\n           RETURNING id, kind, project_id, payload, attempts, fence",
+  "query": "UPDATE jobs SET state = 'running', attempts = attempts + 1, fence = fence + 1,\n                  lease_until = now() + $2::float8 * interval '1 second', updated_at = now()\n           WHERE id = (\n               SELECT id FROM jobs\n               WHERE kind = ANY($1)\n                 AND NOT cancel_requested\n                 AND (wait_deadline IS NULL OR wait_deadline > now())\n                 AND ((state = 'queued' AND run_at <= now())\n                   OR (state = 'running' AND lease_until < now() AND attempts < max_attempts))\n               ORDER BY priority DESC, run_at, created_at\n               FOR UPDATE SKIP LOCKED\n               LIMIT 1)\n           RETURNING id, kind, project_id, payload, attempts, fence",
   "describe": {
     "columns": [
       {
@@ -85,5 +85,5 @@
       false
     ]
   },
-  "hash": "8221e4b4527d013db854ac30056f7b1f12225c63857768f7c68102511ab434dd"
+  "hash": "01fa7fb7577954e3181e88db96bd7c6aa353d5651c7b9db3c9e43a9eae5947b9"
 }

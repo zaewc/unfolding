@@ -9,6 +9,9 @@ use unfolding_domain::ai::{
     BeginError, CallStart, Charge, ErrorKind, LedgerError, Usage, UsageLedger, UsageRecord,
 };
 
+/// 제한 시간이 끝난 호출이 결과를 기록할 여유.
+const SETTLE_GRACE: Duration = Duration::from_secs(60);
+
 #[derive(Debug, Clone)]
 pub struct PgLedger(pub PgPool);
 
@@ -45,6 +48,19 @@ impl UsageLedger for PgLedger {
             .execute(&mut *tx)
             .await
             .map_err(broken)?;
+        // 워커가 죽으면 예약이 남아 lane과 job을 계속 막는다. 만료된 예약은 청구됐을 수
+        // 있으므로 환불하지 않는다. 거절로 되돌려지면 행은 `reserved`로 남아 다음 예약에서
+        // 다시 마감한다. `settled_at`이 만료 시각이라 언제 마감해도 같은 일자의 사용액이다.
+        sqlx::query!(
+            r#"UPDATE ai_usage SET state = 'unconfirmed', settled_at = expires_at
+               WHERE account = $1 AND service = $2
+                 AND state = 'reserved' AND expires_at < clock_timestamp()"#,
+            call.account,
+            call.service,
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(broken)?;
         // 잠금을 기다린 시간이 있으므로 `now()`가 아닌 `clock_timestamp()`를 읽는다.
         let now = sqlx::query_scalar!(
             r#"SELECT floor(extract(epoch FROM clock_timestamp()))::bigint AS "now!""#
@@ -110,14 +126,17 @@ impl UsageLedger for PgLedger {
         let reserved = column(call.reserved_micro_credits).map_err(|_| BeginError::Ledger)?;
         sqlx::query!(
             r#"INSERT INTO ai_usage
-                   (account, service, call_id, job_id, model, state, reserved_micro_credits)
-               VALUES ($1, $2, $3, $4, $5, 'reserved', $6)"#,
+                   (account, service, call_id, job_id, model, state, reserved_micro_credits,
+                    expires_at)
+               VALUES ($1, $2, $3, $4, $5, 'reserved', $6,
+                       clock_timestamp() + $7::float8 * interval '1 second')"#,
             call.account,
             call.service,
             call.call_id,
             call.job_id,
             call.model,
             reserved,
+            (call.timeout + SETTLE_GRACE).as_secs_f64(),
         )
         .execute(&mut *tx)
         .await

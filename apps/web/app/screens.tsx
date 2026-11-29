@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type { ReactNode } from "react";
 import { apiOrigin } from "../lib/api";
 import { logout } from "./actions";
@@ -6,12 +7,12 @@ function BrandBar({ children }: { children?: ReactNode }) {
   return (
     <header className="brandbar">
       <div className="brandbar-inner">
-        <a className="brand" href="/">
+        <Link className="brand" href="/">
           <picture>
             <source media="(prefers-color-scheme: dark)" srcSet="/logo-wordmark.png" />
             <img src="/logo-wordmark-dark.png" width={136} height={30} alt="unfolding" />
           </picture>
-        </a>
+        </Link>
         {children}
       </div>
     </header>
@@ -69,7 +70,10 @@ export function Unavailable() {
           다시 시도해 주세요.
         </p>
         <p className="action">
-          <a className="button" href="/">
+          {/* A plain anchor on purpose: a full reload guarantees the session is re-read from
+            the API; a client-side navigation to the same route might reuse the router cache. */}
+        {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+        <a className="button" href="/">
             다시 시도
           </a>
         </p>

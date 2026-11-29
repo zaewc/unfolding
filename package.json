@@ -10,6 +10,7 @@
     "build:web": "pnpm --filter @unfolding/web build",
     "build:rust": "cargo build --workspace --locked",
     "typecheck": "pnpm --filter @unfolding/web typecheck",
-    "test:web": "pnpm --filter @unfolding/web test"
+    "test:web": "pnpm --filter @unfolding/web test",
+    "lint": "pnpm --filter @unfolding/lint lint"
   }
 }

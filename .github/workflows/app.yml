@@ -118,6 +118,9 @@ jobs:
       - name: Install
         if: steps.changes.outputs.code == 'true'
         run: pnpm install --frozen-lockfile
+      - name: Lint
+        if: steps.changes.outputs.code == 'true'
+        run: pnpm lint
       - name: Typecheck
         if: steps.changes.outputs.code == 'true'
         run: pnpm typecheck

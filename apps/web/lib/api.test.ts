@@ -2,12 +2,16 @@ import assert from "node:assert/strict";
 import { afterEach, describe, it, mock } from "node:test";
 import { endSession, isSessionToken, readSession } from "./api.ts";
 
-type Call = { url: string; init: RequestInit | undefined };
+interface Call {
+  url: string;
+  init: RequestInit | undefined;
+}
 
 function stubFetch(respond: () => Response | Promise<Response>): Call[] {
   const calls: Call[] = [];
   mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
-    calls.push({ url: String(input), init });
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    calls.push({ url, init });
     return respond();
   });
   return calls;
@@ -63,7 +67,7 @@ describe("readSession", () => {
   });
 
   it("maps server errors, bad bodies and network failures to unavailable, never signed out", async () => {
-    const cases: Array<() => Response | Promise<Response>> = [
+    const cases: (() => Response | Promise<Response>)[] = [
       () => json({}, 500),
       () => json({}, 503),
       () => json({}, 403),

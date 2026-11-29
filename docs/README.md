@@ -16,6 +16,9 @@ Claim markers used in every document: **[확인]** verified (source, date) ·
 | [Developer Knowledge Graph](architecture/developer-knowledge-graph.md) | 기존 엔티티 재사용, 경험·문서·근거 확장, PostgreSQL 투영·성취/권한 경계 |
 | [ADR-0001: 사용자 지식 overlay](architecture/decisions/0001-developer-knowledge-overlay.md) | Proposed 상태의 확장 경계·대안·trade-off와 소유자 검토 조건 |
 | [저장소·증분 분석](architecture/repository-analysis.md) | 추출·AI 해석·근거 검증, 캐시와 변경 영향·예외 처리 |
+| [Document Ingestion](architecture/document-ingestion.md) | 텍스트 PDF 우선 파싱·경험 추출, 단계 계약·출처·비용·실패/취소·증분 처리 |
+| [Repository Matching](architecture/repository-matching.md) | 후보 발견·신뢰 근거·사용자 확인, 다중 repo/monorepo·권한·revision 계약 |
+| [Evidence Mapping](architecture/evidence-mapping.md) | 자기보고·구현·기여·성과·이해도의 독립 검증 축과 변경/철회 전파 |
 | [AI 아키텍처·비용](architecture/ai-architecture.md) | JEB 확인 범위, 역할 계약, 출력 검증·계정별 큐·예산과 용량 가정 |
 | [보안·개인정보](architecture/security-and-privacy.md) | GitHub 권한, 코드 전송·격리, 비신뢰 입력과 보관·삭제 통제 |
 | [Developer Data Privacy](security/developer-data-privacy.md) | 문서 개인정보·동의·파일 격리·외부 전송·파생물 삭제와 추가 정책 승인 |

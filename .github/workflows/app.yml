@@ -131,6 +131,9 @@ jobs:
       - name: Build
         if: steps.changes.outputs.code == 'true'
         run: pnpm build:web
+      - name: Accessibility (axe, installed Chrome)
+        if: steps.changes.outputs.code == 'true'
+        run: pnpm a11y
       - name: Save pnpm store (main only)
         if: steps.changes.outputs.code == 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v4

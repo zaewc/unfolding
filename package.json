@@ -12,7 +12,8 @@
     "typecheck": "pnpm --filter @unfolding/web typecheck",
     "test:web": "pnpm --filter @unfolding/web test",
     "lint": "pnpm --filter @unfolding/lint lint",
-    "prepare": "husky"
+    "prepare": "husky",
+    "a11y": "pnpm --filter @unfolding/web a11y"
   },
   "devDependencies": {
     "husky": "9.1.7"

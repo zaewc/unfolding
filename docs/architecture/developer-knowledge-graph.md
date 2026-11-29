@@ -78,3 +78,52 @@ Project를 다중 repo로 재정의하는 대안은 현 불변 조건과 충돌�
 
 **[미결정]** #177/#184: concept mapping/평가 동등성 정책, 표시 그룹 필요성, typed Evidence 종류·권한 계약, projection 재계산 시점.
 #185: 사용자 작업 소유권·generation·원자적 publish·역참조 무효화와 보관 정리 구현 순서. #178: 원문 삭제와 독립 평가 이력의 보관 경계.
+
+## 소유 모듈 / ID / 관계·삭제 계약 (#177)
+
+**[제안]** 논리 모듈 소유 후보와 식별자 규칙이다. 테이블 이름·컬럼은 구현 이슈에서 정한다.
+
+| 엔티티 | 소유 모듈(후보) | 식별자 / 불변 규칙 |
+| --- | --- | --- |
+| User | Identity (기존) | `user_id`; Profile은 이를 참조만 하고 인증 정보를 복제하지 않음 |
+| DeveloperKnowledgeProfile | Knowledge Profile | `user_id`당 최대 1개; 기본 비공개; `consent_revision`·`generation` 보유 |
+| Document / DocumentVersion | Knowledge Profile | 버전은 불변(`content_hash`); 교체는 새 버전, 이전 버전은 삭제 전까지 계보 유지 |
+| Experience / Claim | Knowledge Profile | owner 고정; 정정은 revision 추가이며 원문 span은 수정하지 않음 |
+| MatchRevision | Knowledge Profile | Experience↔Project(+선택 subpath) 사용자 확인 기록; 사용자 확인 없이 확정하지 않음 |
+| EvidenceLink | Knowledge Profile | [evidence-mapping.md](evidence-mapping.md) 계약; 참조는 각자의 SHA·권한 유지 |
+| KnowledgeState | projection (파생) | user+concept 읽기 모델; 원장 아님, 언제든 재계산·폐기 가능 |
+| Project / Snapshot / CodeReference / Assessment | 기존 모듈 | 의미·ID 변경 없음; Profile은 ID로만 참조 |
+
+## 관계·삭제 계약
+
+**[제안]** 모든 Profile 엔티티는 `owner_user_id`로 격리하고 조회·작업은 현재 권한을 다시 확인한다.
+
+| 사건 | 계약 |
+| --- | --- |
+| Document 삭제 | 해당 DocumentVersion·span·파생 Claim 후보 삭제; 사용자가 확정한 Claim/Experience는 원문 참조만 tombstone하고 사용자 선택에 따라 유지/삭제 |
+| Experience 삭제 | MatchRevision·EvidenceLink·KnowledgeState 기여분 연쇄 삭제/재계산; AssessmentAttempt는 삭제하지 않음 |
+| Project 연결 해제 | 해당 MatchRevision·EvidenceLink 참조 차단(tombstone); Project 삭제 상태기계를 따름 |
+| 계정/Profile 삭제 | 접근 차단 → 작업 취소 → 파생물·캐시 정리; 감사용 최소 메타데이터만 원문 없이 분리 가능(기한은 #101) |
+| 동의 철회 | 열람·추천·게시 즉시 차단, `generation` 증가로 진행 중 job 게시 방지 |
+
+**[미결정]** 독립 평가 이력(AssessmentAttempt)을 Profile 삭제 시 함께 지울지는 #178이 정한다.
+
+## 합성 fixture 계획
+
+**[제안]** 실제 사용자 문서·비공개 코드는 쓰지 않는다.
+
+| # | 시나리오 | 기대 |
+| --- | --- | --- |
+| P1 | 한 Experience가 repo 2개와 연결 | MatchRevision 2개; Project는 각자 유지 |
+| P2 | monorepo 일부만 해당 | subpath는 MatchRevision 범위; 새 Project 미생성 |
+| P3 | 두 사용자가 같은 repo 매칭 | 서로의 Experience·캐시·응답 비공유 |
+| P4 | 문서 삭제 | 원문·후보 삭제, 확정 Claim은 tombstone 참조, 평가 이력 보존 |
+| P5 | 동의 철회 중 job 진행 | generation 불일치로 게시 차단 |
+| P6 | 같은 concept의 서로 다른 평가 | 자동 병합 없음; 각 평가 문맥 표시 |
+
+## 대안 검토와 소유자 판정 상태
+
+**[제안]** 대안(Project 다중 repo화·사용자별 코드/평가 복제·Graph DB 선행·EAV 범용 edge)은 위 ADR 표와 본 문서 저장 절의 판단을 유지하며 이번 검토에서 새 대안을 채택하지 않았다.
+**[추론]** 위 계약은 #177 수락 기준(소유 모듈·ID·관계/삭제 계약·대안·ADR 검토)을 문서 수준에서 충족한다.
+**[미결정]** [ADR-0001](decisions/0001-developer-knowledge-overlay.md)은 Proposed로 유지한다. 소유자 판정(승인자·날짜·근거)은 아직 없으므로 기록하지 않았다.
+**NOT RUN**: fixture 실행·권한별 query plan·삭제 연쇄 검증은 구현 이슈 이전이므로 수행하지 않았다.

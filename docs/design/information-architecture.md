@@ -79,3 +79,9 @@
 
 **[제안]** 지도·검사·복귀는 [상호작용 계약](spatial-interactions.md), 국소 지도·관계 목록 전환은
 [반응형 탐색](responsive-exploration.md)을 따른다. 좁은 화면에 데스크톱 그래프를 그대로 축소하지 않는다.
+
+## 사용자 단위 후속 확장
+
+**[제안]** [Developer Knowledge Atlas](developer-knowledge-atlas.md)는 개인→기술/개념→프로젝트 사례→근거로 이동하는 상위 문맥이다.
+문서 업로드·검토·매칭 확인은 별도 단계형 흐름이며 [진단/심화 학습](personalized-learning.md)과 연결한다.
+기존 MVP의 탐색 구조를 대체하지 않으며 #173 후속 설계·정책·구조/프로토타입 검토를 통과하기 전 실제 기능으로 간주하지 않는다.

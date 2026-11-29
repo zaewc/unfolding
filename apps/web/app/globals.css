@@ -1,8 +1,10 @@
+@import "./tokens.css";
+
 body {
   margin: 0;
-  background: #fff;
-  color: #20252b;
-  font-family: var(--font-suit), system-ui, sans-serif;
+  background: var(--color-surface);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
   font-size: 16px;
   line-height: 1.7;
   font-synthesis: none;
@@ -17,13 +19,13 @@ main {
 
 p {
   margin: 0 0 1rem;
-  color: #505b65;
+  color: var(--color-ink-muted);
   word-break: keep-all;
   overflow-wrap: anywhere;
 }
 
 .wordmark {
-  color: #245c4a;
+  color: var(--color-accent);
   font-size: 0.875rem;
   font-weight: 600;
 }
@@ -39,7 +41,7 @@ h1 {
 
 code,
 pre {
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-family: var(--font-mono);
 }
 
 h2 {
@@ -106,10 +108,10 @@ strong {
   justify-content: center;
   min-block-size: 2.75rem;
   padding: 0 1.25rem;
-  border: 1px solid #505b65;
+  border: 1px solid var(--color-border-control);
   border-radius: 4px;
-  background: #fff;
-  color: #20252b;
+  background: var(--color-surface);
+  color: var(--color-ink);
   font: inherit;
   font-size: 0.9375rem;
   font-weight: 600;
@@ -119,32 +121,32 @@ strong {
 }
 
 .button:hover {
-  background: #f1f3f5;
+  background: var(--color-surface-hover);
 }
 
 .button.primary {
-  border-color: #245c4a;
-  background: #245c4a;
-  color: #fff;
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-on-accent);
 }
 
 .button.primary:hover {
-  border-color: #1b4739;
-  background: #1b4739;
+  border-color: var(--color-accent-strong);
+  background: var(--color-accent-strong);
 }
 
 :focus-visible {
-  outline: 2px solid #245c4a;
+  outline: 2px solid var(--color-focus);
   outline-offset: 2px;
 }
 
 .problem {
   padding: 0.75rem 1rem;
-  border: 1px solid #8a2c2c;
+  border: 1px solid var(--color-error);
   border-inline-start-width: 4px;
-  color: #20252b;
+  color: var(--color-ink);
 }
 
 .problem strong {
-  color: #8a2c2c;
+  color: var(--color-error);
 }

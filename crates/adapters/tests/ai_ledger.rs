@@ -35,6 +35,7 @@ fn call(call_id: &str, job_id: &str) -> CallStart {
         job_id: job_id.into(),
         model: "flash-next".into(),
         reserved_micro_credits: 100,
+        timeout: Duration::from_secs(60),
     }
 }
 
@@ -226,6 +227,7 @@ async fn the_table_has_no_place_for_content(pool: PgPool) {
             "call_id",
             "completion_tokens",
             "error_kind",
+            "expires_at",
             "job_id",
             "latency_ms",
             "micro_credits",
@@ -340,4 +342,43 @@ async fn an_exhausted_quota_stops_the_account_until_the_reset(pool: PgPool) {
     .await
     .unwrap();
     ledger.begin(&call("c4", "job-4"), OPEN).await.unwrap();
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_abandoned_reservation_expires_without_a_refund(pool: PgPool) {
+    let ledger = PgLedger(pool.clone());
+    let dead = call("c1", "job-1");
+    ledger.begin(&dead, limits(200, 1)).await.unwrap();
+    let retry = call("c2", "job-1");
+    assert_eq!(
+        ledger.begin(&retry, limits(200, 1)).await,
+        Err(BeginError::LaneBusy)
+    );
+    sqlx::query("UPDATE ai_usage SET expires_at = now() - interval '1 second'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    // 만료돼도 예약액 100은 사용액으로 남는다.
+    assert!(matches!(
+        ledger.begin(&retry, limits(199, 1)).await,
+        Err(BeginError::Refused(_))
+    ));
+    // 거절된 예약은 만료 마감까지 되돌린다.
+    assert_eq!(
+        rows(&pool).await,
+        [row("c1", "reserved", None, None, None, None)]
+    );
+    ledger.begin(&retry, limits(200, 1)).await.unwrap();
+    assert_eq!(
+        rows(&pool).await,
+        [
+            row("c1", "unconfirmed", None, None, None, None),
+            row("c2", "reserved", None, None, None, None),
+        ]
+    );
+    // 늦게 돌아온 결과는 마감된 행을 덮어쓰지 않는다.
+    assert_eq!(
+        ledger.settle(outcome(dead, Charge::None, Some(0))).await,
+        Err(LedgerError)
+    );
 }

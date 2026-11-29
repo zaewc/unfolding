@@ -105,6 +105,7 @@ pub async fn claim(
                SELECT id FROM jobs
                WHERE kind = ANY($1)
                  AND NOT cancel_requested
+                 AND (wait_deadline IS NULL OR wait_deadline > now())
                  AND ((state = 'queued' AND run_at <= now())
                    OR (state = 'running' AND lease_until < now() AND attempts < max_attempts))
                ORDER BY priority DESC, run_at, created_at
@@ -228,6 +229,7 @@ pub async fn defer(
                run_at = CASE WHEN cancel_requested THEN run_at
                              ELSE now() + $4::float8 * interval '1 second' END,
                last_error = CASE WHEN cancel_requested THEN last_error ELSE $3 END,
+               wait_deadline = created_at + $5::float8 * interval '1 second',
                lease_until = NULL, updated_at = now()
            WHERE id = $1 AND fence = $2 AND state = 'running'
            RETURNING state"#,
@@ -264,15 +266,18 @@ pub async fn cancel(pool: &PgPool, id: Uuid) -> Result<bool, sqlx::Error> {
 }
 
 /// Dead-letters running jobs whose lease expired with no attempts left, and
-/// finishes expired jobs whose cancellation was requested. Returns rows changed.
+/// finishes expired jobs whose cancellation was requested. 대기열에서 대기 마감이 지난 job은
+/// 마지막 대기 사유를 남기고 실패로 끝낸다. Returns rows changed.
 pub async fn reap_expired(pool: &PgPool) -> Result<u64, sqlx::Error> {
     let reaped = sqlx::query!(
         r#"UPDATE jobs SET
                state = CASE WHEN cancel_requested THEN 'cancelled' ELSE 'failed' END,
-               last_error = CASE WHEN cancel_requested THEN last_error ELSE 'lease_expired' END,
+               last_error = CASE WHEN cancel_requested OR state = 'queued' THEN last_error
+                                 ELSE 'lease_expired' END,
                lease_until = NULL, finished_at = now(), updated_at = now()
-           WHERE state = 'running' AND lease_until < now()
-             AND (attempts >= max_attempts OR cancel_requested)"#,
+           WHERE (state = 'running' AND lease_until < now()
+                  AND (attempts >= max_attempts OR cancel_requested OR wait_deadline <= now()))
+              OR (state = 'queued' AND wait_deadline <= now())"#,
     )
     .execute(pool)
     .await?;

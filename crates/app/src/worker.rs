@@ -163,7 +163,17 @@ async fn run_one(pool: &PgPool, registry: &Registry, settings: &Settings, job: C
             code,
             wait: Some(after),
             ..
-        })) => match jobs::defer(pool, id, fence, code, after, settings.max_wait).await {
+        })) => match jobs::defer(
+            pool,
+            id,
+            fence,
+            code,
+            // 0을 돌려줘도 바로 다시 가져가며 헛돌지 않게 한다.
+            after.max(settings.idle_poll),
+            settings.max_wait,
+        )
+        .await
+        {
             Ok(outcome) => tracing::info!(
                 job_id = %id, kind = %kind, code, wait_secs = after.as_secs(),
                 outcome = ?outcome, "job_deferred"

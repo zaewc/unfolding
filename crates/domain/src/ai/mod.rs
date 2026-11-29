@@ -158,6 +158,8 @@ pub struct CallStart {
     pub model: String,
     /// 호출 전에 잡아 두는 예상 금액.
     pub reserved_micro_credits: u64,
+    /// 호출의 제한 시간. 원장은 이 시간이 지난 미정산 예약을 풀 수 있다.
+    pub timeout: Duration,
 }
 
 /// How that call ended.
@@ -205,8 +207,8 @@ pub enum GatewayError {
     /// The reservation was refused, so nothing was called or charged.
     NotStarted(BeginError),
     /// The outcome could not be recorded, so any answer is withheld. The call
-    /// already ran: `charge` is what it consumed. Its reservation stays, which
-    /// blocks further calls for the job. `provider` keeps the call's own failure.
+    /// already ran: `charge` is what it consumed. Its reservation stays until it
+    /// expires. `provider` keeps the call's own failure.
     Ledger {
         charge: Charge,
         provider: Option<ProviderError>,
@@ -247,7 +249,7 @@ impl GatewayError {
                 ErrorKind::RateLimited => wait(lane_retry, "ai_rate_limited"),
                 _ => None,
             },
-            // `Ledger`로 마감하지 못한 호출은 job을 계속 막으므로 대기해도 풀리지 않는다.
+            // 원장 문제는 한도가 아니므로 일반 실패로 재시도한다.
             Self::NotStarted(BeginError::Ledger) | Self::Ledger { .. } => None,
         }
     }
@@ -255,9 +257,7 @@ impl GatewayError {
 
 /// Reserves, calls the provider once and records what it consumed. A job makes
 /// one call at a time.
-// shortcut: a dropped or unsettled call stays reserved and blocks its job until
-// someone resolves the row; add reconciliation when calls are wired to jobs.
-// shortcut: 그 행은 계정의 lane과 예산도 계속 차지한다. 해소 방법은 #113에서 합의한다.
+// 끊기거나 마감하지 못한 호출은 제한 시간이 지날 때까지 job과 lane을 막는다.
 pub async fn complete(
     provider: &impl Provider,
     ledger: &impl UsageLedger,
@@ -275,6 +275,7 @@ pub async fn complete(
             request,
             context.limits.margin_percent,
         ),
+        timeout: request.timeout,
     };
     ledger
         .begin(&call, context.limits)

@@ -115,7 +115,7 @@ DB 없는 오프라인 clippy, 메타데이터 `--check`(오래된 파일 주입
 
 ## 작업 큐 — #26
 
-**[확인]** 2026-11-29 #40: 핸들러가 `JobError.wait`를 돌려주면 `jobs::defer`가 시도 횟수를 되돌리고 그 시간 뒤에 다시 실행한다. job 생성 후 `Settings.max_wait`(기본 72시간)가 지나면 실패로 끝낸다.
+**[확인]** 2026-11-29 #40, [jobs.rs](../crates/adapters/src/jobs.rs)와 `tests/jobs.rs`: 핸들러가 `JobError.wait`를 돌려주면 `jobs::defer`가 시도 횟수를 되돌리고 그 시간 뒤에 다시 실행한다. job 생성 후 `Settings.max_wait`(기본 72시간)가 지나면 실패로 끝낸다.
 
 **[확인]** 2026-11-28 `jobs` 테이블과 `unfolding_adapters::jobs`가 [시스템 개요](architecture/system-overview.md)의 작업 계약을 구현한다.
 claim은 `FOR UPDATE SKIP LOCKED`의 짧은 트랜잭션이며 작업 중에는 잠금을 잡지 않는다.

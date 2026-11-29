@@ -6,6 +6,7 @@ use std::fmt;
 use std::future::Future;
 use std::time::{Duration, Instant};
 
+pub mod budget;
 pub mod output;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

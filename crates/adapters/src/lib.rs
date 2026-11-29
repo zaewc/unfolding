@@ -1,6 +1,8 @@
 //! External integrations will implement domain ports in their respective issues.
 
 pub mod ai;
+pub mod credential_cipher;
+pub mod credential_store;
 pub mod db;
 pub mod github_oauth;
 pub mod identities;

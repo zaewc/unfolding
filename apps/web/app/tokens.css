@@ -15,8 +15,7 @@
   --color-on-accent: #fff;
   --color-focus: #245c4a;
   --color-error: #8a2c2c;
-  --color-brand-surface: #11131a;
-  --color-on-brand: #fff;
+  --color-rule: #d9dee3;
 
   --font-sans: var(--font-suit), system-ui, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Consolas, monospace;

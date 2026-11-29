@@ -130,8 +130,7 @@ strong {
 }
 
 .brandbar {
-  background: var(--color-brand-surface);
-  color: var(--color-on-brand);
+  border-block-end: 1px solid var(--color-rule);
 }
 
 .brandbar-inner {
@@ -154,18 +153,4 @@ strong {
   display: block;
   block-size: auto;
   max-inline-size: 100%;
-}
-
-.brandbar .button {
-  border-color: var(--color-on-brand);
-  background: transparent;
-  color: var(--color-on-brand);
-}
-
-.brandbar .button:hover {
-  background: rgb(255 255 255 / 0.14);
-}
-
-.brandbar :focus-visible {
-  outline-color: var(--color-on-brand);
 }

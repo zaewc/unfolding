@@ -158,6 +158,16 @@ async fn login(h: &Harness) -> String {
     value_of(&cookie_named(&response, SESSION_COOKIE).expect("session cookie")).to_owned()
 }
 
+/// A failed login sends the browser to the web app with only a cause code.
+fn assert_failure_redirect(response: &Response<Body>, cause: &str) {
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(
+        response.headers()[header::LOCATION],
+        format!("{WEB}/?login={cause}").as_str()
+    );
+    assert!(cookie_named(response, SESSION_COOKIE).is_none());
+}
+
 async fn body_json(response: Response<Body>) -> Value {
     serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap()
 }
@@ -248,7 +258,7 @@ async fn https_origin_marks_every_cookie_secure(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
-async fn malformed_callback_query_gets_the_api_error_and_spends_the_state(pool: PgPool) {
+async fn malformed_callback_query_redirects_as_invalid_and_spends_the_state(pool: PgPool) {
     let h = harness(pool, WEB).await;
     let state = begin(&h).await;
     for uri in [
@@ -260,15 +270,12 @@ async fn malformed_callback_query_gets_the_api_error_and_spends_the_state(pool: 
             get_with(&uri, Some(&format!("{STATE_COOKIE}={state}"))),
         )
         .await;
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{uri}");
+        assert_failure_redirect(&response, "invalid");
         assert!(
             cookie_named(&response, STATE_COOKIE)
                 .unwrap()
                 .contains("Max-Age=0")
         );
-        assert!(response.headers().contains_key("x-request-id"));
-        let body = body_json(response).await;
-        assert!(body["error"]["request_id"].is_string(), "{body}");
     }
     assert_eq!(h.fake.token_calls.load(Ordering::SeqCst), 0);
 }
@@ -298,7 +305,7 @@ async fn bad_state_never_reaches_github_or_creates_a_session(pool: PgPool) {
     ];
     for (uri, cookie) in cases {
         let response = send(&h.app, get_with(&uri, cookie.as_deref())).await;
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{uri}");
+        assert_failure_redirect(&response, "invalid");
         assert!(cookie_named(&response, SESSION_COOKIE).is_none());
         assert!(
             cookie_named(&response, STATE_COOKIE)
@@ -311,7 +318,7 @@ async fn bad_state_never_reaches_github_or_creates_a_session(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
-async fn rejected_code_is_unauthorized_and_leaves_no_session(pool: PgPool) {
+async fn rejected_code_redirects_as_rejected_and_leaves_no_session(pool: PgPool) {
     let h = harness(pool, WEB).await;
     let state = begin(&h).await;
     let response = send(
@@ -322,7 +329,7 @@ async fn rejected_code_is_unauthorized_and_leaves_no_session(pool: PgPool) {
         ),
     )
     .await;
-    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert_failure_redirect(&response, "rejected");
     assert!(cookie_named(&response, SESSION_COOKIE).is_none());
     assert!(
         cookie_named(&response, STATE_COOKIE)
@@ -330,12 +337,49 @@ async fn rejected_code_is_unauthorized_and_leaves_no_session(pool: PgPool) {
             .contains("Max-Age=0"),
         "a failed exchange still spends the state cookie"
     );
-    let text =
-        String::from_utf8(to_bytes(response.into_body(), 4096).await.unwrap().to_vec()).unwrap();
+    assert_eq!(session_rows(&h.pool, false).await, 0);
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn declined_authorization_redirects_as_cancelled_only_with_a_valid_state(pool: PgPool) {
+    let h = harness(pool, WEB).await;
+    let state = begin(&h).await;
+    let cookie = format!("{STATE_COOKIE}={state}");
+    let declined = send(
+        &h.app,
+        get_with(
+            &format!("/auth/github/callback?error=access_denied&state={state}"),
+            Some(&cookie),
+        ),
+    )
+    .await;
+    assert_failure_redirect(&declined, "cancelled");
     assert!(
-        !text.contains("stale") && !text.contains("bad_verification_code"),
-        "{text}"
+        cookie_named(&declined, STATE_COOKIE)
+            .unwrap()
+            .contains("Max-Age=0")
     );
+    // Another provider error is not a user decision.
+    let other = send(
+        &h.app,
+        get_with(
+            &format!("/auth/github/callback?error=server_error&state={state}"),
+            Some(&cookie),
+        ),
+    )
+    .await;
+    assert_failure_redirect(&other, "rejected");
+    // A forged callback cannot claim the user cancelled.
+    let forged = send(
+        &h.app,
+        get_with(
+            "/auth/github/callback?error=access_denied&state=forged",
+            Some(&cookie),
+        ),
+    )
+    .await;
+    assert_failure_redirect(&forged, "invalid");
+    assert_eq!(h.fake.token_calls.load(Ordering::SeqCst), 0);
     assert_eq!(session_rows(&h.pool, false).await, 0);
 }
 

@@ -3,7 +3,8 @@
 //! - `GET /auth/github/login` sets a short-lived `state` cookie and redirects to GitHub.
 //! - `GET /auth/github/callback` checks `state`, exchanges the code, signs the
 //!   user in and always issues a fresh session (an existing one is revoked), so a
-//!   pre-set session cookie cannot be fixated.
+//!   pre-set session cookie cannot be fixated. Any failure redirects to the web
+//!   app as `/?login=<cancelled|invalid|rejected|unavailable>`.
 //! - `GET /auth/session` reports the current user; `POST /auth/logout` ends it.
 //!
 //! Cookies are HttpOnly and SameSite=Lax (the callback is a top-level GET from
@@ -127,37 +128,67 @@ async fn login(
 struct CallbackQuery {
     code: Option<String>,
     state: Option<String>,
+    /// Set by GitHub when the user declines (`access_denied`) or it fails.
+    error: Option<String>,
+}
+
+/// Why a login did not finish. Only this cause code reaches the web app (as
+/// `/?login=<cause>`); never a code, state, token or provider message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Failure {
+    /// The user declined on GitHub.
+    Cancelled,
+    /// Missing or wrong state, missing code or a malformed query.
+    Invalid,
+    /// GitHub refused the code.
+    Rejected,
+    /// GitHub or our store did not answer; retrying may help.
+    Unavailable,
+}
+
+impl Failure {
+    fn cause(self) -> &'static str {
+        match self {
+            Self::Cancelled => "cancelled",
+            Self::Invalid => "invalid",
+            Self::Rejected => "rejected",
+            Self::Unavailable => "unavailable",
+        }
+    }
 }
 
 /// Database details never reach the log or the client.
-fn store_failure(step: &'static str, id: &RequestId) -> ApiError {
+fn store_failure(step: &'static str) -> Failure {
     tracing::error!(step, "login_store_failed");
-    error(ErrorKind::Internal, id)
+    Failure::Unavailable
 }
 
-fn github_failure(failure: &GithubError, id: &RequestId) -> ApiError {
+fn github_failure(failure: &GithubError) -> Failure {
     tracing::warn!(reason = %failure, "login_github_failed");
     match failure {
-        GithubError::Rejected(_) => error(ErrorKind::Unauthorized, id),
-        _ => error(ErrorKind::ProviderUnavailable, id),
+        GithubError::Rejected(_) => Failure::Rejected,
+        _ => Failure::Unavailable,
     }
 }
 
 async fn callback(
     State(auth): State<AuthState>,
-    Extension(id): Extension<RequestId>,
     headers: HeaderMap,
     query: Result<Query<CallbackQuery>, QueryRejection>,
 ) -> Response {
     // The state cookie is single-use: every outcome, success or not, spends it.
     let spent = clear_cookie(STATE_COOKIE, STATE_PATH, auth.secure());
     let result = match query {
-        Ok(Query(query)) => complete_login(&auth, &id, &headers, query).await,
-        Err(_) => Err(error(ErrorKind::InvalidRequest, &id)),
+        Ok(Query(query)) => complete_login(&auth, &headers, query).await,
+        Err(_) => Err(Failure::Invalid),
     };
     let mut response = match result {
         Ok(response) => response,
-        Err(failure) => failure.into_response(),
+        Err(failure) => with_cookies(
+            Redirect::to(&format!("{}/?login={}", auth.web_origin, failure.cause()))
+                .into_response(),
+            Vec::new(),
+        ),
     };
     response.headers_mut().append(header::SET_COOKIE, spent);
     response
@@ -165,39 +196,49 @@ async fn callback(
 
 async fn complete_login(
     auth: &AuthState,
-    id: &RequestId,
     headers: &HeaderMap,
     query: CallbackQuery,
-) -> Result<Response, ApiError> {
+) -> Result<Response, Failure> {
     let state_ok = match (cookie_value(headers, STATE_COOKIE), query.state.as_deref()) {
         (Some(expected), Some(supplied)) => same_secret(expected, supplied),
         _ => false,
     };
-    let Some(code) = query.code.as_deref().filter(|_| state_ok) else {
-        return Err(error(ErrorKind::InvalidRequest, id));
+    // A forged callback must not be able to claim "cancelled": check state first.
+    if !state_ok {
+        return Err(Failure::Invalid);
+    }
+    if let Some(error) = query.error.as_deref() {
+        return Err(if error == "access_denied" {
+            Failure::Cancelled
+        } else {
+            Failure::Rejected
+        });
+    }
+    let Some(code) = query.code.as_deref() else {
+        return Err(Failure::Invalid);
     };
 
     let token = github_oauth::exchange_code(&auth.http, &auth.app, &auth.endpoints, code)
         .await
-        .map_err(|e| github_failure(&e, id))?;
+        .map_err(|e| github_failure(&e))?;
     let who = github_oauth::fetch_user(&auth.http, &auth.endpoints, &token)
         .await
-        .map_err(|e| github_failure(&e, id))?;
+        .map_err(|e| github_failure(&e))?;
     drop(token);
 
     let user_id = identities::user_for_github(&auth.pool, who.id, &who.login)
         .await
-        .map_err(|_| store_failure("identity", id))?;
+        .map_err(|_| store_failure("identity"))?;
     // A session the browser already holds must die before a new one is issued;
     // if it cannot be revoked, refuse the login rather than leave it live.
     if let Some(previous) = cookie_value(headers, SESSION_COOKIE) {
         sessions::revoke(&auth.pool, previous)
             .await
-            .map_err(|_| store_failure("revoke", id))?;
+            .map_err(|_| store_failure("revoke"))?;
     }
     let issued = sessions::issue(&auth.pool, user_id, auth.policy)
         .await
-        .map_err(|_| store_failure("session", id))?;
+        .map_err(|_| store_failure("session"))?;
     tracing::info!(%user_id, "login_succeeded");
 
     Ok(with_cookies(

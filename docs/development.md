@@ -6,6 +6,42 @@
 > 저장소 연결·분석·AI 호출·배포 검증은 포함하지 않는다.
 > **[미결정]** 실제 데이터 보관·외부 전송 승인은 #101·#99의 경계를 유지한다.
 
+## 로컬 실행 요약 — #157
+
+**[확인]** 2026-11-29 아래 명령은 이 문서의 아래 절과 실제 실행에서 쓴 것이다. `brew` 설치 줄만 **[제안]**이다.
+
+```bash
+# 1회: 도구와 DB
+rustup show                                        # rust-toolchain.toml의 1.100.1을 받는다
+brew install postgresql@15 && brew services start postgresql@15   # [제안] 이미 있으면 생략
+createdb unfolding
+
+# 터미널마다: 환경 변수는 .env.local에서 읽는다 (아래 설명)
+set -a; source .env.local; set +a
+
+# API (http://127.0.0.1:3001)
+cargo run -p unfolding-adapters --example migrate   # 새 마이그레이션이 생길 때마다
+cargo run -p unfolding-app --locked
+cargo run -p unfolding-app --locked -- worker        # 작업 큐를 쓸 때만, 별도 터미널
+
+# 웹 (http://127.0.0.1:3000), 별도 터미널
+nvm install && nvm use && pnpm install --frozen-lockfile && pnpm dev
+```
+
+`.env.local`은 저장소 루트에 직접 만든다. `.gitignore`의 `.env.*`가 커밋을 막는다(`.env.example`만 허용).
+값은 `KEY=value` 한 줄씩이며 공백·`#`이 있으면 따옴표로 감싼다.
+
+```
+UNFOLDING_DATABASE_URL=postgres://<user>@127.0.0.1:5432/unfolding
+DATABASE_URL=postgres://<user>@127.0.0.1:5432/unfolding
+UNFOLDING_GITHUB_CLIENT_ID=<GitHub App의 Client ID>
+UNFOLDING_GITHUB_CLIENT_SECRET=<시크릿>
+```
+
+API는 `.env`를 자동으로 읽지 않는다(로더 의존성 없음). 위 `set -a; source` 한 줄이 파일의 값을 환경 변수로 올린다.
+**[확인]** 2026-11-29 임시 파일로 이 쉘 동작(일반 값·따옴표 값 적용, 변수 export)을 zsh에서 확인했다. 시크릿 값은 저장소와 채팅에 두지 않는다.
+`DATABASE_URL`은 sqlx 컴파일 검사용이다. 접속 호스트는 `localhost`가 아니라 `127.0.0.1`로 통일한다(GitHub 콜백 주소와 쿠키 도메인).
+
 ## 선택 근거 — 2026-11-28
 
 **[확인]** 아래 공식 배포 정보와 npm `latest` 메타데이터를 확인해 안정 버전을 선택했다.

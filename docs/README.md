@@ -29,6 +29,8 @@ Claim markers used in every document: **[확인]** verified (source, date) ·
 | [Code Anatomy](design/code-anatomy.md) | 기능의 정적 실행·데이터 흐름, 단계별 코드 근거·추적 한계와 복구 |
 | [공간 상호작용](design/spatial-interactions.md) | pan·zoom·선택·확장·초점·Trace·검색·복귀·키보드 계약과 Motion 평가 |
 | [반응형 탐색](design/responsive-exploration.md) | 국소 지도·관계 목록·검사 표면 전환과 모바일·무모션·접근성 검수 과제 |
+| [Developer Knowledge Atlas](design/developer-knowledge-atlas.md) | 개인 Atlas·Evidence Explorer·Timeline·매칭 확인의 공간 탐색과 상태/접근성 계약 |
+| [Personalized Learning](design/personalized-learning.md) | 경험·코드·진단/평가의 구분, Knowledge Gap 추천·맥락 심화 학습·캐시/버전 조건 |
 | [제품 디자인 Skill](../.claude/skills/unfolding-product-design/SKILL.md) | 제품 UI·플로우·카피의 작업 절차와 조건별 검수표 |
 | [아키텍처 Skill](../.claude/skills/unfolding-architecture/SKILL.md) | 모듈·데이터·API·작업 변경의 경계·격리·불변 조건 검토 |
 | [AI 분석 Skill](../.claude/skills/unfolding-ai-analysis/SKILL.md) | 프롬프트 계약·근거·공급자 호출·비용·주입 방어의 작업 절차 |

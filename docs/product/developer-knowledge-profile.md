@@ -81,3 +81,9 @@ M6/M7 기반과 정책 게이트 이후 C Profile→D Evidence-based Personalize
 **[미결정]** #177: 개념 동등성·평가 이관 정책과 경험 다대다 정체성. #178: 문서별 보관/삭제 기한·허용 외부 전송·업로드/페이지 제한.
 #179: parser/OCR·시각 레이아웃 지원 범위. #181: 매칭 신뢰등급과 재확인 정책. #188: 진단 문항·숙련도 최신성 기준.
 초기 제안 수락은 제품 전체 구현이나 실제 개인정보 처리 승인을 뜻하지 않는다.
+
+## 세부 설계 연결
+
+**[제안]** [문서 수집](../architecture/document-ingestion.md) → [매칭](../architecture/repository-matching.md) →
+[근거 연결](../architecture/evidence-mapping.md) → [개인 Atlas](../design/developer-knowledge-atlas.md) →
+[진단·심화 학습](../design/personalized-learning.md)을 검토한다. 세부 계약도 Proposed이며 검토 게이트를 유지한다.

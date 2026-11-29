@@ -9,6 +9,8 @@ pub struct Config {
     pub database_url: Option<DatabaseUrl>,
     /// GitHub App login; `None` leaves the auth routes unmounted.
     pub github: Option<GithubApp>,
+    /// GitHub webhook secret; `None` leaves the webhook route unmounted.
+    pub webhook_secret: Option<Secret>,
     /// The browser origin of the web app (CSRF check and post-login redirect).
     pub web_origin: String,
 }
@@ -80,6 +82,13 @@ impl Config {
                 Err(_) => return Err("UNFOLDING_DATABASE_URL must be valid Unicode".into()),
             },
             github: Self::github(&lookup)?,
+            webhook_secret: match lookup("UNFOLDING_GITHUB_WEBHOOK_SECRET") {
+                Ok(secret) if !secret.is_empty() => Some(Secret(secret)),
+                Ok(_) | Err(VarError::NotPresent) => None,
+                Err(_) => {
+                    return Err("UNFOLDING_GITHUB_WEBHOOK_SECRET must be valid Unicode".into());
+                }
+            },
             web_origin: web_origin(value(
                 &lookup,
                 "UNFOLDING_WEB_ORIGIN",
@@ -220,6 +229,20 @@ mod tests {
         let half =
             Config::from_lookup(env(&[("UNFOLDING_GITHUB_CLIENT_ID", "Iv1.x")])).unwrap_err();
         assert!(half.contains("UNFOLDING_GITHUB_CLIENT_SECRET") && !half.contains("Iv1.x"));
+    }
+
+    #[test]
+    fn webhook_secret_is_optional_and_hidden() {
+        assert!(
+            Config::from_lookup(env(&[]))
+                .unwrap()
+                .webhook_secret
+                .is_none()
+        );
+        let config =
+            Config::from_lookup(env(&[("UNFOLDING_GITHUB_WEBHOOK_SECRET", "hunter2")])).unwrap();
+        assert_eq!(config.webhook_secret.as_ref().unwrap().expose(), "hunter2");
+        assert!(!format!("{config:?}").contains("hunter2"));
     }
 
     #[test]

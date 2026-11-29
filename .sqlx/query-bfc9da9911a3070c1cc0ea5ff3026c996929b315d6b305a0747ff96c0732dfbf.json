@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO development_events\n             (provider, delivery_id, event_type, installation_id, repository_id, git_ref)\n         VALUES ('github', $1, $2, $3, $4, $5)\n         ON CONFLICT (provider, delivery_id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Int8",
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bfc9da9911a3070c1cc0ea5ff3026c996929b315d6b305a0747ff96c0732dfbf"
+}

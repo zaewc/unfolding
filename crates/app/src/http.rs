@@ -21,6 +21,11 @@ pub fn router_with_auth(auth: crate::auth::AuthState) -> Router {
     assemble(crate::auth::routes(auth))
 }
 
+/// The API with the given extra routes mounted (auth, webhooks).
+pub fn router_with(extra: Router) -> Router {
+    assemble(extra)
+}
+
 fn assemble(extra: Router) -> Router {
     Router::new()
         .route("/health", get(health))

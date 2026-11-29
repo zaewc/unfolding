@@ -9,12 +9,16 @@ Claim markers used in every document: **[확인]** verified (source, date) ·
 | Document | What it answers |
 | --- | --- |
 | [제품 요구사항](product/prd.md) | 대상 사용자, 핵심 루프, MVP 수락 기준, 지표와 승인 대기 항목 |
+| [Developer Knowledge Profile](product/developer-knowledge-profile.md) | 현재 구현/계획/신규 제안, 경험 기반 개인화 요구·비목표·후속 순서와 착수 게이트 |
 | [사용자 플로우](product/user-flows.md) | 가입·분석·학습·평가·변경 반영의 정상 경로와 실패·복구 상태 |
 | [시스템 개요](architecture/system-overview.md) | 모듈·프로세스 경계, 기술 선택, 작업 계약과 오류·관측성 |
 | [도메인 모델](architecture/domain-model.md) | 엔티티 관계, 스냅샷·레슨 버전, 기능 정체성과 진척도 불변 조건 |
+| [Developer Knowledge Graph](architecture/developer-knowledge-graph.md) | 기존 엔티티 재사용, 경험·문서·근거 확장, PostgreSQL 투영·성취/권한 경계 |
+| [ADR-0001: 사용자 지식 overlay](architecture/decisions/0001-developer-knowledge-overlay.md) | Proposed 상태의 확장 경계·대안·trade-off와 소유자 검토 조건 |
 | [저장소·증분 분석](architecture/repository-analysis.md) | 추출·AI 해석·근거 검증, 캐시와 변경 영향·예외 처리 |
 | [AI 아키텍처·비용](architecture/ai-architecture.md) | JEB 확인 범위, 역할 계약, 출력 검증·계정별 큐·예산과 용량 가정 |
 | [보안·개인정보](architecture/security-and-privacy.md) | GitHub 권한, 코드 전송·격리, 비신뢰 입력과 보관·삭제 통제 |
+| [Developer Data Privacy](security/developer-data-privacy.md) | 문서 개인정보·동의·파일 격리·외부 전송·파생물 삭제와 추가 정책 승인 |
 | [디자인 원칙](design/design-principles.md) | 공간 탐색 방향으로의 결정 변경, 폰트·팔레트 이력과 Anti-slop 검수 |
 | [정보 구조·화면 명세](design/information-architecture.md) | 화면별 정보·행동·상태, 두 학습 경로와 반응형·접근성 수락 기준 |
 | [공간 디자인 시스템](design/spatial-design-system.md) | Spatial / Explorative 고정 방향, 표면·깊이·화면 역할과 구조/프로토타입 검토 게이트 |

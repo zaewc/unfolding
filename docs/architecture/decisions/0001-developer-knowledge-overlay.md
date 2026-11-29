@@ -1,0 +1,45 @@
+# ADR-0001 — Developer Knowledge를 기존 모델의 overlay로 확장
+
+> **[제안]** 상태: **Proposed**. 작성일 2026-11-29. [결정 #177](https://github.com/zaewc/unfolding/issues/177)·[설계 #184](https://github.com/zaewc/unfolding/issues/184)에서 검토한다.
+> 배경: 기존 Project·snapshot·평가 정체성을 보존하면서 사용자 경험과 개념을 연결한다.
+> 이 ADR의 추가/병합은 Accepted 또는 구현 승인을 뜻하지 않는다. 기존 ADR 규칙이 없어 초기 제안 형식으로 기록했다.
+
+## 배경과 문제
+
+**[확인]** 2026-11-29 [기존 도메인 정본](../domain-model.md)은 Project를 repo/branch 범위, LearningModule을 프로젝트 내 개념,
+LearningProgress를 user+module로 정의한다. 이는 기존 설계 계약이며 모든 엔티티의 DB 구현을 뜻하지 않는다.
+**[제안]** 개인 경험을 표현하려고 Project를 다중 repo로 바꾸거나 사용자별 평행 코드 모델을 만들면 권한·참조·성취가 갈라질 수 있다.
+
+## 목표 / 비목표 / 요구사항
+
+**[제안]** 목표는 경험 다대다 연결·출처 고정·사용자 개념 조회다. 인증 Developer·Repository·Assessment를 중복 생성하거나 Graph DB를 선행 도입하지 않는다.
+기능 요구는 Document/Experience/Claim/EvidenceLink와 기존 ID의 연결, 비기능 요구는 tenant 격리·불변 근거·삭제 lineage·bounded query다.
+
+## 제안 결정
+
+**[제안]** Developer는 User의 관점이고 지식 프로필은 별도 논리 책임이다. Project는 기존 경계를 유지한다.
+Experience↔Project의 사용자 확인 MatchRevision으로 여러 repo/monorepo 범위를 표현한다.
+KnowledgeState(user+concept)는 평가·경험·코드 관찰을 참조하는 read model이며 기존 진척도의 대체 원장이 아니다.
+PostgreSQL의 typed 관계와 권한 있는 투영부터 검토한다. AI는 의미 관계 후보를 제시하고 deterministic frontend가 공간 배치를 통제한다.
+동일 개념의 프로젝트별 Verified 자동 이관·합산은 금지 제안하며 동등성 정책이 필요하면 별도 검토한다.
+
+## 대안과 trade-off
+
+| 대안 | 장점 | 비용/판단 — **[제안]** |
+| --- | --- | --- |
+| 사용자 overlay | 기존 코드/평가 재사용, provenance 경계 유지 | cross-project join·역참조 삭제·개념 mapping 복잡도; 우선 제안 |
+| Project를 다중 repo 제품으로 변경 | 실제 제품 묶음 표현이 직관적 | 기존 repo/branch·snapshot·권한 계약 파급; 현재 제안에서 제외 |
+| 사용자별 코드/평가 복제 | 단일 사용자 조회 간단 | 중복 분석·캐시·권한·stale·성취 불일치; 제외 |
+| Graph DB 선행 | 깊은 graph traversal 모델링 | 이중 저장/운영·삭제·동기화 비용; Postgres 성능 증거 전 보류 |
+
+## 의존성 / 위험 / 수락 기준
+
+**[제안]** #177 모델 결정·#178 정책·#48 개념·#57 평가·#184 투영 설계가 필요하다.
+위험은 concept 오병합·공동 기여 오인·권한별 graph 누출·삭제 후 파생물 잔존이다.
+수락은 다대다 경험/monorepo·동일 concept의 다른 평가·권한 회수·문서 삭제 fixture, query plan/가시량 실험과 소유자 판정 기록이다.
+Accepted 전 승인자·날짜·판정 근거를 기록하고 불변 조건 변경을 기존 정본과 함께 검토한다.
+
+## 미결정 / 후속
+
+**[미결정]** #177/#184: Concept ID/mapping version, 평가 동등성 정책, 사용자 작업 인가 context·DB 관계의 정확한 이름.
+#178: 삭제 시 독립 평가 이력과 소스 파생물의 보관 경계. 세부 설계는 [확장 모델](../developer-knowledge-graph.md)에 둔다.

@@ -1,0 +1,15 @@
+{
+  "name": "@unfolding/lint",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "lint": "cd ../.. && eslint -c tools/lint/eslint.config.mjs --max-warnings 0 apps/web"
+  },
+  "devDependencies": {
+    "eslint": "9.39.5",
+    "eslint-config-next": "16.4.6",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.74.0"
+  }
+}

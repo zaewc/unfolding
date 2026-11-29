@@ -1,0 +1,166 @@
+// Automated accessibility check (axe-core in a real Chrome) for every screen
+// state, in light and dark, desktop and 390px, plus a keyboard pass (Tab reaches
+// something, and every focused element shows a focus outline). Needs a production build
+// (`pnpm build:web`) and an installed Chrome (or CHROME_PATH). A fake API stands
+// in for the real one so every state can be reached. Exit code 1 on any violation.
+import { spawn } from "node:child_process";
+import { createServer } from "node:http";
+import AxeBuilder from "@axe-core/playwright";
+import { chromium } from "playwright-core";
+
+const WEB_PORT = 3111;
+const API_PORT = 3112;
+const WEB = `http://127.0.0.1:${WEB_PORT}`;
+const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"];
+
+const SCENES = [
+  { name: "signed-out", path: "/" },
+  { name: "login-cancelled", path: "/?login=cancelled" },
+  { name: "login-invalid", path: "/?login=invalid" },
+  { name: "login-rejected", path: "/?login=rejected" },
+  { name: "login-unavailable", path: "/?login=unavailable" },
+  { name: "dashboard", path: "/", cookie: "good-token" },
+  { name: "dashboard-long-name", path: "/", cookie: "long-token" },
+  { name: "dashboard-logout-failed", path: "/?notice=logout-failed", cookie: "good-token" },
+  { name: "dashboard-logout-refused", path: "/?notice=logout-refused", cookie: "good-token" },
+  { name: "api-unavailable", path: "/", cookie: "boom-token" },
+];
+const MODES = ["light", "dark"];
+const VIEWPORTS = [
+  { width: 1280, height: 800 },
+  { width: 390, height: 800 },
+];
+
+const write = (text) => process.stdout.write(`${text}\n`);
+
+function cookieOf(request) {
+  const header = request.headers.cookie ?? "";
+  const part = header.split(";").find((item) => item.trim().startsWith("unfolding_session="));
+  return part?.split("=")[1]?.trim();
+}
+
+function startFakeApi() {
+  const sessions = {
+    "good-token": { user_id: "u-1", login: "zaewc" },
+    "long-token": {
+      user_id: "u-2",
+      login: "a-very-long-github-user-name-that-must-wrap-or-truncate-without-breaking-the-layout",
+    },
+  };
+  const server = createServer((request, response) => {
+    const token = cookieOf(request);
+    const session = token === undefined ? undefined : sessions[token];
+    if (request.url === "/auth/session" && token === "boom-token") {
+      response.writeHead(500).end();
+    } else if (request.url === "/auth/session" && session !== undefined) {
+      response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(session));
+    } else {
+      response.writeHead(401, { "content-type": "application/json" }).end("{}");
+    }
+  });
+  return new Promise((resolve) => server.listen(API_PORT, "127.0.0.1", () => resolve(server)));
+}
+
+async function startWeb() {
+  const child = spawn("pnpm", ["exec", "next", "start", "-p", String(WEB_PORT), "--hostname", "127.0.0.1"], {
+    env: {
+      ...process.env,
+      UNFOLDING_API_ORIGIN: `http://127.0.0.1:${API_PORT}`,
+      UNFOLDING_WEB_ORIGIN: WEB,
+    },
+    stdio: "ignore",
+  });
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    try {
+      await fetch(WEB);
+      return child;
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+  }
+  child.kill();
+  throw new Error("web server did not start (run `pnpm build:web` first)");
+}
+
+/** Presses Tab until focus leaves the page; reports stops and elements without an outline. */
+async function tabThrough(page) {
+  let stops = 0;
+  const withoutOutline = [];
+  for (let press = 0; press < 12; press += 1) {
+    await page.keyboard.press("Tab");
+    const state = await page.evaluate(() => {
+      const element = document.activeElement;
+      if (element === null || element === document.body) {
+        return null;
+      }
+      const style = getComputedStyle(element);
+      return {
+        label: `${element.tagName.toLowerCase()}${element.className ? `.${String(element.className).split(" ")[0]}` : ""}`,
+        outlined: style.outlineStyle !== "none" && Number.parseFloat(style.outlineWidth) > 0,
+      };
+    });
+    if (state === null) {
+      break;
+    }
+    stops += 1;
+    if (!state.outlined) {
+      withoutOutline.push(state.label);
+    }
+  }
+  return { stops, withoutOutline };
+}
+
+const api = await startFakeApi();
+const web = await startWeb();
+const browser = await chromium.launch(
+  process.env.CHROME_PATH === undefined
+    ? { channel: "chrome" }
+    : { executablePath: process.env.CHROME_PATH },
+);
+
+let failures = 0;
+let runs = 0;
+try {
+  for (const mode of MODES) {
+    for (const viewport of VIEWPORTS) {
+      const context = await browser.newContext({ colorScheme: mode, viewport });
+      for (const scene of SCENES) {
+        await context.clearCookies();
+        if (scene.cookie !== undefined) {
+          await context.addCookies([{ name: "unfolding_session", value: scene.cookie, url: WEB }]);
+        }
+        const page = await context.newPage();
+        await page.goto(`${WEB}${scene.path}`);
+        await page.evaluate(() => document.fonts.ready);
+        const { violations } = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+        runs += 1;
+        for (const violation of violations) {
+          failures += 1;
+          const where = `${scene.name} ${mode} ${viewport.width}px`;
+          write(`FAIL ${where}: ${violation.id} (${violation.impact ?? "n/a"}) ${violation.help}`);
+          for (const node of violation.nodes) {
+            write(`  ${node.target.join(" ")}: ${node.failureSummary?.split("\n")[1]?.trim() ?? ""}`);
+          }
+        }
+        const focus = await tabThrough(page);
+        if (focus.stops === 0) {
+          failures += 1;
+          write(`FAIL ${scene.name} ${mode} ${viewport.width}px: keyboard reaches no focusable element`);
+        }
+        for (const missing of focus.withoutOutline) {
+          failures += 1;
+          write(`FAIL ${scene.name} ${mode} ${viewport.width}px: no focus outline on ${missing}`);
+        }
+        await page.close();
+      }
+      await context.close();
+    }
+  }
+} finally {
+  await browser.close();
+  web.kill();
+  api.close();
+}
+
+write(`axe: ${runs} page checks, ${failures} violation(s)`);
+process.exit(failures === 0 ? 0 : 1);

@@ -37,6 +37,9 @@ GitHub의 현재 사용자 접근 권한을 모두 만족해야 한다.
 
 ## 엔티티와 책임
 
+**[제안]** 사용자 단위 경험·근거의 후속 확장은 [Developer Knowledge Graph](developer-knowledge-graph.md)에서 검토한다.
+아래 Project·모듈·평가 정체성을 유지하는 Proposed overlay이며 기존 모델의 변경 승인이 아니다(#177/#184).
+
 | 엔티티 | 정체성·소유 범위 | 내용과 생명주기 |
 | --- | --- | --- |
 | User | 서비스 사용자 | 서비스 로그인 식별자; 외부 계정·자격 증명 참조는 Integration이 소유 |

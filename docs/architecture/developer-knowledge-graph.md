@@ -1,0 +1,80 @@
+# Developer Knowledge Graph — 사용자 단위 관계 투영
+
+> **[제안]** 기존 repository 단위 분석·학습 모델 위에 경험과 사용자 개념 상태를 연결하는 overlay를 둔다. 상태 **Proposed**.
+> **[확인]** 2026-11-29 [도메인 정본](domain-model.md), 실제 identity/jobs/AI 코드와 [Epic #173](https://github.com/zaewc/unfolding/issues/173)을 대조했다.
+> **[미결정]** 모델 승인은 #177/#184, 정책은 #178/#99/#101. 스키마·Graph DB·migration은 도입하지 않는다.
+
+## 배경 / 문제 / 목표 / 비목표
+
+**[제안]** 경험은 여러 저장소와 연결되지만 현재 Project는 안정 repo ID·선택 branch·generation을 가진 분석 경계다.
+사용자 지식을 추가하면서 Project를 여러 repo의 컨테이너로 바꾸면 CodeReference·권한·캐시 정체성이 깨질 수 있다.
+목표는 기존 경계를 보존하는 사용자별 관계·provenance·평가 조회다. 그래프 DB, 전역 사용자 비교, 팀 기여 판정, 성취 자동 병합은 비목표다.
+
+## 기능 요구사항 / 엔티티 재사용
+
+**[제안]** 아래 이름은 신규 설계 후보다. 기존 이름의 정의는 domain-model.md가 정본이며 승인 전 DB 모델로 간주하지 않는다.
+
+| 요청 엔티티 | 재사용/확장 방안 | 최소 식별자·필드 |
+| --- | --- | --- |
+| Developer | 별도 인증 엔티티 없이 User의 학습 관점 | user_id; GitHub login/email을 안정 키로 쓰지 않음 |
+| Profile | 신규 DeveloperKnowledgeProfile, Identity와 분리 | user_id·goals·consent_revision·generation; 기본 비공개 |
+| Document | 신규 Document + 불변 DocumentVersion | owner_user_id·document_id·version_id·content_hash·media_type·parser_version·상태 |
+| Experience | 사용자 소유 신규 경험 + revision | owner·experience_id·기간(unknown 허용)·역할·source spans·검토 revision |
+| Claim | 경험의 개별 자기보고 주장 | claim_id·revision·내용/종류·document spans·user correction·accepted/rejected |
+| Project / Repository | 기존 Project와 안정 provider repo ID 재사용 | 경험↔Project 연결은 별도 MatchRevision; Project 의미 변경 없음 |
+| Contribution | 독립 사람 모델 대신 Evidence의 기여 귀속 축 | provider actor ID·commit/PR ID·당시 identity 연결·방법·한계 |
+| Feature / Technology | 기존 FeatureRevision·ProjectTechnology | project·snapshot·entity ID; 여러 프로젝트의 관찰값을 복제하지 않음 |
+| Concept | #48의 카탈로그 안정 concept ID 확장 후보 | concept_id·catalog_version·선수 관계; 이름 문자열만으로 병합 금지 |
+| CodeReference | 기존 불변 참조 재사용 | project·snapshot·commit/blob SHA·path·범위 |
+| Evidence | 신규 EvidenceLink: Claim과 원문/코드/측정/기여 artifact 연결 | link_id·owner·claim_revision·typed refs·검증 축·방법/버전·상충 이유 |
+| Assessment / LearningModule | 기존 버전/시도와 프로젝트 내 공통 모듈 유지 | assessment/attempt/lesson version·module_id·concept mapping version |
+| KnowledgeState | user+concept의 파생 read model, 성취 원본 아님 | 경험/코드/학습/진단/평가/추천 참조·계산 버전·freshness |
+
+## 제안 관계와 스키마 경계
+
+**[제안]** `User → Experience`, `DocumentVersion → Claim → Experience`, `Experience ↔ Project`는 소유·출처·확인 관계다.
+`FeatureRevision → CodeReference`, `Claim → EvidenceLink → typed reference`, `ProjectTechnology → Concept`,
+`Concept → prerequisite Concept`, `User → AssessmentAttempt → Concept`를 연결한다. 관계는 종류·owner·근거 revision을 갖는다.
+하나의 실제 제품을 여러 repo로 묶는 표현은 Experience/선택적 표시 그룹으로 해결하고 새 Repository 테이블을 중복 생성하지 않는다.
+monorepo subpath는 MatchRevision의 범위이며 자동으로 별도 Project/평가 정체성을 만들지 않는다.
+문서 span은 DocumentVersion+page+문자 범위/선택적 bbox, CodeReference는 각자의 snapshot에 고정한다.
+한 EvidenceLink가 여러 저장소를 참조할 수 있지만 각 참조의 SHA·권한을 따로 검증하며 하나의 snapshot처럼 합치지 않는다.
+
+## 비기능 요구사항 / 정체성과 격리
+
+**[제안]** 사용자별 관계·현재 권한을 적용한 bounded traversal, 불변 원본과 재계산 가능한 투영, 역참조 삭제를 요구한다.
+같은 개념의 여러 프로젝트 사용은 concept ID로 연결하되 LearningProgress(user+module)는 그대로 유지한다.
+다른 module/assessment의 Verified를 자동 복사하지 않는다. 개인 지식 상태는 평가 시점·context·문항/정책 버전과 출처를 보여준다.
+개념 동등성이나 선행 관계를 AI 이름 유사성으로 확정하지 않고 검토 가능한 catalog mapping으로 관리한다.
+graph 크기·경험 연차·클릭·기술 빈도는 숙련도 점수가 아니다. 자기보고 삭제로 다른 독립 평가 기록을 거짓으로 지우지 않는다.
+
+## 처리 책임과 작업 소유권
+
+**[제안]** Identity는 User/세션, Knowledge Profile 모듈 후보는 문서/경험/검토, Integrations/Projects는 접근·repo 매칭 권한,
+Analysis는 snapshot/코드, Learning/Assessment는 기존 콘텐츠/시도, projection query는 권한 있는 참조 조합을 소유한다.
+같은 바이너리·PostgreSQL 안의 논리 모듈부터 시작하며 새 crate/서비스를 미리 만들지 않는다.
+**[확인]** 2026-11-29 [NewJob](../../crates/adapters/src/jobs.rs)은 nullable project_id·임의 JSON payload를 받고 현재 사용자 소유 필드는 없다.
+**[제안]** 문서 작업을 project_id=None으로 넣는 것만으로 인가가 완성되지 않는다. 후속 구현은 owner_user_id·profile generation·
+document revision을 검증하는 typed job context와 원자적 등록/게시 계약을 먼저 정한다. payload에는 원문을 넣지 않는다.
+현재 [main worker](../../crates/app/src/main.rs)의 빈 Registry를 연결하는 작업도 별도 구현이며 이미 있는 것으로 전제하지 않는다.
+
+## 저장과 조회 / 대안 / trade-off
+
+**[제안]** PostgreSQL 관계 테이블·typed foreign keys·owner/revision별 인덱스를 우선한다. document/claim/match/entity 역참조로 무효화·삭제한다.
+그래프 모양의 화면이 별도 Graph DB를 요구하지 않는다. 1-hop 조회·종류 필터·cursor·가시량 제한을 API 계약에서 정한다.
+필요한 경우 제한된 깊이의 재귀 query를 검토하되 노드/관계 상한·권한 조건·query plan을 측정한다.
+범용 EAV edge 테이블은 유연하지만 타입/권한 제약이 약해질 수 있어 핵심 관계의 기본 저장소로 채택하지 않는다.
+Graph DB 대안은 깊은 탐색에 유리할 수 있으나 동기화·삭제·운영 부담을 늘린다. Postgres 병목 증거 전 도입하지 않는다.
+Project를 다중 repo로 재정의하는 대안은 현 불변 조건과 충돌하므로 [Proposed ADR](decisions/0001-developer-knowledge-overlay.md)에서 제외 제안한다.
+
+## 의존성 / 위험 / 수락 기준
+
+**[제안]** #177/#178 → 경험/매칭/근거 #179–#183 → #184 → 증분 #185·Atlas #186, 진단 #188 순이다. 기존 #48/#50/#57도 필요하다.
+주요 위험은 거짓 기여 귀속, concept 오병합, 사용자 간 캐시 혼합, 한 근거 철회로 영향 전체를 찾지 못하는 것이다.
+수락은 다대다·fork/monorepo·공동 작업·중복 concept·과거 Verified·권한 회수·문서 삭제의 합성 fixture와 권한별 query plan으로 확인한다.
+문서만으로 쿼리 성능·데이터 무결성·운영 삭제가 검증된 것으로 보고하지 않는다.
+
+## 미결정 질문
+
+**[미결정]** #177/#184: concept mapping/평가 동등성 정책, 표시 그룹 필요성, typed Evidence 종류·권한 계약, projection 재계산 시점.
+#185: 사용자 작업 소유권·generation·원자적 publish·역참조 무효화와 보관 정리 구현 순서. #178: 원문 삭제와 독립 평가 이력의 보관 경계.

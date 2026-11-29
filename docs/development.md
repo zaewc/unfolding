@@ -323,8 +323,9 @@ ESLint는 9.39.5다. 10.16.0은 `eslint-plugin-import`·`jsx-a11y`·`react`의 p
 
 **[확인]** 2026-11-29 husky 9.1.7(MIT)로 `.husky/pre-commit`을 두었다. 스테이징된 파일이 웹(`apps/web/`·`tools/lint/`·`package.json`·`pnpm-lock.yaml`)이면 `pnpm lint`,
 Rust(`*.rs`·`Cargo.toml`·`Cargo.lock`)면 `cargo fmt --all --check`를 실행하고 실패하면 커밋을 막는다. CI(`app` 워크플로)가 최종 경계이며 CI에서는 `HUSKY=0`이다.
-도구(`pnpm`·`cargo`)가 PATH에 없으면 경고만 하고 통과한다(fail open, CI가 보완). `--no-verify` 금지 규칙은 그대로다([AGENTS.md](../AGENTS.md)).
-**[확인]** 2026-11-29 시험(수동): 웹 린트 위반(`==`)이 스테이징되면 커밋 차단, 포맷이 틀린 Rust 파일이 스테이징되면 커밋 차단, 정상 변경은 통과.
+도구(`pnpm`·`cargo`)가 PATH에 없거나 Node 버전이 `.nvmrc`와 다르면(예: nvm이 적용되지 않은 셸) 경고만 하고 린트를 건너뛴다(fail open, CI가 보완).
+**[확인]** 2026-11-29 Node 20 셸에서 `pnpm`이 engine 오류로 커밋을 막는 것을 겪었고, 위 버전 확인을 추가한 뒤 경고 후 통과함을 확인했다. `--no-verify` 금지 규칙은 그대로다([AGENTS.md](../AGENTS.md)).
+**[확인]** 2026-11-29 시험(수동): 웹 린트 위반(`==`)이 스테이징되면 커밋 차단, 포맷이 틀린 Rust 파일이 스테이징되면 커밋 차단, 정상 변경은 통과(Node 26에서 위반 차단, Node 20에서는 경고 후 통과).
 시험 중 크레이트에 연결되지 않은 새 `.rs` 파일은 rustfmt가 검사하지 않아 통과하는 것을 확인했다(모듈로 선언된 파일만 검사된다).
 **활성화:** 새로 `pnpm install`이 설치 작업을 할 때 `prepare`가 실행되어 `core.hooksPath`가 `.husky/_`로 설정된다.
 이미 설치가 끝난 체크아웃에서는 `pnpm install`이 아무것도 하지 않아 `prepare`가 돌지 않으므로(확인함) 한 번 `pnpm prepare`를 실행한다. 로컬 git 설정이 바뀐다는 점을 알아 둔다.

@@ -4,7 +4,7 @@
 
 use std::fmt;
 use std::future::Future;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use budget::{Limits, Refusal};
 
@@ -211,6 +211,46 @@ pub enum GatewayError {
         charge: Charge,
         provider: Option<ProviderError>,
     },
+}
+
+/// 호출이 한도에 막혔을 때 job이 할 일. `code`는 사용자 안내에 쓰는 사유다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Blocked {
+    /// `after`만큼 시도 횟수를 쓰지 않고 대기한다.
+    Wait { after: Duration, code: &'static str },
+    /// 기다려도 시작할 수 없다.
+    GiveUp { code: &'static str },
+}
+
+impl GatewayError {
+    /// 한도 때문이 아니면 `None`이고, 일반 실패로 처리한다.
+    pub fn blocked(&self, now: SystemTime, lane_retry: Duration) -> Option<Blocked> {
+        let until_reset = |until: SystemTime| until.duration_since(now).unwrap_or_default();
+        let wait = |after, code| Some(Blocked::Wait { after, code });
+        match *self {
+            Self::NotStarted(BeginError::Refused(Refusal::Wait { until })) => {
+                wait(until_reset(until), "ai_budget_wait")
+            }
+            Self::NotStarted(BeginError::Refused(Refusal::QuotaExhausted { until })) => {
+                wait(until_reset(until), "ai_quota_exhausted")
+            }
+            Self::NotStarted(BeginError::Refused(Refusal::ExceedsDailyLimit)) => {
+                Some(Blocked::GiveUp {
+                    code: "ai_budget_too_small",
+                })
+            }
+            Self::NotStarted(BeginError::LaneBusy) => wait(lane_retry, "ai_lane_busy"),
+            Self::Provider(ProviderError { kind, .. }) => match kind {
+                ErrorKind::QuotaExhausted => {
+                    wait(until_reset(budget::next_reset(now)), "ai_quota_exhausted")
+                }
+                ErrorKind::RateLimited => wait(lane_retry, "ai_rate_limited"),
+                _ => None,
+            },
+            // `Ledger`로 마감하지 못한 호출은 job을 계속 막으므로 대기해도 풀리지 않는다.
+            Self::NotStarted(BeginError::Ledger) | Self::Ledger { .. } => None,
+        }
+    }
 }
 
 /// Reserves, calls the provider once and records what it consumed. A job makes

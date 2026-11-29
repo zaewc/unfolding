@@ -86,13 +86,13 @@ async fn known_and_unknown_charges_are_stored_apart(pool: PgPool) {
     };
     for (id, charge, credits, error) in [
         ("ok", Charge::Tokens(usage), Some(1_240_000), None),
+        ("lost", Charge::Unknown, None, Some(ErrorKind::Timeout)),
         (
             "refused",
             Charge::None,
             Some(0),
             Some(ErrorKind::QuotaExhausted),
         ),
-        ("lost", Charge::Unknown, None, Some(ErrorKind::Timeout)),
     ] {
         // One job: each settled call, even an unconfirmed one, frees it.
         let start = call(id, "job-1");
@@ -314,4 +314,30 @@ async fn settled_spend_counts_for_its_day_and_unknown_keeps_the_estimate(pool: P
         Err(BeginError::Refused(_))
     ));
     ledger.begin(&after, limits(200, 9)).await.unwrap();
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_exhausted_quota_stops_the_account_until_the_reset(pool: PgPool) {
+    let ledger = PgLedger(pool.clone());
+    let start = call("c1", "job-1");
+    ledger.begin(&start, OPEN).await.unwrap();
+    let mut record = outcome(start, Charge::None, Some(0));
+    record.error = Some(ErrorKind::QuotaExhausted);
+    ledger.settle(record).await.unwrap();
+
+    assert!(matches!(
+        ledger.begin(&call("c2", "job-2"), OPEN).await,
+        Err(BeginError::Refused(Refusal::QuotaExhausted { .. }))
+    ));
+    let mut other = call("c3", "job-3");
+    other.account = "acct-2".into();
+    ledger.begin(&other, OPEN).await.unwrap();
+    // 지난 일자의 소진 기록은 막지 않는다.
+    sqlx::query(
+        "UPDATE ai_usage SET settled_at = settled_at - interval '1 day' WHERE call_id = 'c1'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    ledger.begin(&call("c4", "job-4"), OPEN).await.unwrap();
 }

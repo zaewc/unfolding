@@ -7,7 +7,7 @@ use std::time::Duration;
 use serde_json::json;
 use sqlx::PgPool;
 use unfolding_adapters::db;
-use unfolding_adapters::jobs::{self, FailOutcome, Lease, NewJob};
+use unfolding_adapters::jobs::{self, DeferOutcome, FailOutcome, Lease, NewJob};
 
 const LEASE: Duration = Duration::from_secs(60);
 
@@ -220,5 +220,69 @@ async fn dedupe_key_blocks_live_and_done_but_not_failed(pool: PgPool) {
     assert!(
         jobs::enqueue(&pool, &job).await.unwrap().is_none(),
         "succeeded"
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn deferred_job_keeps_its_attempts_until_the_wait_limit(pool: PgPool) {
+    let mut job = NewJob::new("test", json!({}));
+    job.max_attempts = 1;
+    jobs::enqueue(&pool, &job).await.unwrap();
+    let hour = Duration::from_secs(3600);
+    let defer = async |id, fence, reason: &str, max_age| {
+        jobs::defer(&pool, id, fence, reason, hour, max_age)
+            .await
+            .unwrap()
+    };
+    let stored = async || -> (String, i32, String) {
+        sqlx::query_as("SELECT state, attempts, last_error FROM jobs")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    let due = async || {
+        sqlx::query("UPDATE jobs SET state = 'queued', finished_at = NULL, run_at = now()")
+            .execute(&pool)
+            .await
+            .unwrap();
+    };
+
+    let first = jobs::claim(&pool, &kinds(), LEASE).await.unwrap().unwrap();
+    assert_eq!(
+        defer(first.id, first.fence, "ai_budget_wait", hour).await,
+        DeferOutcome::Deferred
+    );
+    // 재개 시각 전에는 가져가지 않는다.
+    assert!(jobs::claim(&pool, &kinds(), LEASE).await.unwrap().is_none());
+    assert_eq!(
+        stored().await,
+        ("queued".into(), 0, "ai_budget_wait".into())
+    );
+
+    due().await;
+    let second = jobs::claim(&pool, &kinds(), LEASE).await.unwrap().unwrap();
+    assert_eq!(second.attempt, 1);
+    assert_eq!(
+        defer(first.id, first.fence, "x", hour).await,
+        DeferOutcome::Lost
+    );
+    // 상한이 지난 job은 사유를 남기고 실패한다.
+    assert_eq!(
+        defer(second.id, second.fence, "ai_lane_busy", Duration::ZERO).await,
+        DeferOutcome::Expired
+    );
+    assert_eq!(stored().await, ("failed".into(), 0, "ai_lane_busy".into()));
+
+    // 실행 중 취소를 요청한 job은 대기 사유와 시도 횟수를 바꾸지 않고 취소한다.
+    due().await;
+    let third = jobs::claim(&pool, &kinds(), LEASE).await.unwrap().unwrap();
+    assert!(jobs::cancel(&pool, third.id).await.unwrap());
+    assert_eq!(
+        defer(third.id, third.fence, "x", hour).await,
+        DeferOutcome::Cancelled
+    );
+    assert_eq!(
+        stored().await,
+        ("cancelled".into(), 1, "ai_lane_busy".into())
     );
 }

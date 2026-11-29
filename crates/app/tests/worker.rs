@@ -18,6 +18,7 @@ fn fast() -> Settings {
         idle_poll: Duration::from_millis(20),
         retry_base: Duration::from_millis(10),
         retry_max: Duration::from_millis(50),
+        max_wait: Duration::from_secs(3600),
     }
 }
 
@@ -80,6 +81,7 @@ async fn retryable_failures_end_in_dead_letter(pool: PgPool) {
             Err(JobError {
                 code: "upstream_error",
                 retryable: true,
+                wait: None,
             })
         }
     });
@@ -88,6 +90,31 @@ async fn retryable_failures_end_in_dead_letter(pool: PgPool) {
     jobs::enqueue(&pool, &job).await.unwrap();
     with_worker(&pool, registry, "failed").await;
     assert_eq!(calls.load(Ordering::SeqCst), 3);
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn a_waiting_job_runs_again_without_using_an_attempt(pool: PgPool) {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let mut registry = Registry::default();
+    let seen = calls.clone();
+    registry.register("budget", move |_job| {
+        let seen = seen.clone();
+        async move {
+            if seen.fetch_add(1, Ordering::SeqCst) > 0 {
+                return Ok(());
+            }
+            Err(JobError {
+                code: "ai_budget_wait",
+                retryable: false,
+                wait: Some(Duration::ZERO),
+            })
+        }
+    });
+    let mut job = NewJob::new("budget", json!({}));
+    job.max_attempts = 1;
+    jobs::enqueue(&pool, &job).await.unwrap();
+    with_worker(&pool, registry, "succeeded").await;
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
 
 #[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]

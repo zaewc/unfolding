@@ -72,6 +72,8 @@ pub fn used(spends: &[Spend], now: SystemTime) -> u64 {
 pub enum Refusal {
     /// 오늘 남은 예산이 모자란다. `until` 이후에 다시 판정한다.
     Wait { until: SystemTime },
+    /// 공급자가 한도 소진을 알렸다. `until` 이후에 다시 시도한다.
+    QuotaExhausted { until: SystemTime },
     /// 하루 상한보다 커서 기다려도 시작할 수 없다.
     ExceedsDailyLimit,
 }

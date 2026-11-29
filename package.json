@@ -11,6 +11,10 @@
     "build:rust": "cargo build --workspace --locked",
     "typecheck": "pnpm --filter @unfolding/web typecheck",
     "test:web": "pnpm --filter @unfolding/web test",
-    "lint": "pnpm --filter @unfolding/lint lint"
+    "lint": "pnpm --filter @unfolding/lint lint",
+    "prepare": "husky"
+  },
+  "devDependencies": {
+    "husky": "9.1.7"
   }
 }

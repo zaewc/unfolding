@@ -10,6 +10,14 @@ const KST_OFFSET_SECS: u64 = 9 * 3_600;
 /// 역할 표시 등 메시지마다 붙는 토큰의 여유분.
 const MESSAGE_OVERHEAD_TOKENS: u64 = 16;
 
+/// 계정×서비스에 적용하는 설정값. 호출자가 계정 설정에서 전달한다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    pub daily_micro_credits: u64,
+    pub concurrent_calls: u32,
+    pub margin_percent: u32,
+}
+
 /// 호출 전에 예약할 금액. 캐시 할인은 없다고 보고 출력은 `max_tokens`를 다 쓴다고 본다.
 // shortcut: 토크나이저가 없어 입력 1바이트를 1토큰으로 센다. 영문 코드는 몇 배 크게
 // 잡히므로, 이 때문에 호출이 막히면 실측 usage로 비율을 보정한다.

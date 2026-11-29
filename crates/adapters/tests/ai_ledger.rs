@@ -6,8 +6,15 @@ use std::time::Duration;
 use sqlx::PgPool;
 use unfolding_adapters::ai::ledger::PgLedger;
 use unfolding_adapters::db;
+use unfolding_domain::ai::budget::{Limits, Refusal};
 use unfolding_domain::ai::{
-    CallStart, Charge, ErrorKind, LedgerError, Usage, UsageLedger, UsageRecord,
+    BeginError, CallStart, Charge, ErrorKind, LedgerError, Usage, UsageLedger, UsageRecord,
+};
+
+const OPEN: Limits = Limits {
+    daily_micro_credits: 1_000_000_000,
+    concurrent_calls: 10,
+    margin_percent: 0,
 };
 
 /// call_id, state, prompt_tokens, micro_credits, error_kind, latency_ms
@@ -27,6 +34,7 @@ fn call(call_id: &str, job_id: &str) -> CallStart {
         call_id: call_id.into(),
         job_id: job_id.into(),
         model: "flash-next".into(),
+        reserved_micro_credits: 100,
     }
 }
 
@@ -88,7 +96,7 @@ async fn known_and_unknown_charges_are_stored_apart(pool: PgPool) {
     ] {
         // One job: each settled call, even an unconfirmed one, frees it.
         let start = call(id, "job-1");
-        ledger.begin(&start).await.unwrap();
+        ledger.begin(&start, OPEN).await.unwrap();
         let mut record = outcome(start, charge, credits);
         record.error = error;
         ledger.settle(record).await.unwrap();
@@ -128,9 +136,12 @@ async fn known_and_unknown_charges_are_stored_apart(pool: PgPool) {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn an_unsettled_call_blocks_only_its_own_job(pool: PgPool) {
     let ledger = PgLedger(pool.clone());
-    ledger.begin(&call("c1", "job-1")).await.unwrap();
-    assert_eq!(ledger.begin(&call("c2", "job-1")).await, Err(LedgerError));
-    ledger.begin(&call("c3", "job-2")).await.unwrap();
+    ledger.begin(&call("c1", "job-1"), OPEN).await.unwrap();
+    assert_eq!(
+        ledger.begin(&call("c2", "job-1"), OPEN).await,
+        Err(BeginError::Ledger)
+    );
+    ledger.begin(&call("c3", "job-2"), OPEN).await.unwrap();
     assert_eq!(
         rows(&pool).await,
         [
@@ -144,7 +155,7 @@ async fn an_unsettled_call_blocks_only_its_own_job(pool: PgPool) {
 async fn concurrent_reservations_for_a_job_admit_one(pool: PgPool) {
     let ledger = PgLedger(pool.clone());
     let (one, two) = (call("c1", "job-1"), call("c2", "job-1"));
-    let (a, b) = tokio::join!(ledger.begin(&one), ledger.begin(&two));
+    let (a, b) = tokio::join!(ledger.begin(&one, OPEN), ledger.begin(&two, OPEN));
     assert_ne!(a.is_ok(), b.is_ok());
 }
 
@@ -152,12 +163,12 @@ async fn concurrent_reservations_for_a_job_admit_one(pool: PgPool) {
 async fn settled_and_unknown_calls_are_never_overwritten(pool: PgPool) {
     let ledger = PgLedger(pool.clone());
     let start = call("c1", "job-1");
-    ledger.begin(&start).await.unwrap();
+    ledger.begin(&start, OPEN).await.unwrap();
     ledger
         .settle(outcome(start.clone(), Charge::None, Some(0)))
         .await
         .unwrap();
-    assert_eq!(ledger.begin(&start).await, Err(LedgerError));
+    assert_eq!(ledger.begin(&start, OPEN).await, Err(BeginError::Ledger));
     for record in [
         outcome(start, Charge::Unknown, None),
         outcome(call("never-begun", "job-1"), Charge::None, Some(0)),
@@ -183,7 +194,7 @@ async fn numbers_that_cannot_be_stored_leave_the_call_reserved(pool: PgPool) {
         ("odd", Charge::Tokens(contradictory), Some(0)),
     ] {
         let start = call(id, id);
-        ledger.begin(&start).await.unwrap();
+        ledger.begin(&start, OPEN).await.unwrap();
         assert_eq!(
             ledger.settle(outcome(start, charge, credits)).await,
             Err(LedgerError)
@@ -220,10 +231,87 @@ async fn the_table_has_no_place_for_content(pool: PgPool) {
             "micro_credits",
             "model",
             "prompt_tokens",
+            "reserved_micro_credits",
             "service",
             "settled_at",
             "started_at",
             "state",
         ]
     );
+}
+
+fn limits(daily_micro_credits: u64, concurrent_calls: u32) -> Limits {
+    Limits {
+        daily_micro_credits,
+        concurrent_calls,
+        margin_percent: 0,
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn calls_of_one_account_share_the_lane_and_the_budget(pool: PgPool) {
+    let ledger = PgLedger(pool);
+    let (one, two) = (call("c1", "job-1"), call("c2", "job-2"));
+    // lane 1개: 서로 다른 job이어도 하나만 들어간다.
+    let (a, b) = tokio::join!(
+        ledger.begin(&one, limits(1_000, 1)),
+        ledger.begin(&two, limits(1_000, 1))
+    );
+    assert_ne!(a.is_ok(), b.is_ok());
+    assert!([a, b].contains(&Err(BeginError::LaneBusy)));
+    // 예산 250: 예약 100짜리는 합쳐서 둘까지다.
+    let (three, four) = (call("c3", "job-3"), call("c4", "job-4"));
+    let (a, b) = tokio::join!(
+        ledger.begin(&three, limits(250, 9)),
+        ledger.begin(&four, limits(250, 9))
+    );
+    assert_ne!(a.is_ok(), b.is_ok());
+    assert!(matches!(
+        a.and(b),
+        Err(BeginError::Refused(Refusal::Wait { .. }))
+    ));
+    // 다른 계정은 별도 lane과 예산이다.
+    let mut other = call("c5", "job-5");
+    other.account = "acct-2".into();
+    ledger.begin(&other, limits(100, 1)).await.unwrap();
+    assert_eq!(
+        ledger.begin(&call("c6", "job-6"), limits(99, 9)).await,
+        Err(BeginError::Refused(Refusal::ExceedsDailyLimit))
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn settled_spend_counts_for_its_day_and_unknown_keeps_the_estimate(pool: PgPool) {
+    let ledger = PgLedger(pool.clone());
+    for (id, charge, credits) in [
+        ("cheap", Charge::None, Some(10)),
+        ("lost", Charge::Unknown, None),
+    ] {
+        let start = call(id, id);
+        ledger.begin(&start, OPEN).await.unwrap();
+        ledger
+            .settle(outcome(start, charge, credits))
+            .await
+            .unwrap();
+    }
+    // 사용액 10 + 100(unknown의 예약액)에 새 호출 100.
+    let next = call("next", "next");
+    assert!(matches!(
+        ledger.begin(&next, limits(209, 1)).await,
+        Err(BeginError::Refused(_))
+    ));
+    ledger.begin(&next, limits(210, 1)).await.unwrap();
+    // 지난 일자에 마감한 금액은 빠지고, 남은 예약은 계속 차감한다.
+    sqlx::query(
+        "UPDATE ai_usage SET settled_at = settled_at - interval '1 day' WHERE state <> 'reserved'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let after = call("after", "after");
+    assert!(matches!(
+        ledger.begin(&after, limits(199, 9)).await,
+        Err(BeginError::Refused(_))
+    ));
+    ledger.begin(&after, limits(200, 9)).await.unwrap();
 }

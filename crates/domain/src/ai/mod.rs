@@ -6,6 +6,8 @@ use std::fmt;
 use std::future::Future;
 use std::time::{Duration, Instant};
 
+use budget::{Limits, Refusal};
+
 pub mod budget;
 pub mod output;
 
@@ -143,6 +145,7 @@ pub struct CallContext<'a> {
     pub call_id: &'a str,
     pub job_id: &'a str,
     pub pricing: Pricing,
+    pub limits: Limits,
 }
 
 /// A call about to be made.
@@ -153,6 +156,8 @@ pub struct CallStart {
     pub call_id: String,
     pub job_id: String,
     pub model: String,
+    /// 호출 전에 잡아 두는 예상 금액.
+    pub reserved_micro_credits: u64,
 }
 
 /// How that call ended.
@@ -169,10 +174,26 @@ pub struct UsageRecord {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LedgerError;
 
+/// 호출을 예약하지 못한 이유.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BeginError {
+    /// 일일 예산이 거절했다.
+    Refused(Refusal),
+    /// 같은 계정×서비스의 동시 호출이 다 찼다.
+    LaneBusy,
+    /// 중복 call id, 미정산 job, 원장 장애.
+    Ledger,
+}
+
 pub trait UsageLedger {
     /// Reserves the call before it is made. Must fail for a repeated call id, and
     /// while the job still has a reserved call whose outcome was never settled.
-    fn begin(&self, call: &CallStart) -> impl Future<Output = Result<(), LedgerError>> + Send;
+    /// 한도 검사와 예약은 계정×서비스 안에서 원자적이어야 한다.
+    fn begin(
+        &self,
+        call: &CallStart,
+        limits: Limits,
+    ) -> impl Future<Output = Result<(), BeginError>> + Send;
 
     /// Records the outcome of a reserved call.
     fn settle(&self, record: UsageRecord) -> impl Future<Output = Result<(), LedgerError>> + Send;
@@ -182,7 +203,7 @@ pub trait UsageLedger {
 pub enum GatewayError {
     Provider(ProviderError),
     /// The reservation was refused, so nothing was called or charged.
-    NotStarted,
+    NotStarted(BeginError),
     /// The outcome could not be recorded, so any answer is withheld. The call
     /// already ran: `charge` is what it consumed. Its reservation stays, which
     /// blocks further calls for the job. `provider` keeps the call's own failure.
@@ -196,6 +217,7 @@ pub enum GatewayError {
 /// one call at a time.
 // shortcut: a dropped or unsettled call stays reserved and blocks its job until
 // someone resolves the row; add reconciliation when calls are wired to jobs.
+// shortcut: 그 행은 계정의 lane과 예산도 계속 차지한다. 해소 방법은 #113에서 합의한다.
 pub async fn complete(
     provider: &impl Provider,
     ledger: &impl UsageLedger,
@@ -208,11 +230,16 @@ pub async fn complete(
         call_id: context.call_id.into(),
         job_id: context.job_id.into(),
         model: request.model.clone(),
+        reserved_micro_credits: budget::estimate(
+            context.pricing,
+            request,
+            context.limits.margin_percent,
+        ),
     };
     ledger
-        .begin(&call)
+        .begin(&call, context.limits)
         .await
-        .map_err(|LedgerError| GatewayError::NotStarted)?;
+        .map_err(GatewayError::NotStarted)?;
     let started = Instant::now();
     let result = provider.complete(request).await;
     let (charge, error) = match &result {

@@ -11,9 +11,11 @@ use axum::{Json, Router};
 use serde_json::{Value, json};
 use unfolding_adapters::ai::Jeb;
 use unfolding_adapters::github_oauth::http_client;
+use unfolding_domain::ai::budget::Limits;
 use unfolding_domain::ai::{
-    CallContext, CallStart, Charge, ChatRequest, Completion, ErrorKind, GatewayError, LedgerError,
-    Message, Pricing, Provider, ProviderError, Role, Usage, UsageLedger, UsageRecord, complete,
+    BeginError, CallContext, CallStart, Charge, ChatRequest, Completion, ErrorKind, GatewayError,
+    LedgerError, Message, Pricing, Provider, ProviderError, Role, Usage, UsageLedger, UsageRecord,
+    complete,
 };
 
 const USAGE: Usage = Usage {
@@ -32,6 +34,11 @@ const CONTEXT: CallContext<'static> = CallContext {
     call_id: "call-1",
     job_id: "job-1",
     pricing: PRICING,
+    limits: Limits {
+        daily_micro_credits: u64::MAX,
+        concurrent_calls: 1,
+        margin_percent: 0,
+    },
 };
 
 fn reply(finish: &str, content: Value) -> Value {
@@ -130,7 +137,7 @@ struct Memory {
 }
 
 impl UsageLedger for Memory {
-    async fn begin(&self, call: &CallStart) -> Result<(), LedgerError> {
+    async fn begin(&self, call: &CallStart, _: Limits) -> Result<(), BeginError> {
         let mut reserved = self.reserved.lock().unwrap();
         let records = self.records.lock().unwrap();
         // Same refusals as the port requires: repeated call id, or an unsettled job.
@@ -140,7 +147,7 @@ impl UsageLedger for Memory {
                 && (earlier.call_id == call.call_id || (earlier.job_id == call.job_id && !settled))
         });
         if self.refuses || taken {
-            return Err(LedgerError);
+            return Err(BeginError::Ledger);
         }
         reserved.push(call.clone());
         Ok(())
@@ -313,7 +320,7 @@ async fn an_unrecorded_answer_is_withheld() {
         complete(&jeb, &ledger, retry, &request("ok"))
             .await
             .unwrap_err(),
-        GatewayError::NotStarted
+        GatewayError::NotStarted(BeginError::Ledger)
     );
     let ledger = Memory {
         broken: true,
@@ -358,7 +365,7 @@ async fn a_refused_reservation_never_reaches_the_provider() {
         complete(&provider, &ledger, CONTEXT, &request("ok"))
             .await
             .unwrap_err(),
-        GatewayError::NotStarted
+        GatewayError::NotStarted(BeginError::Ledger)
     );
     assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
 }

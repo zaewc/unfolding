@@ -7,7 +7,10 @@ function BrandBar({ children }: { children?: ReactNode }) {
     <header className="brandbar">
       <div className="brandbar-inner">
         <a className="brand" href="/">
-          <img src="/logo-wordmark-dark.png" width={136} height={30} alt="unfolding" />
+          <picture>
+            <source media="(prefers-color-scheme: dark)" srcSet="/logo-wordmark.png" />
+            <img src="/logo-wordmark-dark.png" width={136} height={30} alt="unfolding" />
+          </picture>
         </a>
         {children}
       </div>

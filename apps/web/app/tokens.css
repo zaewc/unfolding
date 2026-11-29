@@ -1,22 +1,54 @@
-/* Design tokens from docs/design/design-principles.md. Theme and utilities
-   layers only, so existing styles are untouched. Light theme only (#152). */
+/* Design tokens from docs/design/design-principles.md and the owner's palette
+   (#163). Theme and utilities layers only. Light by default; dark follows the
+   system setting (prefers-color-scheme). */
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);
 
 @theme static {
   --color-*: initial;
-  --color-surface: #fff;
-  --color-surface-hover: #f1f3f5;
-  --color-ink: #20252b;
-  --color-ink-muted: #505b65;
-  --color-border-control: #505b65;
-  --color-accent: #245c4a;
-  --color-accent-strong: #1b4739;
-  --color-on-accent: #fff;
-  --color-focus: #245c4a;
+
+  /* Brand: the same in both modes. */
+  --color-brand-blue: #1438f5;
+  --color-brand-periwinkle: #6264f5;
+  --color-brand-indigo: #1725b5;
+  --color-brand-lavender: #e9e9ff;
+  --color-brand-navy: #141824;
+
+  /* Light mode. */
+  --color-background: #fff;
+  --color-surface: #f8faff;
+  --color-elevated: #fff;
+  --color-primary: #1438f5;
+  --color-primary-hover: #1725b5;
+  --color-on-primary: #fff;
+  --color-text: #141824;
+  --color-muted: #64748b;
+  --color-border: #e5e7f0;
+  --color-selected: #e9e9ff;
+  --color-focus: #1438f5;
   --color-error: #8a2c2c;
-  --color-rule: #d9dee3;
 
   --font-sans: var(--font-suit), system-ui, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+:root {
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-background: #0b0f1a;
+    --color-surface: #141824;
+    --color-elevated: #1b2233;
+    --color-primary: #7a8cff;
+    --color-primary-hover: #9aa7ff;
+    --color-on-primary: #0b0f1a;
+    --color-text: #f8faff;
+    --color-muted: #9ca3af;
+    --color-border: #2d3548;
+    --color-selected: #222a50;
+    --color-focus: #7a8cff;
+    --color-error: #ff9b9b;
+  }
 }

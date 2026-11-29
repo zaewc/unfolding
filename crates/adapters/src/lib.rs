@@ -5,6 +5,7 @@ pub mod commit_source;
 pub mod credential_cipher;
 pub mod credential_store;
 pub mod db;
+pub mod github_installation_token;
 pub mod github_oauth;
 pub mod identities;
 pub mod jobs;

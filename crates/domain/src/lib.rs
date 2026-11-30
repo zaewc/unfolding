@@ -2,6 +2,7 @@
 
 pub mod ai;
 pub mod analysis;
+pub mod consent;
 pub mod credentials;
 pub mod installation_token;
 pub mod source;

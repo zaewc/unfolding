@@ -9,7 +9,10 @@ use std::time::{Duration, Instant, SystemTime};
 use budget::{Limits, Refusal};
 
 pub mod budget;
+pub mod content;
 pub mod output;
+
+use content::{ContentError, ImageCaps, PartsRequest};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
@@ -113,6 +116,19 @@ pub trait Provider {
         &self,
         request: &ChatRequest,
     ) -> impl Future<Output = Result<Completion, ProviderError>> + Send;
+
+    /// Multi-part content. Providers without image support refuse it, uncharged.
+    fn complete_parts(
+        &self,
+        _request: &PartsRequest,
+    ) -> impl Future<Output = Result<Completion, ProviderError>> + Send {
+        async {
+            Err(ProviderError {
+                kind: ErrorKind::InvalidRequest,
+                charge: Charge::None,
+            })
+        }
+    }
 }
 
 /// Credits per million tokens, read from the account's settings. There is no
@@ -204,6 +220,8 @@ pub trait UsageLedger {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GatewayError {
     Provider(ProviderError),
+    /// The content broke the caps, so nothing was reserved, called or charged.
+    Invalid(ContentError),
     /// The reservation was refused, so nothing was called or charged.
     NotStarted(BeginError),
     /// The outcome could not be recorded, so any answer is withheld. The call
@@ -250,46 +268,114 @@ impl GatewayError {
                 _ => None,
             },
             // 원장 문제는 한도가 아니므로 일반 실패로 재시도한다.
-            Self::NotStarted(BeginError::Ledger) | Self::Ledger { .. } => None,
+            Self::NotStarted(BeginError::Ledger) | Self::Ledger { .. } | Self::Invalid(_) => None,
         }
     }
 }
 
 /// Reserves, calls the provider once and records what it consumed. A job makes
 /// one call at a time.
-// 끊기거나 마감하지 못한 호출은 제한 시간이 지날 때까지 job과 lane을 막는다.
 pub async fn complete(
     provider: &impl Provider,
     ledger: &impl UsageLedger,
     context: CallContext<'_>,
     request: &ChatRequest,
 ) -> Result<Completion, GatewayError> {
+    let reserved = budget::estimate(context.pricing, request, context.limits.margin_percent);
+    run(
+        ledger,
+        context,
+        (&request.model, request.timeout),
+        (reserved, 0),
+        provider.complete(request),
+    )
+    .await
+}
+
+/// Credits per input image from the provider's pricing; 1 credit is 1e6
+/// micro-credits. Charged on top of tokens for every billed call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ImagePricing {
+    pub credits_per_image: u64,
+}
+
+impl ImagePricing {
+    pub fn micro_credits(&self, images: usize) -> u64 {
+        self.credits_per_image
+            .saturating_mul(1_000_000)
+            .saturating_mul(images as u64)
+    }
+}
+
+/// Like [`complete`] for multi-part content: validates first (nothing is reserved
+/// on failure), reserves the text estimate plus the per-image credits and
+/// settles the same way.
+pub async fn complete_parts(
+    provider: &impl Provider,
+    ledger: &impl UsageLedger,
+    context: CallContext<'_>,
+    request: &PartsRequest,
+    caps: &ImageCaps,
+    image_pricing: ImagePricing,
+) -> Result<Completion, GatewayError> {
+    request.validate(caps).map_err(GatewayError::Invalid)?;
+    let images = image_pricing.micro_credits(request.image_count());
+    let prompt_tokens = request.text_bytes().saturating_add(
+        budget::MESSAGE_OVERHEAD_TOKENS.saturating_mul(request.messages.len() as u64),
+    );
+    let tokens = context.pricing.micro_credits(Usage {
+        prompt_tokens,
+        cached_tokens: 0,
+        completion_tokens: request.max_tokens.into(),
+    });
+    let reserved =
+        budget::with_margin(tokens.saturating_add(images), context.limits.margin_percent);
+    run(
+        ledger,
+        context,
+        (&request.model, request.timeout),
+        (reserved, images),
+        provider.complete_parts(request),
+    )
+    .await
+}
+
+// 끊기거나 마감하지 못한 호출은 제한 시간이 지날 때까지 job과 lane을 막는다.
+async fn run(
+    ledger: &impl UsageLedger,
+    context: CallContext<'_>,
+    (model, timeout): (&str, Duration),
+    (reserved_micro_credits, image_micro_credits): (u64, u64),
+    call_future: impl Future<Output = Result<Completion, ProviderError>>,
+) -> Result<Completion, GatewayError> {
     let call = CallStart {
         account: context.account.into(),
         service: context.service.into(),
         call_id: context.call_id.into(),
         job_id: context.job_id.into(),
-        model: request.model.clone(),
-        reserved_micro_credits: budget::estimate(
-            context.pricing,
-            request,
-            context.limits.margin_percent,
-        ),
-        timeout: request.timeout,
+        model: model.into(),
+        reserved_micro_credits,
+        timeout,
     };
     ledger
         .begin(&call, context.limits)
         .await
         .map_err(GatewayError::NotStarted)?;
     let started = Instant::now();
-    let result = provider.complete(request).await;
+    let result = call_future.await;
     let (charge, error) = match &result {
         Ok(completion) => (Charge::Tokens(completion.usage), None),
         Err(error) => (error.charge, Some(error.kind)),
     };
+    // A failed request is not billed, so only a billed call adds the images.
     let micro_credits = match charge {
         Charge::None => Some(0),
-        Charge::Tokens(usage) => Some(context.pricing.micro_credits(usage)),
+        Charge::Tokens(usage) => Some(
+            context
+                .pricing
+                .micro_credits(usage)
+                .saturating_add(image_micro_credits),
+        ),
         Charge::Unknown => None,
     };
     ledger

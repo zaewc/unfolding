@@ -8,7 +8,7 @@ use super::{ChatRequest, Pricing, Usage};
 const DAY_SECS: u64 = 86_400;
 const KST_OFFSET_SECS: u64 = 9 * 3_600;
 /// 역할 표시 등 메시지마다 붙는 토큰의 여유분.
-const MESSAGE_OVERHEAD_TOKENS: u64 = 16;
+pub(super) const MESSAGE_OVERHEAD_TOKENS: u64 = 16;
 
 /// 계정×서비스에 적용하는 설정값. 호출자가 계정 설정에서 전달한다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,6 +32,10 @@ pub fn estimate(pricing: Pricing, request: &ChatRequest, margin_percent: u32) ->
         cached_tokens: 0,
         completion_tokens: request.max_tokens.into(),
     });
+    with_margin(cost, margin_percent)
+}
+
+pub(super) fn with_margin(cost: u64, margin_percent: u32) -> u64 {
     cost.saturating_add(cost.saturating_mul(margin_percent.into()).div_ceil(100))
 }
 

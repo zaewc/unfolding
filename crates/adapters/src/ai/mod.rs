@@ -6,14 +6,49 @@ pub mod ledger;
 
 use std::fmt;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use reqwest::{Client, StatusCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use unfolding_domain::ai::content::{ContentPart, PartsRequest, STANDARD_MEDIA_TYPES};
 use unfolding_domain::ai::{
-    Charge, ChatRequest, Completion, ErrorKind, Provider, ProviderError, Role, Usage,
+    Charge, ChatRequest, Completion, ErrorKind, ImagePricing, Provider, ProviderError, Role, Usage,
 };
 
 pub const JEB_URL: &str = "https://jeb.https.gsmsv.site/v1/chat/completions";
+
+/// Credits per input image on flash-next, charged separately from tokens
+/// (`per_input_image` in the public JEB /api/services listing, checked 2026-11-30).
+/// Callers pass this to `complete_parts`; no path sends images unless they do.
+pub const FLASH_NEXT_IMAGE_PRICING: ImagePricing = ImagePricing {
+    credits_per_image: 30,
+};
+
+fn role_name(role: Role) -> &'static str {
+    match role {
+        Role::System => "system",
+        Role::User => "user",
+        Role::Assistant => "assistant",
+    }
+}
+
+/// OpenAI-compatible parts. The media type is checked again because it is
+/// interpolated into a data URL.
+fn part_json(part: &ContentPart) -> Option<Value> {
+    match part {
+        ContentPart::Text(text) => Some(json!({ "type": "text", "text": text })),
+        ContentPart::Image(image) if STANDARD_MEDIA_TYPES.contains(&image.media_type.as_str()) => {
+            let url = format!(
+                "data:{};base64,{}",
+                image.media_type,
+                STANDARD.encode(&image.bytes)
+            );
+            Some(json!({ "type": "image_url", "image_url": { "url": url } }))
+        }
+        ContentPart::Image(_) => None,
+    }
+}
 
 /// One provider account's credential (API key or delegated user token).
 #[derive(Clone)]
@@ -100,18 +135,39 @@ fn status_kind(status: StatusCode, code: Option<&str>) -> ErrorKind {
 
 impl Provider for Jeb {
     async fn complete(&self, request: &ChatRequest) -> Result<Completion, ProviderError> {
-        let messages: Vec<_> = request
+        let messages = request
             .messages
             .iter()
-            .map(|message| {
-                let role = match message.role {
-                    Role::System => "system",
-                    Role::User => "user",
-                    Role::Assistant => "assistant",
-                };
-                json!({ "role": role, "content": message.content })
-            })
+            .map(|message| json!({ "role": role_name(message.role), "content": message.content }))
             .collect();
+        self.send(messages, request).await
+    }
+
+    async fn complete_parts(&self, request: &PartsRequest) -> Result<Completion, ProviderError> {
+        let invalid = || failure(ErrorKind::InvalidRequest, Charge::None);
+        let mut messages = Vec::new();
+        for message in &request.messages {
+            let parts: Option<Vec<_>> = message.parts.iter().map(part_json).collect();
+            let parts = parts.ok_or_else(invalid)?;
+            messages.push(json!({ "role": role_name(message.role), "content": parts }));
+        }
+        let shape = ChatRequest {
+            model: request.model.clone(),
+            messages: Vec::new(),
+            max_tokens: request.max_tokens,
+            enable_thinking: request.enable_thinking,
+            timeout: request.timeout,
+        };
+        self.send(messages, &shape).await
+    }
+}
+
+impl Jeb {
+    async fn send(
+        &self,
+        messages: Vec<Value>,
+        request: &ChatRequest,
+    ) -> Result<Completion, ProviderError> {
         let response = self
             .http
             .post(&self.url)

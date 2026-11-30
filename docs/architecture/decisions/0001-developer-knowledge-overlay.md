@@ -1,8 +1,8 @@
 # ADR-0001 — Developer Knowledge를 기존 모델의 overlay로 확장
 
-> **[제안]** 상태: **Proposed**. 작성일 2026-11-29. [결정 #177](https://github.com/zaewc/unfolding/issues/177)·[설계 #184](https://github.com/zaewc/unfolding/issues/184)에서 검토한다.
+> **[확인]** 상태: **Accepted(핵심 결정 한정)**, 2026-11-30 소유자 판정. 작성일 2026-11-29. [결정 #177](https://github.com/zaewc/unfolding/issues/177)·[설계 #184](https://github.com/zaewc/unfolding/issues/184)에서 검토한다.
 > 배경: 기존 Project·snapshot·평가 정체성을 보존하면서 사용자 경험과 개념을 연결한다.
-> 이 ADR의 추가/병합은 Accepted 또는 구현 승인을 뜻하지 않는다. 기존 ADR 규칙이 없어 초기 제안 형식으로 기록했다.
+> Accepted는 아래 "소유자 판정"의 항목에만 적용되며 구현 승인이 아니다. 구현은 별도 이슈로 분리한다.
 
 ## 배경과 문제
 
@@ -43,3 +43,18 @@ Accepted 전 승인자·날짜·판정 근거를 기록하고 불변 조건 변�
 
 **[미결정]** #177/#184: Concept ID/mapping version, 평가 동등성 정책, 사용자 작업 인가 context·DB 관계의 정확한 이름.
 #178: 삭제 시 독립 평가 이력과 소스 파생물의 보관 경계. 세부 설계는 [확장 모델](../developer-knowledge-graph.md)에 둔다.
+
+## 소유자 판정 (2026-11-30)
+
+**[확인]** 판정자: 소유자(zaewc). 일자: 2026-11-30. 근거: 본 ADR의 대안 표와 [확장 모델](../developer-knowledge-graph.md) 검토. 판정은 소유자의 대화 응답으로 받았다.
+
+| 항목 | 판정 |
+| --- | --- |
+| 핵심 결정(User 관점 Developer·별도 지식 프로필·Project 유지·MatchRevision 연결·PostgreSQL typed 관계) | **승인** |
+| 동일 concept의 프로젝트별 Verified 자동 이관·합산 금지 | **승인** |
+| Concept 동등성 mapping 정책(검토자·절차) | **보류 [미결정]** — 보류 중에는 이름·AI 유사도로 병합하지 않는 현재 제안을 유지 |
+| Profile/문서 삭제 시 AssessmentAttempt | **남김** — 독립 평가 이력은 삭제하지 않음(#178 반영 필요) |
+| 여러 repo 제품의 표시 그룹 | **필요** — 별도 그룹 개념을 둔다. 형태·소유·권한 계약은 후속 설계 필요 |
+| 구현 승인 | **미승인** — 별도 승인된 이슈에서만 |
+
+**[확인]** 표시 그룹 승인으로 위 "표시 그룹은 Experience로 해결" 제안은 대체된다. 그룹은 Project 경계와 repo ID를 바꾸지 않는 사용자 소유 표시 개념이어야 한다.

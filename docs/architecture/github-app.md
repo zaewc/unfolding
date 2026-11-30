@@ -3,7 +3,7 @@
 > **[제안]** 저장소 읽기 연결용 GitHub App의 권한·이벤트·환경 분리·개인 키 보관·수동 등록 절차를 고정한다.
 > 범위: 등록 사양과 설정 이름. 실제 App 등록·설치 토큰 발급 코드는 포함하지 않는다.
 > **[확인]** 권한·이벤트 목록은 [보안과 개인정보 정책](security-and-privacy.md)(#17 채택)과 같다. 확인일 2026-11-30.
-> **[미결정]** 실제 App 등록은 소유자가 GitHub에서 수행해야 하며 아직 하지 않았다.
+> **[확인]** 2026-11-30 개발 App `unfolding-dev`가 등록되어 있음을 소유자가 보낸 설정 화면 스크린샷으로 확인했다. 운영 App `unfolding`은 아직 확인하지 못했다.
 
 ## 권한과 이벤트
 
@@ -26,8 +26,10 @@ Contents: read가 파일/디렉터리 내용, git blobs·trees·commits·refs, �
 **[확인]** 2026-11-30 [권한 선택 문서](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app)는
 "GitHub Apps don't have any permissions by default"라고 하며 이벤트별 필요 권한은 webhook 문서를 보라고 안내한다.
 
-**[미결정]** Metadata: read가 모든 App에 자동 부여되는지, `push` 구독에 필요한 권한(Contents: read로 충분한지)은
-조회한 문서에서 확인하지 못했다. 소유자가 등록 화면에서 `push`가 선택 가능한지 확인하고 결과를 이 문서에 기록한다.
+**[확인]** 2026-11-30 `unfolding-dev` 설정 화면: Repository permissions에서 Contents가 Read-only로 선택되어 있고(“1 selected”) 별도로 “1 mandatory” 권한이 표시된다. “1 mandatory”가 Metadata인지는 권한 목록을 펼쳐 확인하지 못했다.
+**[확인]** 같은 날 Permissions & events 화면에는 Subscribe to events 섹션이 없었다. 소유자가 Webhook을 Active로 켠 뒤 완료했다고 알렸으나 Push 구독 가능 여부와 Metadata 자동 부여 여부의 결과는 전달받지 못했다.
+**[추론]** 이벤트 섹션이 보이지 않은 원인은 Webhook이 꺼져 있었기 때문일 수 있다. 공식 문서로 확인하지 못했다.
+**[미결정]** Metadata: read의 자동 부여 여부, `push` 구독에 필요한 권한, 이벤트 섹션 표시 조건, 개발 App 설치와 `installation` delivery 도착 확인은 소유자가 결과를 알리면 이 문서에 기록한다.
 
 ## 개발/운영 App 분리
 

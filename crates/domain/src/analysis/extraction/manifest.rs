@@ -4,8 +4,8 @@
 //! 입력은 #35 inventory를 통과한 파일이며 내용은 데이터로만 다룬다.
 //! 계약과 기대값은 `tests/fixtures/analysis/manifest/`에 있다.
 //!
-//! 지원: npm(`package.json`, `package-lock.json` v1–v3), Go(`go.mod`).
-//! Cargo·Python manifest와 pnpm·yarn lockfile은 `unsupported`로 남긴다.
+//! 지원: npm(`package.json`, `package-lock.json` v1–v3), Python(`requirements*.txt`), Go(`go.mod`).
+//! Cargo·pyproject·Pipfile manifest와 pnpm·yarn lockfile은 `unsupported`로 남긴다.
 
 use std::collections::HashSet;
 
@@ -26,6 +26,7 @@ pub struct SourceFile<'a> {
 pub enum Ecosystem {
     Npm,
     Go,
+    Python,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -68,6 +69,7 @@ pub struct Dependency {
 #[serde(rename_all = "snake_case")]
 pub enum UnsupportedReason {
     ParseError,
+    IncludeNotFollowed,
     UnrecognizedEntry,
     DirectiveNotApplied,
     LockfileNotSupported,
@@ -139,9 +141,7 @@ pub fn extract<'a>(files: &'a [SourceFile<'a>]) -> Extraction {
             "Cargo.toml" | "pyproject.toml" | "Pipfile" => {
                 out.skip(f.path, UnsupportedReason::ParserNotImplemented, None)
             }
-            n if n.starts_with("requirements") && n.ends_with(".txt") => {
-                out.skip(f.path, UnsupportedReason::ParserNotImplemented, None)
-            }
+            n if n.starts_with("requirements") && n.ends_with(".txt") => python(f, &mut out),
             "pnpm-lock.yaml" | "yarn.lock" => {
                 out.skip(f.path, UnsupportedReason::LockfileNotSupported, None)
             }
@@ -416,6 +416,196 @@ fn go_require(path: &str, line: &str, out: &mut Extraction) {
     });
 }
 
+// ---- Python requirements ----
+
+/// `requirements*.txt`. `-r`·`-c` 참조는 따라가지 않고 `unsupported`로 남긴다.
+fn python(f: &SourceFile, out: &mut Extraction) {
+    out.manifests.push(Manifest {
+        path: f.path.to_owned(),
+        ecosystem: Ecosystem::Python,
+        lockfile: None,
+    });
+    for logical in logical_lines(f.content) {
+        let line = strip_comment(&logical).trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('-') {
+            // 짧은 옵션은 값이 붙어 올 수 있다 (`-rbase.txt`).
+            let short = ["-r", "-c"].iter().any(|p| {
+                line.strip_prefix(p)
+                    .is_some_and(|r| !r.is_empty() && !r.starts_with('-'))
+            });
+            let long = ["--requirement", "--constraint"].iter().any(|p| {
+                line.strip_prefix(p)
+                    .is_some_and(|r| r.starts_with([' ', '\t', '=']))
+            });
+            let include = short || long;
+            let reason = if include {
+                UnsupportedReason::IncludeNotFollowed
+            } else {
+                UnsupportedReason::UnrecognizedEntry
+            };
+            out.skip(f.path, reason, Some(line.to_owned()));
+            continue;
+        }
+        let (req, options) = split_options(line);
+        // `--hash`는 무결성 정보라 의존성 해석에 영향이 없다. 나머지 옵션은 남긴다.
+        let is_hash =
+            |o: &str| o == "--hash" || o.starts_with("--hash=") || o.starts_with("--hash ");
+        for opt in options.iter().filter(|o| !is_hash(o)) {
+            out.skip(
+                f.path,
+                UnsupportedReason::UnrecognizedEntry,
+                Some(opt.clone()),
+            );
+        }
+        match python_requirement(req) {
+            Some((name, declared, source)) => {
+                let resolved = match (&declared, source) {
+                    (Some(d), DependencySource::Registry) => pinned(d),
+                    _ => None,
+                };
+                out.dependencies.push(Dependency {
+                    ecosystem: Ecosystem::Python,
+                    manifest_path: f.path.to_owned(),
+                    name,
+                    declared,
+                    resolved,
+                    scope: Scope::Runtime,
+                    source,
+                });
+            }
+            None => out.skip(
+                f.path,
+                UnsupportedReason::UnrecognizedEntry,
+                Some(req.to_owned()),
+            ),
+        }
+    }
+}
+
+/// 줄 끝 `\`로 이어진 줄을 하나로 합친다. 주석 줄은 다음 줄을 잇지 않는다.
+fn logical_lines(content: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut cur = String::new();
+    for raw in content.lines() {
+        let continued = if raw.trim_start().starts_with('#') {
+            None
+        } else {
+            raw.trim_end().strip_suffix('\\')
+        };
+        match continued {
+            Some(part) => {
+                cur.push_str(part);
+                cur.push(' ');
+            }
+            None => {
+                cur.push_str(raw);
+                lines.push(std::mem::take(&mut cur));
+            }
+        }
+    }
+    if !cur.trim().is_empty() {
+        lines.push(cur);
+    }
+    lines
+}
+
+/// `#`이 줄 처음이거나 공백 뒤에 올 때만 주석으로 본다 (URL의 `#egg=`는 유지).
+fn strip_comment(line: &str) -> &str {
+    let bytes = line.as_bytes();
+    for (i, b) in bytes.iter().enumerate() {
+        if *b == b'#' && (i == 0 || bytes[i - 1].is_ascii_whitespace()) {
+            return &line[..i];
+        }
+    }
+    line
+}
+
+/// 요구사항 뒤의 줄 단위 옵션(`--hash=...` 등)을 떼어 낸다.
+fn split_options(line: &str) -> (&str, Vec<String>) {
+    let bytes = line.as_bytes();
+    let start = (1..bytes.len())
+        .find(|&i| bytes[i - 1].is_ascii_whitespace() && line[i..].starts_with("--"));
+    let Some(start) = start else {
+        return (line, Vec::new());
+    };
+    let mut options: Vec<String> = Vec::new();
+    for tok in line[start..].split_whitespace() {
+        match options.last_mut() {
+            Some(last) if !tok.starts_with("--") => {
+                last.push(' ');
+                last.push_str(tok);
+            }
+            _ => options.push(tok.to_owned()),
+        }
+    }
+    (line[..start].trim_end(), options)
+}
+
+fn python_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+fn python_requirement(line: &str) -> Option<(String, Option<String>, DependencySource)> {
+    let line = line.split(';').next().unwrap_or(line).trim();
+    if line.starts_with("git+") {
+        let (url, frag) = line.split_once('#').unwrap_or((line, ""));
+        let name = frag.split('&').find_map(|kv| kv.strip_prefix("egg="))?;
+        return Some((name.to_owned(), git_ref(url), DependencySource::Git));
+    }
+    // PEP 508 URL 요구사항: `name @ url`, 공백은 선택이다.
+    if let Some((head, url)) = line.split_once('@') {
+        let name = head.split('[').next().unwrap_or(head).trim();
+        if python_name(name) {
+            let url = url.trim();
+            return if url.starts_with("git+") {
+                Some((name.to_owned(), git_ref(url), DependencySource::Git))
+            } else if url.starts_with("file:") {
+                Some((name.to_owned(), None, DependencySource::Path))
+            } else {
+                None
+            };
+        }
+    }
+    let end = line
+        .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')))
+        .unwrap_or(line.len());
+    let name = &line[..end];
+    let mut rest = line[end..].trim_start();
+    if rest.starts_with('[') {
+        rest = rest.split_once(']')?.1.trim_start();
+    }
+    // PEP 508 괄호 형식: `requests (>=2.0)`.
+    if let Some(inner) = rest.strip_prefix('(') {
+        rest = inner.strip_suffix(')')?.trim();
+    }
+    if name.is_empty() || !(rest.is_empty() || rest.starts_with(['=', '<', '>', '!', '~'])) {
+        return None;
+    }
+    let declared: String = rest.chars().filter(|c| !c.is_whitespace()).collect();
+    let declared = (!declared.is_empty()).then_some(declared);
+    Some((name.to_owned(), declared, DependencySource::Registry))
+}
+
+/// `git+https://host/x.git@v1` → `@v1`. 사용자 정보의 `@`는 ref로 보지 않는다.
+fn git_ref(url: &str) -> Option<String> {
+    let after_scheme = url.split_once("://").map_or(url, |(_, r)| r);
+    let (repo, r) = after_scheme.rsplit_once('@')?;
+    repo.contains('/').then(|| format!("@{r}"))
+}
+
+/// `==`·`===` 단일 고정 버전만 resolved로 본다 (와일드카드·복합 조건 제외).
+fn pinned(declared: &str) -> Option<String> {
+    let v = declared
+        .strip_prefix("===")
+        .or_else(|| declared.strip_prefix("=="))?;
+    (!v.is_empty() && !v.contains([',', '*'])).then(|| v.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -461,7 +651,7 @@ mod tests {
         assert_eq!(got, want, "case {case}");
     }
 
-    // cargo-workspace·python-requirements 사례는 해당 파서 후속 PR에서 연결한다.
+    // cargo-workspace 사례는 Cargo 파서 후속 PR에서 연결한다.
     #[test]
     fn fixture_cases_match_expected() {
         check(
@@ -486,6 +676,11 @@ mod tests {
             &[fx!("go-module", "go.mod")],
             expected!("go-module"),
         );
+        check(
+            "python-requirements",
+            &[fx!("python-requirements", "requirements.txt")],
+            expected!("python-requirements"),
+        );
     }
 
     fn file<'a>(path: &'a str, content: &'a str) -> SourceFile<'a> {
@@ -503,7 +698,7 @@ mod tests {
     fn unimplemented_ecosystems_are_reported_not_dropped() {
         let files = [
             file("Cargo.toml", "[package]\n"),
-            file("requirements.txt", "fastapi==0.115.0\n"),
+            file("pyproject.toml", "[project]\n"),
             file("web/pnpm-lock.yaml", "lockfileVersion: '9.0'\n"),
         ];
         let out = extract(&files);
@@ -513,7 +708,7 @@ mod tests {
             [
                 ("Cargo.toml", UnsupportedReason::ParserNotImplemented, None),
                 (
-                    "requirements.txt",
+                    "pyproject.toml",
                     UnsupportedReason::ParserNotImplemented,
                     None
                 ),
@@ -666,6 +861,119 @@ mod tests {
                 UnsupportedReason::DirectiveNotApplied,
                 Some("replace github.com/a/b => ../b")
             )]
+        );
+    }
+
+    fn deps(out: &Extraction) -> Vec<(&str, Option<&str>, Option<&str>, DependencySource)> {
+        out.dependencies
+            .iter()
+            .map(|d| {
+                (
+                    d.name.as_str(),
+                    d.declared.as_deref(),
+                    d.resolved.as_deref(),
+                    d.source,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn python_line_forms() {
+        let files = [file(
+            "requirements-dev.txt",
+            "# comment\nrequests[socks]>=2.31, <3 ; python_version >= '3.9'\nblack===24.1.0  # pinned\nlib @ git+https://github.com/o/lib.git@abc\ntight@git+https://github.com/o/tight.git@v2\nlocal@ file:///src/local\n--index-url https://example.com\n./local-pkg\n-c constraints.txt\n",
+        )];
+        let out = extract(&files);
+        assert_eq!(
+            deps(&out),
+            [
+                (
+                    "requests",
+                    Some(">=2.31,<3"),
+                    None,
+                    DependencySource::Registry
+                ),
+                (
+                    "black",
+                    Some("===24.1.0"),
+                    Some("24.1.0"),
+                    DependencySource::Registry
+                ),
+                ("lib", Some("@abc"), None, DependencySource::Git),
+                ("tight", Some("@v2"), None, DependencySource::Git),
+                ("local", None, None, DependencySource::Path),
+            ]
+        );
+        let p = "requirements-dev.txt";
+        assert_eq!(
+            reasons(&out),
+            [
+                (
+                    p,
+                    UnsupportedReason::UnrecognizedEntry,
+                    Some("--index-url https://example.com")
+                ),
+                (p, UnsupportedReason::UnrecognizedEntry, Some("./local-pkg")),
+                (
+                    p,
+                    UnsupportedReason::IncludeNotFollowed,
+                    Some("-c constraints.txt")
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn python_continuation_lines_and_hash_options() {
+        let files = [file(
+            "requirements.txt",
+            "django==4.2.1 \\\n    --hash=sha256:aaa \\\n    --hash=sha256:bbb\n# note \\\nnumpy==2.0 --config-settings=x=1\nparen (>=2.0)\n-rbase.txt\n-e git+https://example.com/e.git#egg=e\n",
+        )];
+        let out = extract(&files);
+        assert_eq!(
+            deps(&out),
+            [
+                (
+                    "django",
+                    Some("==4.2.1"),
+                    Some("4.2.1"),
+                    DependencySource::Registry
+                ),
+                (
+                    "numpy",
+                    Some("==2.0"),
+                    Some("2.0"),
+                    DependencySource::Registry
+                ),
+                ("paren", Some(">=2.0"), None, DependencySource::Registry),
+            ]
+        );
+        let p = "requirements.txt";
+        assert_eq!(
+            reasons(&out),
+            [
+                (
+                    p,
+                    UnsupportedReason::UnrecognizedEntry,
+                    Some("--config-settings=x=1")
+                ),
+                (p, UnsupportedReason::IncludeNotFollowed, Some("-rbase.txt")),
+                (
+                    p,
+                    UnsupportedReason::UnrecognizedEntry,
+                    Some("-e git+https://example.com/e.git#egg=e")
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn git_ref_ignores_userinfo_at() {
+        assert_eq!(git_ref("git+ssh://git@github.com/o/r.git"), None);
+        assert_eq!(
+            git_ref("git+ssh://git@github.com/o/r.git@v2").as_deref(),
+            Some("@v2")
         );
     }
 }

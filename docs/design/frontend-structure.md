@@ -2,7 +2,8 @@
 
 > **[확인]** 2026-11-30 소유자 요청 [#229](https://github.com/zaewc/unfolding/issues/229): Next.js 앱은 FSD(Feature-Sliced Design)로 구성한다.
 > **[제안]** 아래는 팀이 따르는 구조 규칙이다. 기존 `apps/web`의 이전과 린트 도구 도입은 이 문서의 범위가 아니다.
-> **[미결정]** Next.js `app/`·`pages/` 폴더와 FSD 레이어 이름 충돌의 최종 배치, 경계 검사 도구 선택. FSD 공식 문서는 이번에 확인하지 않았다.
+> **[확인]** 2026-11-30 [#232](https://github.com/zaewc/unfolding/issues/232): FSD 레이어와 Next.js 폴더의 배치를 아래 "Next.js와의 배치"로 확정했다. 근거는 FSD·Next.js 공식 문서이며 출처와 확인일을 본문에 적었다.
+> **[미결정]** 경계 검사 도구 선택(#233), `proxy.ts` 위치(현재 파일 없음).
 
 ## 규칙
 
@@ -23,12 +24,57 @@
 
 ## Next.js와의 배치
 
-**[추론]** Next.js App Router는 `app/` 폴더를 라우팅에 쓰므로 FSD의 `app` 레이어와 이름이 겹치고, `pages/` 폴더는 Pages Router로 해석될 수 있다. 공식 안내는 확인하지 않았다.
-**[제안]** 라우트 파일은 `app/`에 얇게 두고 화면 구성은 FSD 레이어의 코드를 import한다. FSD 레이어는 `src/` 아래에 두고, 이름이 충돌하는 레이어의 위치는 구현 이슈에서 한 번에 정해 ADR 또는 이 문서에 기록한다.
+### 출처 (확인일 2026-11-30)
+
+- FSD Next.js 가이드: <https://feature-sliced.design/docs/guides/tech/with-nextjs>
+- FSD 튜토리얼(레이어·import 규칙): <https://feature-sliced.design/docs/get-started/tutorial>
+- Next.js 프로젝트 구조: <https://nextjs.org/docs/app/getting-started/project-structure>
+- Next.js `src` 폴더: <https://nextjs.org/docs/app/api-reference/file-conventions/src-folder>
+
+### 확인한 사실
+
+**[확인]** FSD 가이드: 충돌을 피하려면 라우터와 관계없이 FSD의 `app`·`pages` 레이어 이름을 `_app`·`_pages`로 바꾼다. 가이드는 이 이름이 공식 린터와 호환된다고 적는다.
+**[확인]** FSD 가이드: Next.js 폴더는 프로젝트 루트에 두는 편이 쉽지만 필수는 아니다. App Router의 라우트는 루트 `app/`, FSD 코드는 `src/`(`src/_app`, `src/_pages` 등)에 둔다. 라우트 파일은 얇게 두고 `export { ExamplePage as default, metadata } from '@/_pages/example';`처럼 재수출한다. FSD 가이드는 tsconfig 경로 설정 방법을 설명하지 않고 `@/` import 예시만 쓴다.
+**[확인]** Next.js: `app`(App Router), `pages`(Pages Router), `src`(선택적 소스 폴더)는 최상위 폴더 규약이다. `src/app`·`src/pages`는 루트에 `app`·`pages`가 있으면 무시된다. `@/*` 같은 TypeScript paths를 쓰면 `tsconfig.json`의 `paths`에 `src/`를 넣어야 한다. 라우트는 `page`·`route` 파일이 있어야 공개되며, Next.js는 파일 배치에 대해 의견이 없다(unopinionated). 밑줄(`_folder`) 폴더는 `app` 안에서 라우팅에서 제외되는 private 폴더다.
+**[확인]** FSD 튜토리얼: 모듈은 엄격히 아래 레이어의 슬라이스만 import할 수 있고, 같은 레이어의 페이지끼리는 서로 import하지 않으며, Shared는 슬라이스 없이 세그먼트만 가진다.
+
+### 결정 — 하나의 배치
+
+**[제안]** 소유자 확정 대기 없이 팀 규칙으로 채택한다(공식 FSD 가이드와 동일한 배치).
+
+```text
+apps/web/
+  app/            Next.js 라우트(얇은 재수출만). 루트에 유지 — 이미 존재
+  src/
+    _app/         FSD app 레이어(provider, 전역 스타일, 토큰 연결)
+    _pages/       FSD pages 레이어(화면 조합)
+    widgets/ features/ entities/ shared/
+  public/  next.config  tsconfig.json  (루트)
+```
+
+- 라우트 파일(`app/**/page.tsx`, `layout.tsx`)은 `@/_pages/...`·`@/_app/...`을 재수출하거나 import만 하고 로직을 갖지 않는다.
+- `src/app`·`src/pages` 폴더는 만들지 않는다. 만들어도 루트 `app/`이 있으면 무시되므로 혼란만 생긴다.
+- 경로 별칭: `tsconfig.json`에 `"paths": { "@/*": ["./src/*"] }`(`baseUrl` 없이 bundler 해석 사용, 현재 `moduleResolution: bundler`). **[추론]** `paths`만으로 Next.js 번들러가 별칭을 해석한다는 점은 이번에 빌드로 확인하지 않았다. 이전 이슈에서 `next build`와 `typecheck`로 검증한다.
+- 레이어 import는 `@/shared/...`, `@/entities/...` 형태의 별칭으로 하고 슬라이스 `index.ts`만 가리킨다.
+
+### 대안과 트레이드오프 — **[추론]**
+
+| 대안 | 장점 | 단점 |
+| --- | --- | --- |
+| 루트 `app/` + `src/_app`·`src/_pages` (채택) | 공식 FSD 가이드와 같음, 현재 `app/`을 옮기지 않음, 린터 호환 문서 있음 | `_` 접두 이름이 FSD 표준 이름과 다름, 두 곳(`app/`, `src/`)을 봐야 함 |
+| `src/app`(라우트) + `src/_pages` | 모든 코드가 `src/` 아래 | 기존 `app/` 이동 필요, 루트에 `app/`이 남으면 `src/app`이 무시되는 함정 |
+| FSD `pages` 레이어를 `pages/`로 사용 | 이름이 표준 | Next.js가 Pages Router로 해석(상단 확인 사실 참고) |
+| 레이어를 `app/` 안에 colocate | 폴더 하나 | 라우팅 폴더에 도메인 코드가 섞이고 FSD 이름 충돌이 `app/app/`으로 남음 |
+
+### 후속 이슈가 가정할 것
+
+- 마이그레이션 [#234](https://github.com/zaewc/unfolding/issues/234): 라우트는 루트 `app/`에 남기고 `app/screens.tsx`·`lib/`·`a11y/` 코드를 `src/_pages`·`src/shared` 등으로 옮긴다. `tsconfig` `paths`와 `include`에 `src/**`를 반영하고 `next build`·`typecheck`·`test`·`a11y`를 확인한다. `app/layout.tsx`·`globals.css`·`tokens.css`·메타데이터 파일(`icon`, `favicon`)은 Next.js 규약 위치인 `app/`에 둘지 `src/_app`으로 옮길지 이전 PR에서 정한다. **[미결정]**
+- 린트 [#233](https://github.com/zaewc/unfolding/issues/233): 레이어 이름은 `_app`, `_pages`, `widgets`, `features`, `entities`, `shared`로 설정하고 `app/`(Next 라우트 폴더)은 레이어가 아닌 진입점으로 취급한다. 도구와 규칙은 #233에서 정한다.
+- **[미결정]** `proxy.ts`·`instrumentation.ts` 위치: FSD 가이드는 루트의 `app/` 옆에 두라고 하고, Next.js는 `src`를 쓴다면 Proxy를 `src` 안에 두라고 한다(`app`을 `src`로 옮기는 경우를 가정한 문장으로 읽힌다 **[추론]**). 현재 파일이 없으므로 첫 도입 이슈에서 빌드로 확인한다.
 
 ## 기존 코드와 변경 절차
 
-**[확인]** 2026-11-30 `apps/web`은 평평한 구조다(`app/screens.tsx`, `lib/`, `a11y/`).
+**[확인]** 2026-11-30 `apps/web`은 평평한 구조다(`app/screens.tsx`, `lib/`, `a11y/`). Next.js 16.4.6, `tsconfig.json`에 `paths`·`baseUrl` 없음, `src/` 없음.
 **[제안]** 기존 코드는 새 작업이 닿을 때가 아니라 별도 이전 이슈에서 한꺼번에 옮긴다. 구조 변경은 [AGENTS.md](../../AGENTS.md)의 규칙대로 이슈 하나·PR 하나로 하고, 경계 검사 플러그인 같은 의존성은 PR에서 대안·유지보수·라이선스·크기를 정당화한다.
 디자인 계약은 [공간 디자인 시스템](spatial-design-system.md)을 따르며 구조 규칙이 시각 계약을 바꾸지 않는다.
 

@@ -38,6 +38,17 @@ async fn serve_api(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             .map_err(|_| "could not connect to the database (UNFOLDING_DATABASE_URL)")?;
         if let Some(github) = &config.github {
             tracing::info!("auth_routes_enabled");
+            tracing::info!("consent_routes_enabled");
+            extra = extra.merge(unfolding_app::consent::routes(
+                unfolding_app::consent::ConsentState {
+                    pool: pool.clone(),
+                    policy: Default::default(),
+                    web_origin: config.web_origin.clone(),
+                    gate: unfolding_app::consent::Gate {
+                        external_ai_enabled: config.external_ai_transfer_enabled,
+                    },
+                },
+            ));
             extra = extra.merge(unfolding_app::auth::routes(AuthState {
                 pool: pool.clone(),
                 app: unfolding_adapters::github_oauth::OAuthApp::new(

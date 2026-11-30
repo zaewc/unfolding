@@ -5,6 +5,7 @@ import path from "node:path";
 import { defineConfig, globalIgnores } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import tseslint from "typescript-eslint";
+import { fsdBoundaryConfigs } from "./fsd-boundaries.mjs";
 
 const web = path.resolve(import.meta.dirname, "../../apps/web");
 
@@ -42,6 +43,8 @@ export default defineConfig([
       "jsx-a11y/anchor-is-valid": "error",
     },
   },
+  // FSD layer boundaries (docs/design/frontend-structure.md).
+  ...fsdBoundaryConfigs(path.join(web, "src")),
   {
     // node:test registers tests synchronously and its runner awaits them; the
     // returned promises are not meant to be awaited by the caller. This turns the

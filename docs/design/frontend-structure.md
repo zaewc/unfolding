@@ -1,9 +1,10 @@
 # Frontend Structure — Next.js 앱의 FSD 구성 규칙
 
 > **[확인]** 2026-11-30 소유자 요청 [#229](https://github.com/zaewc/unfolding/issues/229): Next.js 앱은 FSD(Feature-Sliced Design)로 구성한다.
-> **[제안]** 아래는 팀이 따르는 구조 규칙이다. 린트 도구 도입은 이 문서의 범위가 아니다.
+> **[제안]** 아래는 팀이 따르는 구조 규칙이다.
+> **[확인]** 2026-11-30 [#233](https://github.com/zaewc/unfolding/issues/233): 경계 검사는 ESLint 코어 `no-restricted-imports`(새 의존성 없음)로 `pnpm lint`에서 강제한다. 하단 "경계 검사 도구".
 > **[확인]** 2026-11-30 [#232](https://github.com/zaewc/unfolding/issues/232): FSD 레이어와 Next.js 폴더의 배치를 아래 "Next.js와의 배치"로 확정했다. 근거는 FSD·Next.js 공식 문서이며 출처와 확인일을 본문에 적었다.
-> **[미결정]** 경계 검사 도구 선택(#233), `proxy.ts` 위치(현재 파일 없음).
+> **[미결정]** `proxy.ts` 위치(현재 파일 없음).
 > **[확인]** 2026-11-30 [#234](https://github.com/zaewc/unfolding/issues/234): `apps/web`을 이 구조로 이전했고 별칭 해석과 `_app` 배치 결정을 아래에 기록했다.
 
 ## 규칙
@@ -82,4 +83,19 @@ apps/web/
 
 ## 검증
 
-**[미결정]** 레이어 경계 위반을 자동으로 막을지, 막는다면 어떤 도구를 쓸지는 구현 이슈에서 정한다. 이 문서의 CI 검사는 문서 형식에 한정되며 구조 준수를 검증하지 않는다.
+### 경계 검사 도구 (#233)
+
+**[확인]** 2026-11-30 결정: ESLint 코어 `no-restricted-imports`로 세 규칙을 강제한다. 새 의존성은 없다. 설정은 [`tools/lint/fsd-boundaries.mjs`](../../tools/lint/fsd-boundaries.mjs)이고 `tools/lint/eslint.config.mjs`가 불러오며 `pnpm lint`와 CI web 잡의 Lint 단계가 실행한다.
+
+| 후보 | 확인한 사실 (npm 레지스트리·GitHub API, 2026-11-30) | 판단 |
+| --- | --- | --- |
+| ESLint 코어 `no-restricted-imports` | 이미 설치됨, 추가 의존성 0 | **채택** |
+| `eslint-plugin-boundaries` | 7.4.5, MIT, 2026-11-25 배포, 마지막 push 2026-11-30, unpacked 약 119 KB, 의존성 6개, peer `eslint >=6` | 유지보수는 양호. 규칙을 모두 표현할 수 있으나 새 의존성이 필요 |
+| `@feature-sliced/eslint-config` | 0.1.1, MIT, 2024-04-30 배포, 마지막 push 2024-10-17, README가 "WIP, beta" 표기, peer `eslint-plugin-import`·`eslint-plugin-boundaries` | 제외: 갱신 중단, `_app`·`_pages` 이름 미지원 **[추론]** |
+| `@conarti/eslint-plugin-feature-sliced` | 2.0.1, ISC, 2026-09-18 배포, unpacked 약 180 KB, 의존성 3개, peer `eslint >=9` | 제외: 새 의존성, 레이어 이름 설정 가능 여부 미검증 |
+| `dependency-cruiser` | 18.9.0, MIT, 2026-11-22 배포, unpacked 약 1.06 MB, 의존성 18개 | 제외: 별도 CLI·설정이 필요하고 가장 큼 |
+
+**[확인]** 강제 범위: 아래로만 import(`_app` > `_pages` > `widgets` > `features` > `entities` > `shared`), 같은 레이어의 다른 슬라이스 import 금지, 슬라이스는 `@/<layer>/<slice>`(index.ts)로만 import. `app/`(Next.js 진입점)은 레이어가 아니므로 어느 레이어든 public API로만 import한다. 슬라이스 목록은 린트 실행 때 폴더에서 읽으므로 새 슬라이스는 설정 수정 없이 적용된다. 상대 import는 슬라이스 안(`슬라이스/세그먼트/파일`)에서만 허용한다: 슬라이스 루트 파일은 `..`를, 세그먼트 파일은 `../..`를 쓸 수 없다. `_app`과 `shared`는 슬라이스가 없는 레이어라 폴더 사이 import를 허용한다.
+**[확인]** 2026-11-30 임시 위반 파일로 확인했다: 상위 레이어 import(별칭·상대), 같은 레이어 슬라이스 간 import(별칭·상대), `index.ts`를 건너뛴 깊은 import(`app/` 포함)는 모두 `pnpm lint`에서 실패했고 파일 삭제 후 현재 트리는 통과한다.
+**[확인]** 한계: `import()` 동적 import와 `require`는 검사하지 않는다. 슬라이스 안에서 세그먼트를 더 깊게 중첩하면 상대 import가 막히므로 세그먼트는 평평하게 둔다. **[추론]** 위반이 늘거나 규칙이 복잡해지면 `eslint-plugin-boundaries`로 옮긴다.
+**[확인]** 이 문서 자체의 CI 검사는 문서 형식에 한정된다.

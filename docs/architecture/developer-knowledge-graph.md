@@ -3,6 +3,7 @@
 > **[제안]** 기존 repository 단위 분석·학습 모델 위에 경험과 사용자 개념 상태를 연결하는 overlay를 둔다. 상태 **Proposed**.
 > **[확인]** 2026-11-29 [도메인 정본](domain-model.md), 실제 identity/jobs/AI 코드와 [Epic #173](https://github.com/zaewc/unfolding/issues/173)을 대조했다.
 > **[미결정]** 모델 승인은 #177/#184, 정책은 #178/#99/#101. 스키마·Graph DB·migration은 도입하지 않는다.
+> **[제안]** 끝의 "Experience 표시 그룹 계약 (#211)"이 여러 repo 제품의 표시 그룹 계약 초안이다. 형태·소유·권한은 **[미결정]**(소유자 판정 대기).
 
 ## 배경 / 문제 / 목표 / 비목표
 
@@ -35,7 +36,7 @@
 **[제안]** `User → Experience`, `DocumentVersion → Claim → Experience`, `Experience ↔ Project`는 소유·출처·확인 관계다.
 `FeatureRevision → CodeReference`, `Claim → EvidenceLink → typed reference`, `ProjectTechnology → Concept`,
 `Concept → prerequisite Concept`, `User → AssessmentAttempt → Concept`를 연결한다. 관계는 종류·owner·근거 revision을 갖는다.
-하나의 실제 제품을 여러 repo로 묶는 표현은 Experience/선택적 표시 그룹으로 해결하고 새 Repository 테이블을 중복 생성하지 않는다.
+하나의 실제 제품을 여러 repo로 묶는 표현은 Experience가 아니라 별도 표시 그룹(소유자 판정 2026-11-30, 아래 #211 절)으로 표현하고 새 Repository 테이블을 중복 생성하지 않는다.
 monorepo subpath는 MatchRevision의 범위이며 자동으로 별도 Project/평가 정체성을 만들지 않는다.
 문서 span은 DocumentVersion+page+문자 범위/선택적 bbox, CodeReference는 각자의 snapshot에 고정한다.
 한 EvidenceLink가 여러 저장소를 참조할 수 있지만 각 참조의 SHA·권한을 따로 검증하며 하나의 snapshot처럼 합치지 않는다.
@@ -76,7 +77,7 @@ Project를 다중 repo로 재정의하는 대안은 현 불변 조건과 충돌�
 
 ## 미결정 질문
 
-**[미결정]** #177/#184: concept mapping/평가 동등성 정책, 표시 그룹 필요성, typed Evidence 종류·권한 계약, projection 재계산 시점.
+**[미결정]** #177/#184: concept mapping/평가 동등성 정책, 표시 그룹 계약(#211 절), typed Evidence 종류·권한 계약, projection 재계산 시점.
 #185: 사용자 작업 소유권·generation·원자적 publish·역참조 무효화와 보관 정리 구현 순서. #178: 원문 삭제와 독립 평가 이력의 보관 경계.
 
 ## 소유 모듈 / ID / 관계·삭제 계약 (#177)
@@ -189,3 +190,86 @@ KnowledgeState는 위 근거 참조와 계산 버전을 가진 파생 read model
 **[추론]** 위 계획은 #184 수락 기준(관계/역참조 인덱스·bounded traversal·중복 개념·권한철회·삭제 전파·진척도 fixture)을 문서 수준에서 대응한다.
 **[확인]** 2026-11-30 ADR-0001 소유자 판정 기록됨(Concept 동등성 정책은 보류). **[미결정]** 동등성 정책 최종안, 표시 그룹 계약, 상한 수치, 인덱스 효과는 승인·측정이 필요하다.
 **NOT RUN**: `EXPLAIN`·부하·fixture 실행은 수행하지 않았다.
+
+## Experience 표시 그룹 계약 (#211)
+
+**[제안]** 상태 Proposed. 구현·스키마 승인이 아니다. **[확인]** 2026-11-30 [ADR-0001](decisions/0001-developer-knowledge-overlay.md) 소유자 판정이 "여러 repo 제품의 표시 그룹: 필요, 형태·소유·권한은 후속 설계"로 기록되어 있다.
+그룹은 사용자가 여러 repo로 이루어진 제품을 한 묶음으로 보려는 **표시 전용** 개념이다. Project 경계·repo ID·성취·진척도·Verified는 바꾸거나 합치지 않는다.
+
+### 엔티티 / ID / 소유 모듈
+
+| 항목 | 제안 |
+| --- | --- |
+| 엔티티 | `ExperienceDisplayGroup`(이하 그룹)과 멤버 관계 `DisplayGroupMember` |
+| ID | `group_id`(불투명·내부 생성, repo/Project 이름에서 파생하지 않음), `owner_user_id`, `revision`, `generation`, 사용자 입력 `label` |
+| 멤버 | `member_ref`: Experience ID 또는 MatchRevision이 확정한 Project 참조(+선택 subpath)와 `added_at`, 표시 순서. 멤버 자체를 복제하지 않고 ID로만 참조 |
+| 소유 모듈 | Knowledge Profile(위 소유 표 후보와 동일). Project·Snapshot·Assessment 모듈은 그룹을 알지 못한다 |
+| 공개 범위 | 기본 비공개. 공개·공유는 이 계약 범위 밖이며 별도 동의(#99/#101) 이후 검토 |
+
+### 관계
+
+- 그룹 → Experience: 다대다. 한 Experience가 여러 그룹에 속할 수 있다.
+- 그룹 → Project: **직접 연결하지 않는다.** Project는 Experience의 사용자 확인 MatchRevision을 통해서만 도달하며(P1과 동일), 그룹이 새 MatchRevision을 만들거나 확정하지 않는다.
+- Project를 멤버로 직접 추가하는 UI가 필요해도 내부 표현은 사용자 확인 MatchRevision 참조다. Project 의미(repo/branch 범위)와 repo ID는 변경하지 않는다.
+- 그룹 안의 순서·라벨·접힘 상태는 표시 속성이며 어떤 도메인 판정에도 쓰지 않는다.
+
+### 권한 lineage
+
+1. 그룹은 접근 권한을 부여하지 않는다. 그룹 소유자임은 멤버 Project 열람 권한이 아니다.
+2. 읽기 때마다 멤버별로 현재 권한과 generation(소유자 작업 generation, Project 접근 권한 generation)을 다시 확인한다. 캐시된 그룹 요약·합계를 권한 확인 없이 쓰지 않으며 캐시 키에 owner·권한 generation·계산 버전을 포함한다(위 권한 lineage 절과 동일).
+3. 접근 불가 멤버는 **이름·repo 경로·개수를 모두 숨긴다.** 응답은 "멤버 N개 중 M개 접근 불가" 같은 구분도 노출하지 않고, 접근 가능한 멤버만 반환한다. 그룹 `label`은 사용자가 입력한 문자열이므로 자동으로 repo명을 채우지 않고, 생성 시 repo명 자동 제안은 접근 가능한 멤버에서만 한다.
+4. 접근 불가 멤버의 존재를 암시하는 빈 슬롯·"숨김" 자리표시자·집계 점수 차이를 만들지 않는다.
+5. 다른 사용자의 그룹·멤버·캐시와 공유하지 않는다(P3, G7과 동일).
+
+### 삭제 / 폐기
+
+| 사건 | 계약 |
+| --- | --- |
+| 그룹 삭제 | 그룹과 DisplayGroupMember 행만 삭제. Experience·MatchRevision·Project·Snapshot·EvidenceLink·AssessmentAttempt는 삭제하지 않음 |
+| 멤버 Experience 삭제 | 해당 DisplayGroupMember를 역참조로 제거. 그룹과 다른 멤버는 유지 |
+| 멤버 Project 연결 해제/삭제 | 해당 MatchRevision 차단(tombstone)에 따라 멤버 표시 제외. 그룹은 유지 |
+| 멤버 권한 회수 | 삭제하지 않고 읽기에서만 제외(위 권한 lineage). 권한 복구 시 별도 작업 없이 다시 보임 |
+| 마지막 멤버 제거 | 그룹은 빈 그룹으로 유지. 자동 삭제하지 않으며 사용자가 삭제 |
+| 계정/Profile 삭제·동의 철회 | 기존 계약을 따른다: 그룹은 Profile 파생 데이터로 삭제, `generation` 증가로 진행 중 게시 차단. AssessmentAttempt는 ADR 판정대로 남김 |
+| 그룹 개명 | `label`만 새 revision으로 변경. ID·멤버·근거는 불변 |
+
+### Atlas / Evidence Explorer / Timeline 처리
+
+- **Atlas:** 그룹은 군집 라벨/경계로만 그린다. 노드 ID는 기존 Experience·Project ID를 유지하고 그룹 노드가 새 근거나 성취를 갖지 않는다. 그룹 군집 가시량은 기존 [가시량 예산](../design/developer-knowledge-atlas.md)에 포함하며 별도 상한은 **[미결정]**. 접근 불가 멤버는 그리지 않는다.
+- **Evidence Explorer:** 근거는 멤버 Experience/Project 단위로만 연다. 그룹 수준 근거·점수는 없으며 "그룹 Verified" 같은 표현을 쓰지 않는다. 그룹에서 진입해도 각 근거의 고정 SHA와 현재 권한 확인을 그대로 따른다.
+- **Timeline:** 항목은 멤버 Experience별로 표시하고 그룹은 필터/묶음 보기일 뿐이다. 그룹 기간을 멤버 기간의 합집합으로 계산해 표시하지 않는다(불확실 기간 규칙 유지).
+- 모든 화면에서 같은 concept의 평가는 멤버별 문맥(Project·모듈·버전·시점)으로 나란히 보여주고 합산·평균·최고값을 만들지 않는다(위 Concept 정책, G1·P6).
+- 목록 동등 표면에서도 그룹 구성은 접근 가능한 멤버만 나열한다.
+
+### 대안
+
+| 대안 | 판단 — **[제안]** |
+| --- | --- |
+| 태그만(Experience의 자유 텍스트 태그) | 구현은 단순하나 이름 변경·중복 표기·소유/순서·빈 그룹·삭제 의미가 없고 태그 문자열이 repo명을 노출할 수 있다. 기각 후보 |
+| Experience로 해결(한 Experience에 repo 여러 개) | ADR 소유자 판정으로 대체됨. 제품 단위 묶음과 개인 경험 단위가 다르다 |
+| Project를 컨테이너화 | 안정 repo ID·CodeReference·권한·캐시 정체성이 깨져 기존 판단대로 기각 |
+| 그룹 수준 진척도/Verified 집계 | 소유자 판정(자동 이관·합산 금지)에 위배. 기각 |
+| 그룹이 멤버 접근을 상속 | 권한 확대 위험. 기각 |
+
+### 합성 fixture 계획
+
+**[제안]** 실제 문서·비공개 코드는 쓰지 않는다. 기존 P1–P6, G1–G8과 겹치지 않는다.
+
+| # | 시나리오 | 기대 |
+| --- | --- | --- |
+| D1 | 멤버 repo 하나의 권한 회수 | 그 멤버만 즉시 제외, 이름·개수 단서 없음, 나머지 유지 |
+| D2 | 멤버 Experience 삭제 | 멤버 관계 제거, 그룹·다른 멤버·Attempt 보존 |
+| D3 | 같은 repo(Project)가 두 그룹에 속함 | 각 그룹에 표시, Project·평가 단일, 합산 중복 없음 |
+| D4 | 빈 그룹 | 유지, 빈 상태 표시, 자동 삭제 없음 |
+| D5 | 그룹 개명 | ID·멤버·근거 불변, 이전 label 노출 없음 |
+| D6 | 그룹 삭제 | 그룹/멤버 관계만 삭제, Experience·Project·평가 이력 보존 |
+| D7 | 멤버가 서로 다른 평가를 가진 같은 concept | 합산 없음, 멤버별 문맥 표시 |
+| D8 | 다른 사용자가 같은 repo로 그룹 구성 | 그룹·캐시 완전 분리 |
+| D9 | 접근 불가 멤버만 남은 그룹 | 접근 가능 멤버 없는 빈 그룹처럼 보이고 repo명·개수 비노출 |
+| D10 | 권한 복구 | 별도 작업 없이 멤버 재표시, 이전 캐시 합계 재사용 없음 |
+
+### 검토 판정 (#211)
+
+**[추론]** 위 계약은 #211 수락 기준(계약·대안·합성 fixture·판정 기록)을 문서 수준에서 대응한다.
+**[미결정]** 소유자 판정(그룹의 최종 형태·멤버 단위·공개 범위·가시량 상한)은 아직 없으며 이 절은 Proposed다. 구현은 별도 승인된 이슈에서만 한다.
+**NOT RUN**: fixture·권한·삭제 연쇄·렌더 검증은 수행하지 않았다.

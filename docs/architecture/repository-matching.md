@@ -79,3 +79,61 @@ URL/수동 지정만 제공하는 대안은 안전·저비용이나 탐색 편�
 
 **[미결정]** #181 후보 등급/신호 가중·허용 scope·재확인 정책, #182 모바일/키보드 판정 흐름, #178 발췌/후보 보관 기한.
 정책·도메인·GitHub 실제 수집 계약·프로토타입 검토 전 production 연결은 시작하지 않는다.
+
+## 후보 상태 전이와 재확인 조건 (#181)
+
+**[제안]** 상태 전이는 닫힌 집합이며 아래 외 경로로 `confirmed`가 되지 않는다.
+
+| 현재 | 사건 | 다음 |
+| --- | --- | --- |
+| discovered | 권한 교집합 확인 통과 | pending_confirmation |
+| discovered | 현재 접근 없음 | `unavailable(access_lost)`; 비공개 존재 비노출 |
+| pending_confirmation | 사용자 확인(commit·subpath 고정) | confirmed + MatchRevision 생성 |
+| pending_confirmation | 근거 충돌 | conflicting; 충돌 근거를 함께 표시 |
+| confirmed | repo ID 변경·scope 변경·문서 주장 정정·동의 철회 | needs_reconfirmation |
+| confirmed | head 이동 | 상태 유지, “새 분석 가능” 안내; 확인 commit 변경 금지 |
+| confirmed | 접근 상실·삭제 확인 | 즉시 열람/호출/게시 차단, `unavailable` 사유 기록 |
+| any | 사용자 기각 | rejected(판정 이력 보존) |
+
+**[제안]** 재확인 필요 조건: 안정 provider repo ID 변경, subpath/branch 변경, 연결된 Claim revision 정정, 설치 범위 축소, 확인 후 consent_revision 변화.
+404/403만으로 “삭제”를 확정하지 않고 `unavailable(unknown)`으로 두며 정기 재확인에서 해소한다. 접근 상실 후 복구되면 이전 확인을 자동 재활성화하지 않고 재확인을 요구한다.
+
+## 순위 신호 규칙
+
+**[제안]** 신호는 후보를 만드는 근거이지 확정이 아니다. 신뢰등급은 아래 규칙으로만 올린다.
+
+| 등급 | 조건 |
+| --- | --- |
+| high | 정규화된 명시 URL이 접근 가능한 repo ID와 일치하고 충돌 신호가 없음 |
+| medium | 이름·README·기술 신호 중 둘 이상이 독립적으로 일치하나 명시 URL 없음 |
+| low | 단일 약한 신호(이름 유사 등) 또는 충돌 신호 존재 |
+
+**[제안]** 같은 이름이 여러 repo(동명이인·fork)면 모두 후보로 두고 high로 올리지 않는다. 등급은 확률이 아니며 자동 확정에 쓰지 않는다.
+
+## 입력 검증
+
+**[제안]** URL은 문자열 후보로 파싱·정규화만 하고 서버가 방문하지 않는다. `github.com` 이외 호스트·userinfo·비표준 포트·경로 탈출 형태는 거부하거나 수동 지정으로 보낸다.
+subpath는 정규화 후 repo 루트 안에 있음을 검증하고 `..`·절대 경로·symlink 경유를 허용하지 않는다.
+
+## 합성 fixture 계획
+
+**[제안]** 합성 repo 메타데이터와 문서만 쓰고 실제 사용자 데이터·비공개 코드는 쓰지 않는다.
+
+| # | 시나리오 | 기대 |
+| --- | --- | --- |
+| M1 | 유사 이름 repo 두 개(동명이인) | 모두 후보, high 없음, 사용자 선택 필요 |
+| M2 | repo rename·이동 | 안정 ID로 추적, ID/scope 변경 시에만 재확인 |
+| M3 | repo 삭제 또는 접근 상실 | `unavailable`, 열람 차단, 404만으로 삭제 단정 안 함 |
+| M4 | fork와 원본 | 원본 관계 표시, 조직 접근을 기여 증거로 쓰지 않음 |
+| M5 | 한 경험이 repo 여러 개 | MatchRevision 여러 개, Project 경계 유지 |
+| M6 | monorepo 일부 | subpath 범위만, 새 Project 미생성 |
+| M7 | 확인 후 head 이동 | 확인 commit 유지, 새 분석 안내 |
+| M8 | 변조 URL(userinfo·타 호스트·`..`) | 거부/수동 지정, 서버 방문 없음 |
+| M9 | 오래된 확인 제출(입력 revision 변경 후) | 제출 거부 |
+| M10 | 접근 복구 | 자동 재활성화 없이 재확인 요구 |
+
+## 검토 판정 (#181)
+
+**[추론]** 상태 전이·신호 규칙·fixture는 #181 수락 기준(유사 이름·이동/삭제/접근 상실·fork·다중 repo·monorepo·head 변경과 재확인 조건)을 문서 수준에서 대응한다.
+**[미결정]** 신호별 가중·등급 임계의 측정, 정기 재확인 주기와 API 비용 상한은 구현 이슈에서 정한다.
+**NOT RUN**: 실제 GitHub 호출·후보 정확도·fixture 실행은 수행하지 않았다.

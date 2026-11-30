@@ -3,4 +3,5 @@
 pub mod ai;
 pub mod analysis;
 pub mod credentials;
+pub mod installation_token;
 pub mod source;

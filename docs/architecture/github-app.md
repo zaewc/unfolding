@@ -57,7 +57,7 @@ Contents: read가 파일/디렉터리 내용, git blobs·trees·commits·refs, �
 - 운영: 배포 환경의 시크릿 저장소에 보관한다. 가능하면 서명 전용 키 보관소로 옮긴다([미결정], 호스팅 선택 후).
 - 개발: 개발자 로컬의 저장소 밖 경로에 두고 파일 권한을 소유자 전용으로 제한한다.
 - 회전: 새 키 추가 → 배포 → 이전 키 삭제 순으로 무중단 교체한다. 유출 의심 시 즉시 삭제한다.
-- 설치 토큰은 개인 키로 서명한 JWT로 요청하며 저장하지 않고 호출 직전에 발급한다. 만료 시간은 [미결정] 확인 전 가정하지 않는다.
+- 설치 토큰은 개인 키로 서명한 JWT로 요청하며 저장하지 않고 호출 직전에 발급한다. **[확인]** 2026-11-30 [JWT 문서](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-json-web-token-jwt-for-a-github-app): RS256, `iat`은 60초 과거, `exp`는 현재부터 10분 이내. 설치 토큰은 발급 1시간 후 만료(REST 문서).
 
 ## 코드가 읽을 설정 이름
 
@@ -67,7 +67,7 @@ Contents: read가 파일/디렉터리 내용, git blobs·trees·commits·refs, �
 | `UNFOLDING_GITHUB_APP_ID` | [제안] | App ID(비밀 아님) |
 | `UNFOLDING_GITHUB_APP_PRIVATE_KEY_PATH` | [제안] | 개인 키 PEM 파일 경로. 키 내용을 환경 변수로 직접 넣지 않는다 |
 
-**[제안]** 위 두 새 이름은 설치 토큰 발급 이슈에서 코드와 함께 추가한다. 이 문서는 이름만 예약한다.
+**[확인]** 2026-11-30 위 두 이름은 `crates/adapters/src/github_installation_token.rs`가 읽는다. 둘 다 없으면 기능 꺼짐, 하나만 있으면 오류다. 앱 배선은 #34에 남는다.
 
 ## 소유자 수동 등록 절차
 

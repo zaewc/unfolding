@@ -15,7 +15,7 @@ Claim markers used in every document: **[확인]** verified (source, date) ·
 | [도메인 모델](architecture/domain-model.md) | 엔티티 관계, 스냅샷·레슨 버전, 기능 정체성과 진척도 불변 조건 |
 | [GitHub App 등록과 최소 권한](architecture/github-app.md) | App 권한·이벤트 목록, 개발/운영 분리, 개인 키 보관, 설정 이름, 소유자 수동 등록 절차 |
 | [Developer Knowledge Graph](architecture/developer-knowledge-graph.md) | 기존 엔티티 재사용, 경험·문서·근거 확장, PostgreSQL 투영·성취/권한 경계 |
-| [ADR-0001: 사용자 지식 overlay](architecture/decisions/0001-developer-knowledge-overlay.md) | Proposed 상태의 확장 경계·대안·trade-off와 소유자 검토 조건 |
+| [ADR-0001: 사용자 지식 overlay](architecture/decisions/0001-developer-knowledge-overlay.md) | 확장 경계·대안·trade-off와 2026-11-30 소유자 판정(핵심 결정 Accepted, 일부 보류) |
 | [저장소·증분 분석](architecture/repository-analysis.md) | 추출·AI 해석·근거 검증, 캐시와 변경 영향·예외 처리 |
 | [Document Ingestion](architecture/document-ingestion.md) | 텍스트 PDF 우선 파싱·경험 추출, 단계 계약·출처·비용·실패/취소·증분 처리 |
 | [Repository Matching](architecture/repository-matching.md) | 후보 발견·신뢰 근거·사용자 확인, 다중 repo/monorepo·권한·revision 계약 |

@@ -65,7 +65,7 @@ document revision을 검증하는 typed job context와 원자적 등록/게시 �
 필요한 경우 제한된 깊이의 재귀 query를 검토하되 노드/관계 상한·권한 조건·query plan을 측정한다.
 범용 EAV edge 테이블은 유연하지만 타입/권한 제약이 약해질 수 있어 핵심 관계의 기본 저장소로 채택하지 않는다.
 Graph DB 대안은 깊은 탐색에 유리할 수 있으나 동기화·삭제·운영 부담을 늘린다. Postgres 병목 증거 전 도입하지 않는다.
-Project를 다중 repo로 재정의하는 대안은 현 불변 조건과 충돌하므로 [Proposed ADR](decisions/0001-developer-knowledge-overlay.md)에서 제외 제안한다.
+Project를 다중 repo로 재정의하는 대안은 현 불변 조건과 충돌하므로 [ADR-0001](decisions/0001-developer-knowledge-overlay.md)에서 제외 제안한다.
 
 ## 의존성 / 위험 / 수락 기준
 
@@ -106,7 +106,7 @@ Project를 다중 repo로 재정의하는 대안은 현 불변 조건과 충돌�
 | 계정/Profile 삭제 | 접근 차단 → 작업 취소 → 파생물·캐시 정리; 감사용 최소 메타데이터만 원문 없이 분리 가능(기한은 #101) |
 | 동의 철회 | 열람·추천·게시 즉시 차단, `generation` 증가로 진행 중 job 게시 방지 |
 
-**[미결정]** 독립 평가 이력(AssessmentAttempt)을 Profile 삭제 시 함께 지울지는 #178이 정한다.
+**[확인]** 2026-11-30 소유자 판정으로 독립 평가 이력(AssessmentAttempt)은 Profile 삭제 시에도 남긴다([ADR-0001](decisions/0001-developer-knowledge-overlay.md)). #178 보관 정책에 반영해야 한다.
 
 ## 합성 fixture 계획
 
@@ -125,7 +125,7 @@ Project를 다중 repo로 재정의하는 대안은 현 불변 조건과 충돌�
 
 **[제안]** 대안(Project 다중 repo화·사용자별 코드/평가 복제·Graph DB 선행·EAV 범용 edge)은 위 ADR 표와 본 문서 저장 절의 판단을 유지하며 이번 검토에서 새 대안을 채택하지 않았다.
 **[추론]** 위 계약은 #177 수락 기준(소유 모듈·ID·관계/삭제 계약·대안·ADR 검토)을 문서 수준에서 충족한다.
-**[미결정]** [ADR-0001](decisions/0001-developer-knowledge-overlay.md)은 Proposed로 유지한다. 소유자 판정(승인자·날짜·근거)은 아직 없으므로 기록하지 않았다.
+**[확인]** 2026-11-30 [ADR-0001](decisions/0001-developer-knowledge-overlay.md)에 소유자 판정이 기록되었다(핵심 결정 승인, 표시 그룹 필요, Attempt 보존).
 **NOT RUN**: fixture 실행·권한별 query plan·삭제 연쇄 검증은 구현 이슈 이전이므로 수행하지 않았다.
 
 ## 관계 투영·인덱스·bounded traversal 계획 (#184)
@@ -187,5 +187,5 @@ KnowledgeState는 위 근거 참조와 계산 버전을 가진 파생 read model
 ## ADR 판정 상태 (#184)
 
 **[추론]** 위 계획은 #184 수락 기준(관계/역참조 인덱스·bounded traversal·중복 개념·권한철회·삭제 전파·진척도 fixture)을 문서 수준에서 대응한다.
-**[미결정]** [ADR-0001](decisions/0001-developer-knowledge-overlay.md)은 Proposed로 유지하며 소유자 판정(승인자·날짜·근거)은 없다. 동등성 정책의 최종안, 상한 수치, 인덱스 효과는 승인·측정이 필요하다.
+**[확인]** 2026-11-30 ADR-0001 소유자 판정 기록됨(Concept 동등성 정책은 보류). **[미결정]** 동등성 정책 최종안, 표시 그룹 계약, 상한 수치, 인덱스 효과는 승인·측정이 필요하다.
 **NOT RUN**: `EXPLAIN`·부하·fixture 실행은 수행하지 않았다.

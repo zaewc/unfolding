@@ -17,7 +17,7 @@
 | 항목 | 확인 내용 |
 | --- | --- |
 | 요청 | `POST https://jeb.https.gsmsv.site/v1/chat/completions`, OpenAI Chat Completions 형식 |
-| 모델·context | `flash-next`, 텍스트 전용, 입력+출력 200,000토큰; 기본 모델 생략 동작은 문서의 model 필드 정의를 따름 |
+| 모델·context | `flash-next`, 텍스트·이미지 입력(2026-11-30 공개 서비스 목록 기준; 2026-11-28 확인 때는 텍스트 전용), 입력+출력 200,000토큰, 새 입력 이미지 1장당 30크레딧; 기본 모델 생략 동작은 문서의 model 필드 정의를 따름 |
 | 주요 필드 | model·messages·stream·stream_options·max_tokens·temperature·tools·chat_template_kwargs |
 | 구조화 출력 | response_format·json_schema·grammar 미지원, n은 1만 지원 |
 | 응답 | 사용자 답변은 content; reasoning_content는 별도 생각이며 다음 messages에 다시 넣을 필요 없음 |
@@ -33,15 +33,15 @@
 | 현재 확인 / 출처 (2026-11-29) | 범위 |
 | --- | --- |
 | [모델 목록](https://jeb.https.gsmsv.site/v1/models) | 선택 `flash-next`: Text only, context_length 200000. 이미지/PDF 입력을 전제하지 않음 |
-| [공식 문서 번들](https://jeb.https.gsmsv.site/static/app.js), [문서 진입점](https://jeb.https.gsmsv.site/docs/ai) | `response_format`·`json_schema`·`grammar` 미지원 문구, 해당 chat 설정 `vision:false`; 일반 이미지 예제 문자열의 존재는 선택 모델 지원 증거가 아님 |
+| [공식 문서 번들](https://jeb.https.gsmsv.site/static/app.js), [문서 진입점](https://jeb.https.gsmsv.site/docs/ai) | `response_format`·`json_schema`·`grammar` 미지원 문구, 2026-11-28 번들의 chat 설정은 `vision:false`였고 2026-11-30 번들은 `vision:true`·공개 서비스 목록(`/api/services`)의 `flash-next` 설명이 “Text and image input”이다. 이미지 입력 지원은 확인했으나 이미지 품질·제한·보관 조건은 확인하지 않았다 |
 | [공개 서비스 설정](https://jeb.https.gsmsv.site/api/services)의 llm | daily 기본 10,000크레딧·동시 1건. token당 신규 입력 0.001·cached 입력 0.0001·출력 0.03크레딧(100만당 1,000/100/30,000) |
 | 같은 문서의 한도 설명 | 계정×서비스 귀속, 키 교체로 증가하지 않음; daily는 KST 자정 초기화 |
-| [현재 provider port](../../crates/domain/src/ai/mod.rs)·[adapter](../../crates/adapters/src/ai/mod.rs) | 문자열 content·non-streaming·max_tokens·usage, schema/멀티모달 타입 없음 |
+| [현재 provider port](../../crates/domain/src/ai/mod.rs)·[adapter](../../crates/adapters/src/ai/mod.rs) | 문자열 content·non-streaming·max_tokens·usage, schema/멀티모달 타입 없음(모델은 이미지를 받지만 현재 코드는 이미지 content part를 보낼 수 없음) |
 | 같은 모델/서비스 목록 | embedding·tts도 보이나 현재 chat adapter 지원이나 신규 사용 승인을 뜻하지 않음 |
 
 **[미결정]** 실제 계정별 override·권한·잔액·rate 동작·과금·처리량·공급자 개인정보 정책은 미확인이다.
 아래 용량 계산은 공개 기본값과 같은 숫자를 사용한 시나리오일 뿐 계정 용량 보장이 아니다. 운영 상수는 계정 설정 확인 후 확정한다.
-**[제안]** 문서 기능은 [텍스트 파싱/최소 전송](document-ingestion.md)과 서버 출력 검증을 사용한다. OCR·vision·embedding 도입을 선행 가정하지 않는다.
+**[제안]** 문서 기능은 [텍스트 파싱/최소 전송](document-ingestion.md)과 서버 출력 검증을 사용한다. OCR·embedding 도입을 선행 가정하지 않는다. 모델의 이미지 입력 지원이 확인됐지만(2026-11-30) 문서 이미지의 외부 전송은 #99·#178의 별도 승인 전에는 하지 않는다.
 
 ## 자격 증명 결정 — #16
 

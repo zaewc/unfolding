@@ -26,10 +26,13 @@ Contents: read가 파일/디렉터리 내용, git blobs·trees·commits·refs, �
 **[확인]** 2026-11-30 [권한 선택 문서](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app)는
 "GitHub Apps don't have any permissions by default"라고 하며 이벤트별 필요 권한은 webhook 문서를 보라고 안내한다.
 
-**[확인]** 2026-11-30 `unfolding-dev` 설정 화면: Repository permissions에서 Contents가 Read-only로 선택되어 있고(“1 selected”) 별도로 “1 mandatory” 권한이 표시된다. “1 mandatory”가 Metadata인지는 권한 목록을 펼쳐 확인하지 못했다.
-**[확인]** 같은 날 Permissions & events 화면에는 Subscribe to events 섹션이 없었다. 소유자가 Webhook을 Active로 켠 뒤 완료했다고 알렸으나 Push 구독 가능 여부와 Metadata 자동 부여 여부의 결과는 전달받지 못했다.
-**[추론]** 이벤트 섹션이 보이지 않은 원인은 Webhook이 꺼져 있었기 때문일 수 있다. 공식 문서로 확인하지 못했다.
-**[미결정]** Metadata: read의 자동 부여 여부, `push` 구독에 필요한 권한, 이벤트 섹션 표시 조건, 개발 App 설치와 `installation` delivery 도착 확인은 소유자가 결과를 알리면 이 문서에 기록한다.
+**[확인]** 2026-11-30 소유자가 개발 App `unfolding-dev`에서 직접 확인해 알렸다(스크린샷은 일부만 공유됨).
+- Contents: Read-only 선택, Metadata: Read-only 확인.
+- Webhook을 Active로 켠 뒤 Subscribe to events 섹션이 나타났고 `push`를 구독했다. 이벤트 섹션이 안 보인 원인은 Webhook이 꺼져 있었기 때문이었다.
+- 테스트 저장소에 설치한 뒤 `installation` 이벤트 delivery가 도착했다.
+
+**[확인]** 위 항목은 소유자 보고이며 공식 문서나 API로 재검증하지 않았다. Metadata가 모든 App에 자동 부여되는지는 이 한 번의 관찰로 일반화하지 않는다.
+**[미결정]** `push` delivery 실제 도착과 서버의 서명 검증 통과 확인(개발 webhook 주소 연결 후), 운영 App `unfolding` 등록.
 
 ## 개발/운영 App 분리
 
@@ -78,7 +81,7 @@ Contents: read가 파일/디렉터리 내용, git blobs·trees·commits·refs, �
 1. 이름 `unfolding-dev`, Homepage URL 입력.
 2. Webhook: Active, URL은 개발 webhook 주소, Secret은 새로 생성한 무작위 값(채팅·이슈에 붙이지 않는다).
 3. Repository permissions: Contents = Read-only, Metadata = Read-only. 나머지는 No access.
-4. Subscribe to events: Push 선택(선택 불가하면 위 [미결정]에 기록).
+4. Subscribe to events: Push 선택. **[확인]** 이 섹션은 2번에서 Webhook을 Active로 켠 뒤에 나타난다(2026-11-30 소유자 확인).
 5. Where can this app be installed: 개발은 Only on this account.
 6. 생성 후 App ID를 기록하고 Credentials > Key pairs > New key로 PEM을 받아 위 보관 규칙대로 저장한다.
 7. 테스트 저장소 한 곳에만 설치하고 `installation` 이벤트 delivery가 도착하는지 Advanced 탭에서 확인한다.

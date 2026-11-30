@@ -26,6 +26,7 @@ Real-data retention and private-code transfer remain gated by #101 and #99.
 | Open decisions for the owner | `gh issue list --label type:decision` |
 | Project skills (load when a task matches) | `.claude/skills/` |
 | Doc and secret checks | [scripts/check_docs.py](scripts/check_docs.py) |
+| Frontend structure (Next.js apps use FSD layers) | [docs/design/frontend-structure.md](docs/design/frontend-structure.md) |
 
 ## Working loop
 

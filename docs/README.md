@@ -23,6 +23,7 @@ Claim markers used in every document: **[확인]** verified (source, date) ·
 | [AI 아키텍처·비용](architecture/ai-architecture.md) | JEB 확인 범위, 역할 계약, 출력 검증·계정별 큐·예산과 용량 가정 |
 | [보안·개인정보](architecture/security-and-privacy.md) | GitHub 권한, 코드 전송·격리, 비신뢰 입력과 보관·삭제 통제 |
 | [Developer Data Privacy](security/developer-data-privacy.md) | 문서 개인정보·동의·파일 격리·외부 전송·파생물 삭제와 추가 정책 승인 |
+| [Frontend Structure](design/frontend-structure.md) | Next.js 앱의 FSD 레이어 규칙, 의존 방향, app/pages 이름 충돌 배치, 기존 코드 이전 절차 |
 | [디자인 원칙](design/design-principles.md) | 공간 탐색 방향으로의 결정 변경, 폰트·팔레트 이력과 Anti-slop 검수 |
 | [정보 구조·화면 명세](design/information-architecture.md) | 화면별 정보·행동·상태, 두 학습 경로와 반응형·접근성 수락 기준 |
 | [공간 디자인 시스템](design/spatial-design-system.md) | Spatial / Explorative 고정 방향, 표면·깊이·화면 역할과 구조/프로토타입 검토 게이트 |

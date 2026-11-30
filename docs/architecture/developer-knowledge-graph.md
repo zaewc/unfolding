@@ -127,3 +127,65 @@ Project를 다중 repo로 재정의하는 대안은 현 불변 조건과 충돌�
 **[추론]** 위 계약은 #177 수락 기준(소유 모듈·ID·관계/삭제 계약·대안·ADR 검토)을 문서 수준에서 충족한다.
 **[미결정]** [ADR-0001](decisions/0001-developer-knowledge-overlay.md)은 Proposed로 유지한다. 소유자 판정(승인자·날짜·근거)은 아직 없으므로 기록하지 않았다.
 **NOT RUN**: fixture 실행·권한별 query plan·삭제 연쇄 검증은 구현 이슈 이전이므로 수행하지 않았다.
+
+## 관계 투영·인덱스·bounded traversal 계획 (#184)
+
+**[제안]** 관계는 typed 테이블(논리 이름)로 두고 모든 조회는 `owner_user_id`를 첫 조건으로 받는다. 이름·컬럼은 구현 이슈에서 확정한다.
+
+| 관계(논리) | 조회 방향 | 인덱스 후보 |
+| --- | --- | --- |
+| Experience → MatchRevision → Project | 경험에서 프로젝트, 프로젝트에서 경험(역참조) | `(owner, experience_id)`, `(owner, project_id)` |
+| Claim → EvidenceLink → typed ref | claim별 근거, 근거 참조에서 역추적 | `(owner, claim_id)`, `(ref_kind, ref_id)` |
+| Project → ProjectTechnology → Concept | 개념별 사용 프로젝트 | `(concept_id, project_id)` |
+| Concept → prerequisite Concept | 선수 관계 한 단계 | `(concept_id)`, 역방향 `(prereq_concept_id)` |
+| User → AssessmentAttempt → Concept | 개념별 시도 이력 | `(owner, concept_id, created_at)` |
+| KnowledgeState | user+concept | `(owner, concept_id)` 유일 |
+
+**[제안]** 역참조 인덱스는 삭제·무효화(#185)가 대상 ID에서 종속 관계를 찾는 데 쓴다. 인덱스 효과와 쓰기 비용은 측정 전 가정이다.
+
+## Bounded traversal 계약
+
+**[제안]** 기본은 1-hop 조회이며 호출마다 상한을 적용한다.
+
+| 제한 | 계약 |
+| --- | --- |
+| 깊이 | 기본 1, 최대 2(선수 개념 확장만); 재귀 CTE는 깊이·노드 수 상한 없이 쓰지 않음 |
+| 노드/관계 수 | 응답당 상한 + cursor; 초과분은 “더 보기”로 제공, 잘림을 명시 |
+| 종류 필터 | 관계 종류를 필수 지정(전체 종류 한 번에 탐색 금지) |
+| 권한 | 각 Project 참조는 조회 시점의 현재 권한과 generation으로 필터; 접근 불가 노드는 존재를 드러내지 않음 |
+| 시간 | 질의 timeout; 초과 시 부분 결과가 아닌 명시적 실패/재시도 |
+
+**[미결정]** 구체 상한 수치와 query plan은 합성 데이터로 `EXPLAIN`을 실행해 정한다. 이번 작업에서는 실행하지 않았다(NOT RUN).
+
+## Concept 동등성과 진척도 정책
+
+**[제안]** Concept는 카탈로그의 안정 `concept_id`와 `catalog_version`으로 식별한다. 이름 문자열·AI 유사도로 병합하지 않는다.
+동등성/상위·하위 관계는 검토 가능한 mapping 레코드(`mapping_version`, 근거, 검토자)로만 만들고, mapping이 바뀌면 파생 KnowledgeState를 stale로 표시해 재계산한다.
+서로 다른 프로젝트의 모듈 성취는 자동 병합하지 않는다. 같은 concept의 Verified는 각 Assessment의 모듈·버전·시점·문항 정책과 함께 나란히 보여준다.
+KnowledgeState는 위 근거 참조와 계산 버전을 가진 파생 read model이며 삭제·재계산 가능하다. 성취의 원본은 AssessmentAttempt다.
+
+## 권한 lineage
+
+**[제안]** KnowledgeState·투영 결과는 기여한 Project 참조를 보존하고, 조회 시 현재 권한을 다시 확인해 접근 불가 Project의 기여분을 제외한다(캐시된 총합을 그대로 보여주지 않는다).
+다른 사용자의 분석 결과·캐시를 참조하지 않으며 캐시 키에 owner·권한 generation·계산 버전을 포함한다.
+
+## 추가 fixture 계획
+
+**[제안]** 합성 데이터만 쓴다. 기존 P1–P6과 겹치지 않는 항목이다.
+
+| # | 시나리오 | 기대 |
+| --- | --- | --- |
+| G1 | 같은 concept를 두 프로젝트가 사용 | concept로 연결, 성취 자동 병합 없음 |
+| G2 | 이름은 같고 concept_id가 다름 | 병합하지 않음, mapping 검토 대기 |
+| G3 | mapping 변경 | 파생 KnowledgeState stale→재계산, 원 Attempt 보존 |
+| G4 | 한 프로젝트 권한 회수 | 그 프로젝트 기여분 즉시 제외, 다른 근거 유지 |
+| G5 | Experience/Document 삭제 | 역참조로 종속 관계 정리, Attempt 보존 |
+| G6 | 깊이/노드 상한 초과 요청 | 잘림 명시·cursor 제공, 무제한 확장 없음 |
+| G7 | 다른 사용자가 같은 repo 사용 | 투영·캐시 완전 분리 |
+| G8 | 구버전 Verified | 과거 버전으로 표시, 현재 재검증 필요 별도 계산 |
+
+## ADR 판정 상태 (#184)
+
+**[추론]** 위 계획은 #184 수락 기준(관계/역참조 인덱스·bounded traversal·중복 개념·권한철회·삭제 전파·진척도 fixture)을 문서 수준에서 대응한다.
+**[미결정]** [ADR-0001](decisions/0001-developer-knowledge-overlay.md)은 Proposed로 유지하며 소유자 판정(승인자·날짜·근거)은 없다. 동등성 정책의 최종안, 상한 수치, 인덱스 효과는 승인·측정이 필요하다.
+**NOT RUN**: `EXPLAIN`·부하·fixture 실행은 수행하지 않았다.

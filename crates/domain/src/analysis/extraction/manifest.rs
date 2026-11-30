@@ -1,0 +1,671 @@
+//! #36 Manifest·lockfile 의존성 추출 (manifest-v1).
+//!
+//! 순수 함수만 둔다. 파일 시스템·네트워크를 쓰지 않고 분석 대상 코드를 실행하지 않는다.
+//! 입력은 #35 inventory를 통과한 파일이며 내용은 데이터로만 다룬다.
+//! 계약과 기대값은 `tests/fixtures/analysis/manifest/`에 있다.
+//!
+//! 지원: npm(`package.json`, `package-lock.json` v1–v3), Go(`go.mod`).
+//! Cargo·Python manifest와 pnpm·yarn lockfile은 `unsupported`로 남긴다.
+
+use std::collections::HashSet;
+
+use serde::Serialize;
+use serde_json::Value;
+
+pub const CONTRACT_VERSION: &str = "manifest-v1";
+
+/// inventory를 통과한 파일. `path`는 `/` 구분 저장소 상대 경로.
+#[derive(Debug, Clone, Copy)]
+pub struct SourceFile<'a> {
+    pub path: &'a str,
+    pub content: &'a str,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Ecosystem {
+    Npm,
+    Go,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Scope {
+    Runtime,
+    Dev,
+    Peer,
+    Indirect,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DependencySource {
+    Registry,
+    Git,
+    Path,
+    Workspace,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Manifest {
+    pub path: String,
+    pub ecosystem: Ecosystem,
+    pub lockfile: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Dependency {
+    pub ecosystem: Ecosystem,
+    pub manifest_path: String,
+    pub name: String,
+    pub declared: Option<String>,
+    pub resolved: Option<String>,
+    pub scope: Scope,
+    pub source: DependencySource,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UnsupportedReason {
+    ParseError,
+    UnrecognizedEntry,
+    DirectiveNotApplied,
+    LockfileNotSupported,
+    ParserNotImplemented,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Unsupported {
+    pub path: String,
+    pub reason: UnsupportedReason,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Extraction {
+    pub manifests: Vec<Manifest>,
+    pub dependencies: Vec<Dependency>,
+    pub unsupported: Vec<Unsupported>,
+}
+
+impl Extraction {
+    fn skip(&mut self, path: &str, reason: UnsupportedReason, detail: Option<String>) {
+        self.unsupported.push(Unsupported {
+            path: path.to_owned(),
+            reason,
+            detail,
+        });
+    }
+}
+
+/// 입력 파일 하나를 한 번만 파싱해 둔 npm 상태.
+struct Npm<'a> {
+    files: &'a [SourceFile<'a>],
+    /// 저장소 안 `package.json`의 `name`. 같은 이름 의존성은 `workspace`다.
+    names: Vec<String>,
+    /// `package-lock.json` 경로와 파싱 결과(실패면 `None`).
+    locks: Vec<(&'a str, Option<Value>)>,
+    used_locks: HashSet<&'a str>,
+}
+
+/// 직접 의존성만 추출한다. 출력 순서는 입력 파일 순서를 따르고,
+/// npm 섹션 안에서는 이름순이다.
+pub fn extract<'a>(files: &'a [SourceFile<'a>]) -> Extraction {
+    let mut out = Extraction::default();
+    let mut npm_state = Npm {
+        files,
+        names: files
+            .iter()
+            .filter(|f| file_name(f.path) == "package.json")
+            .filter_map(|f| json(f.content)?.get("name")?.as_str().map(str::to_owned))
+            .collect(),
+        locks: files
+            .iter()
+            .filter(|f| file_name(f.path) == "package-lock.json")
+            .map(|f| (f.path, json(f.content)))
+            .collect(),
+        used_locks: HashSet::new(),
+    };
+    for (path, parsed) in &npm_state.locks {
+        if parsed.is_none() {
+            out.skip(path, UnsupportedReason::ParseError, None);
+        }
+    }
+    for f in files {
+        match file_name(f.path) {
+            "package.json" => npm(f, &mut npm_state, &mut out),
+            "go.mod" => go(f, &mut out),
+            "Cargo.toml" | "pyproject.toml" | "Pipfile" => {
+                out.skip(f.path, UnsupportedReason::ParserNotImplemented, None)
+            }
+            n if n.starts_with("requirements") && n.ends_with(".txt") => {
+                out.skip(f.path, UnsupportedReason::ParserNotImplemented, None)
+            }
+            "pnpm-lock.yaml" | "yarn.lock" => {
+                out.skip(f.path, UnsupportedReason::LockfileNotSupported, None)
+            }
+            _ => {}
+        }
+    }
+    for (path, parsed) in &npm_state.locks {
+        if parsed.is_some() && !npm_state.used_locks.contains(path) {
+            out.skip(
+                path,
+                UnsupportedReason::UnrecognizedEntry,
+                Some("lockfile without manifest".to_owned()),
+            );
+        }
+    }
+    out
+}
+
+fn json(content: &str) -> Option<Value> {
+    serde_json::from_str(content).ok()
+}
+
+fn file_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+fn dir_of(path: &str) -> &str {
+    path.rsplit_once('/').map(|(d, _)| d).unwrap_or("")
+}
+
+fn join(dir: &str, name: &str) -> String {
+    if dir.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{dir}/{name}")
+    }
+}
+
+// ---- npm ----
+
+fn npm<'a>(f: &SourceFile<'a>, st: &mut Npm<'a>, out: &mut Extraction) {
+    let Some(pkg) = json(f.content) else {
+        out.skip(f.path, UnsupportedReason::ParseError, None);
+        return;
+    };
+    let dir = dir_of(f.path);
+    let lock = find_npm_lock(st, dir);
+    if let Some(i) = lock {
+        st.used_locks.insert(st.locks[i].0);
+    }
+    // lockfile 디렉터리 기준 이 manifest의 상대 경로 (workspace 멤버면 비어 있지 않다).
+    let member = lock
+        .map(|i| dir_of(st.locks[i].0))
+        .map(|ld| {
+            if ld.is_empty() {
+                dir
+            } else {
+                dir.strip_prefix(ld)
+                    .map_or(dir, |r| r.trim_start_matches('/'))
+            }
+        })
+        .unwrap_or("");
+    let lock_json = lock.and_then(|i| st.locks[i].1.as_ref());
+    out.manifests.push(Manifest {
+        path: f.path.to_owned(),
+        ecosystem: Ecosystem::Npm,
+        lockfile: lock.map(|i| st.locks[i].0.to_owned()),
+    });
+    let own = pkg.get("name").and_then(Value::as_str);
+    let sections = [
+        ("dependencies", Scope::Runtime),
+        ("optionalDependencies", Scope::Runtime),
+        ("devDependencies", Scope::Dev),
+        ("peerDependencies", Scope::Peer),
+    ];
+    for (section, scope) in sections {
+        let Some(map) = pkg.get(section).and_then(Value::as_object) else {
+            continue;
+        };
+        for (name, spec) in map {
+            let source = spec
+                .as_str()
+                .and_then(|s| npm_source(name, s, own, &st.names));
+            let (Some(spec), Some(source)) = (spec.as_str(), source) else {
+                out.skip(
+                    f.path,
+                    UnsupportedReason::UnrecognizedEntry,
+                    Some(format!("{section}.{name}")),
+                );
+                continue;
+            };
+            let resolved = match (lock_json, source) {
+                (Some(l), DependencySource::Registry) => npm_locked(l, member, name),
+                _ => None,
+            };
+            out.dependencies.push(Dependency {
+                ecosystem: Ecosystem::Npm,
+                manifest_path: f.path.to_owned(),
+                name: name.clone(),
+                declared: Some(spec.to_owned()),
+                resolved,
+                scope,
+                source,
+            });
+        }
+    }
+}
+
+/// 같은 디렉터리의 `package-lock.json`, 없으면 `workspaces`를 선언한 상위
+/// 디렉터리의 lockfile. 관계없는 상위 프로젝트의 lockfile은 쓰지 않는다.
+fn find_npm_lock(st: &Npm, dir: &str) -> Option<usize> {
+    let lock_at = |d: &str| {
+        let want = join(d, "package-lock.json");
+        st.locks.iter().position(|(p, _)| *p == want)
+    };
+    if let Some(i) = lock_at(dir) {
+        return Some(i);
+    }
+    let mut d = dir;
+    while !d.is_empty() {
+        d = dir_of(d);
+        let root = join(d, "package.json");
+        let declares_workspaces = st
+            .files
+            .iter()
+            .find(|f| f.path == root)
+            .and_then(|f| json(f.content))
+            .is_some_and(|v| v.get("workspaces").is_some());
+        if declares_workspaces {
+            return lock_at(d);
+        }
+    }
+    None
+}
+
+/// `None`이면 출처를 판단할 수 없는 선언(예: tarball URL)이다.
+fn npm_source(
+    name: &str,
+    spec: &str,
+    own: Option<&str>,
+    names: &[String],
+) -> Option<DependencySource> {
+    let in_repo = own != Some(name) && names.iter().any(|n| n == name);
+    let source = if spec.starts_with("workspace:") || in_repo {
+        DependencySource::Workspace
+    } else if spec.starts_with("file:") || spec.starts_with("link:") {
+        DependencySource::Path
+    } else if ["git+", "git:", "github:", "gitlab:", "bitbucket:"]
+        .iter()
+        .any(|p| spec.starts_with(p))
+        || github_shorthand(spec)
+    {
+        DependencySource::Git
+    } else if spec.contains("://") {
+        return None;
+    } else {
+        DependencySource::Registry
+    };
+    Some(source)
+}
+
+/// `owner/repo` 또는 `owner/repo#ref`.
+fn github_shorthand(spec: &str) -> bool {
+    let repo = spec.split('#').next().unwrap_or(spec);
+    let valid = |s: &str| {
+        !s.is_empty()
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    };
+    !spec.starts_with(['.', '/', '~', '@'])
+        && repo
+            .split_once('/')
+            .is_some_and(|(o, r)| valid(o) && valid(r))
+}
+
+fn npm_locked(lock: &Value, member: &str, name: &str) -> Option<String> {
+    let version = |v: Option<&Value>| v?.get("version")?.as_str().map(str::to_owned);
+    if let Some(pkgs) = lock.get("packages").and_then(Value::as_object) {
+        let nested = join(member, &format!("node_modules/{name}"));
+        let hoisted = format!("node_modules/{name}");
+        return version(pkgs.get(&nested)).or_else(|| version(pkgs.get(&hoisted)));
+    }
+    // lockfileVersion 1
+    version(lock.get("dependencies")?.get(name))
+}
+
+// ---- Go ----
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GoBlock {
+    None,
+    Require,
+    Replace,
+    Other,
+}
+
+/// `require`만 의존성으로 낸다. `replace`는 적용하지 않고 `unsupported`로 남긴다.
+/// `exclude`·`retract`는 의존성을 추가하지 않으므로 무시한다.
+fn go(f: &SourceFile, out: &mut Extraction) {
+    out.manifests.push(Manifest {
+        path: f.path.to_owned(),
+        ecosystem: Ecosystem::Go,
+        lockfile: None,
+    });
+    let mut block = GoBlock::None;
+    for raw in f.content.lines() {
+        let line = raw.trim();
+        let (kind, rest) = if block != GoBlock::None {
+            if line == ")" {
+                block = GoBlock::None;
+                continue;
+            }
+            (block, line)
+        } else {
+            let mut toks = line.splitn(2, char::is_whitespace);
+            let kind = match toks.next() {
+                Some("require") => GoBlock::Require,
+                Some("replace") => GoBlock::Replace,
+                Some("exclude" | "retract") => GoBlock::Other,
+                _ => continue,
+            };
+            let rest = toks.next().unwrap_or("").trim();
+            if rest == "(" {
+                block = kind;
+                continue;
+            }
+            (kind, rest)
+        };
+        match kind {
+            GoBlock::Require => go_require(f.path, rest, out),
+            GoBlock::Replace if !rest.is_empty() && !rest.starts_with("//") => out.skip(
+                f.path,
+                UnsupportedReason::DirectiveNotApplied,
+                Some(format!("replace {rest}")),
+            ),
+            _ => {}
+        }
+    }
+}
+
+fn go_require(path: &str, line: &str, out: &mut Extraction) {
+    let (body, comment) = match line.split_once("//") {
+        Some((b, c)) => (b.trim(), c.trim()),
+        None => (line, ""),
+    };
+    if body.is_empty() {
+        return;
+    }
+    let parts: Vec<&str> = body.split_whitespace().collect();
+    let [name, version] = parts[..] else {
+        out.skip(
+            path,
+            UnsupportedReason::UnrecognizedEntry,
+            Some(line.to_owned()),
+        );
+        return;
+    };
+    let indirect = comment == "indirect" || comment.starts_with("indirect;");
+    out.dependencies.push(Dependency {
+        ecosystem: Ecosystem::Go,
+        manifest_path: path.to_owned(),
+        name: name.trim_matches('"').to_owned(),
+        declared: Some(version.to_owned()),
+        // go.mod의 require 버전은 정확한 최소 버전이다.
+        resolved: Some(version.to_owned()),
+        scope: if indirect {
+            Scope::Indirect
+        } else {
+            Scope::Runtime
+        },
+        source: DependencySource::Registry,
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    macro_rules! fx {
+        ($case:literal, $file:literal) => {
+            SourceFile {
+                path: $file,
+                content: include_str!(concat!(
+                    "../../../../../tests/fixtures/analysis/manifest/cases/",
+                    $case,
+                    "/",
+                    $file
+                )),
+            }
+        };
+    }
+
+    macro_rules! expected {
+        ($case:literal) => {
+            include_str!(concat!(
+                "../../../../../tests/fixtures/analysis/manifest/cases/",
+                $case,
+                "/expected.json"
+            ))
+        };
+    }
+
+    fn check(case: &str, files: &[SourceFile], expected: &str) {
+        let mut want: Value = serde_json::from_str(expected).expect("expected.json");
+        let obj = want.as_object_mut().expect("object");
+        assert_eq!(
+            obj.remove("case").as_ref().and_then(Value::as_str),
+            Some(case)
+        );
+        assert_eq!(
+            obj.remove("contract_version")
+                .as_ref()
+                .and_then(Value::as_str),
+            Some(CONTRACT_VERSION)
+        );
+        let got = serde_json::to_value(extract(files)).expect("serialize");
+        assert_eq!(got, want, "case {case}");
+    }
+
+    // cargo-workspace·python-requirements 사례는 해당 파서 후속 PR에서 연결한다.
+    #[test]
+    fn fixture_cases_match_expected() {
+        check(
+            "npm-lock-v3",
+            &[
+                fx!("npm-lock-v3", "package.json"),
+                fx!("npm-lock-v3", "package-lock.json"),
+            ],
+            expected!("npm-lock-v3"),
+        );
+        check(
+            "npm-workspace",
+            &[
+                fx!("npm-workspace", "package.json"),
+                fx!("npm-workspace", "packages/web/package.json"),
+                fx!("npm-workspace", "packages/ui/package.json"),
+            ],
+            expected!("npm-workspace"),
+        );
+        check(
+            "go-module",
+            &[fx!("go-module", "go.mod")],
+            expected!("go-module"),
+        );
+    }
+
+    fn file<'a>(path: &'a str, content: &'a str) -> SourceFile<'a> {
+        SourceFile { path, content }
+    }
+
+    fn reasons(out: &Extraction) -> Vec<(&str, UnsupportedReason, Option<&str>)> {
+        out.unsupported
+            .iter()
+            .map(|u| (u.path.as_str(), u.reason, u.detail.as_deref()))
+            .collect()
+    }
+
+    #[test]
+    fn unimplemented_ecosystems_are_reported_not_dropped() {
+        let files = [
+            file("Cargo.toml", "[package]\n"),
+            file("requirements.txt", "fastapi==0.115.0\n"),
+            file("web/pnpm-lock.yaml", "lockfileVersion: '9.0'\n"),
+        ];
+        let out = extract(&files);
+        assert!(out.manifests.is_empty() && out.dependencies.is_empty());
+        assert_eq!(
+            reasons(&out),
+            [
+                ("Cargo.toml", UnsupportedReason::ParserNotImplemented, None),
+                (
+                    "requirements.txt",
+                    UnsupportedReason::ParserNotImplemented,
+                    None
+                ),
+                (
+                    "web/pnpm-lock.yaml",
+                    UnsupportedReason::LockfileNotSupported,
+                    None
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn invalid_package_json_is_a_parse_error() {
+        let files = [file("package.json", "{ not json")];
+        let out = extract(&files);
+        assert_eq!(out.unsupported[0].reason, UnsupportedReason::ParseError);
+        assert!(out.manifests.is_empty());
+    }
+
+    #[test]
+    fn shared_invalid_lock_reported_once() {
+        let files = [
+            file("package.json", r#"{"workspaces":["a","b"]}"#),
+            file("a/package.json", r#"{"name":"a"}"#),
+            file("b/package.json", r#"{"name":"b"}"#),
+            file("package-lock.json", "{ broken"),
+        ];
+        let out = extract(&files);
+        assert_eq!(
+            reasons(&out),
+            [("package-lock.json", UnsupportedReason::ParseError, None)]
+        );
+        assert!(
+            out.manifests
+                .iter()
+                .all(|m| m.lockfile.as_deref() == Some("package-lock.json"))
+        );
+    }
+
+    #[test]
+    fn orphan_lock_is_reported() {
+        let files = [file(
+            "tools/package-lock.json",
+            r#"{"lockfileVersion":3,"packages":{}}"#,
+        )];
+        let out = extract(&files);
+        assert_eq!(
+            reasons(&out),
+            [(
+                "tools/package-lock.json",
+                UnsupportedReason::UnrecognizedEntry,
+                Some("lockfile without manifest")
+            )]
+        );
+    }
+
+    #[test]
+    fn ancestor_lock_only_for_declared_workspaces() {
+        let files = [
+            file("package.json", r#"{"name":"root"}"#),
+            file(
+                "package-lock.json",
+                r#"{"lockfileVersion":3,"packages":{"node_modules/x":{"version":"9.9.9"}}}"#,
+            ),
+            file(
+                "tools/cli/package.json",
+                r#"{"name":"cli","dependencies":{"x":"^1"}}"#,
+            ),
+        ];
+        let out = extract(&files);
+        assert_eq!(out.manifests[1].lockfile, None);
+        assert_eq!(out.dependencies[0].resolved, None);
+    }
+
+    #[test]
+    fn npm_lock_v1_and_spec_sources() {
+        let files = [
+            file(
+                "apps/a/package.json",
+                r#"{"name":"a","dependencies":{"x":"^1","y":"file:../y","z":"github:o/z","s":"o/s#v1","t":"https://example.com/t.tgz","n":"npm:other@1"}}"#,
+            ),
+            file("package.json", r#"{"workspaces":["apps/*"]}"#),
+            file(
+                "package-lock.json",
+                r#"{"lockfileVersion":1,"dependencies":{"x":{"version":"1.2.0"},"n":{"version":"1.0.0"}}}"#,
+            ),
+        ];
+        let out = extract(&files);
+        assert_eq!(
+            out.manifests[0].lockfile.as_deref(),
+            Some("package-lock.json")
+        );
+        let got: Vec<_> = out
+            .dependencies
+            .iter()
+            .map(|d| (d.name.as_str(), d.resolved.as_deref(), d.source))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("n", Some("1.0.0"), DependencySource::Registry),
+                ("s", None, DependencySource::Git),
+                ("x", Some("1.2.0"), DependencySource::Registry),
+                ("y", None, DependencySource::Path),
+                ("z", None, DependencySource::Git),
+            ]
+        );
+        assert_eq!(
+            reasons(&out),
+            [(
+                "apps/a/package.json",
+                UnsupportedReason::UnrecognizedEntry,
+                Some("dependencies.t")
+            )]
+        );
+    }
+
+    #[test]
+    fn npm_lock_v3_prefers_nested_member_entry() {
+        let files = [
+            file(
+                "packages/a/package.json",
+                r#"{"name":"a","dependencies":{"x":"^1"}}"#,
+            ),
+            file("package.json", r#"{"workspaces":["packages/*"]}"#),
+            file(
+                "package-lock.json",
+                r#"{"lockfileVersion":3,"packages":{"node_modules/x":{"version":"1.0.0"},"packages/a/node_modules/x":{"version":"1.5.0"}}}"#,
+            ),
+        ];
+        let out = extract(&files);
+        assert_eq!(out.dependencies[0].resolved.as_deref(), Some("1.5.0"));
+    }
+
+    #[test]
+    fn go_single_line_require_replace_and_comments() {
+        let files = [file(
+            "svc/go.mod",
+            "module m\nrequire github.com/a/b v1.0.0 // indirect; test\n// require x y\nreplace github.com/a/b => ../b\nexclude (\n\tgithub.com/c/d v0.1.0\n)\n",
+        )];
+        let out = extract(&files);
+        assert_eq!(out.dependencies.len(), 1);
+        assert_eq!(out.dependencies[0].scope, Scope::Indirect);
+        assert_eq!(out.dependencies[0].manifest_path, "svc/go.mod");
+        assert_eq!(
+            reasons(&out),
+            [(
+                "svc/go.mod",
+                UnsupportedReason::DirectiveNotApplied,
+                Some("replace github.com/a/b => ../b")
+            )]
+        );
+    }
+}

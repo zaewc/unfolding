@@ -20,7 +20,7 @@
 | 구현: 작업·AI 기반 | [worker](../../crates/app/src/worker.rs), [jobs](../../crates/adapters/src/jobs.rs), [AI port](../../crates/domain/src/ai/mod.rs), [JEB adapter](../../crates/adapters/src/ai/mod.rs), [출력 검증](../../crates/domain/src/ai/output.rs) |
 | 구현 연결 한계 | [main.rs](../../crates/app/src/main.rs)의 worker Registry는 비어 있다. 큐 존재를 분석·레슨 종단 동작으로 해석하지 않음 |
 | 부분 기반 | [inventory](../../crates/domain/src/analysis/extraction/inventory.rs)·[증분 판단](../../crates/domain/src/analysis/incremental/decision.rs) 파일은 있으나 [domain exports](../../crates/domain/src/lib.rs)는 `ai`만 공개; 종단 분석 미확인 |
-| 구현: 웹 기반 | [screens.tsx](../../apps/web/app/screens.tsx)는 로그인·빈 Dashboard, [토큰](../../apps/web/app/tokens.css)은 SUIT·light/dark; Atlas 렌더 컴포넌트 없음 |
+| 구현: 웹 기반 | [home 페이지](../../apps/web/src/_pages/home/ui/HomePage.tsx)는 로그인·빈 Dashboard, [토큰](../../apps/web/src/_app/styles/tokens.css)은 SUIT·light/dark; Atlas 렌더 컴포넌트 없음 |
 | 기존 계획 | #30/#31/#33 저장소 연결·수집, #35–#44 분석, #48–#58 경로/평가, #61–#67 증분/보안, #170 공간 설계 |
 | 신규 제안 | 문서 수집·경험/주장·확인 매칭·귀속 근거·사용자 지식 투영·진단 기반 개인화; 새 DB·API는 아직 없음 |
 

@@ -2,7 +2,7 @@
 
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { endSession, isSessionToken, SESSION_COOKIE } from "../lib/api";
+import { endSession, isSessionToken, SESSION_COOKIE } from "@/shared/api";
 
 export async function logout(): Promise<void> {
   const jar = await cookies();

@@ -63,7 +63,7 @@ SUIT·굵기 100–900의 OTF 9개와 SIL OFL 1.1 표기를 확인했다. 원본
 갖는다. 실제 조합의 대비는 구현 후 측정하며 이 값만으로 접근성을 보장하지 않는다.
 색만으로 정답·오류·검증·신선도를 전달하지 않는다. dark theme는 아래 #163의 팔레트와 대비 계산으로 도입했다.
 
-**[확인]** 2026-11-29 #27: 위 색·폰트를 [apps/web/app/tokens.css](../../apps/web/app/tokens.css)의 Tailwind v4 `@theme` 토큰
+**[확인]** 2026-11-29 #27: 위 색·폰트를 [apps/web/src/_app/styles/tokens.css](../../apps/web/src/_app/styles/tokens.css)의 Tailwind v4 `@theme` 토큰
 (surface·ink·ink-muted·border-control·accent·focus·error 등)으로 옮겼고 `globals.css`는 토큰만 참조한다.
 Tailwind 4.3.5는 theme·utilities 레이어만 불러온다. 로컬 `next build` 산출 CSS에 preflight가 없고 모든 토큰 변수가 들어 있음을 확인했다(공식 문서 대조는 하지 않았다 **[추론]**).
 기존 화면 스타일이 바뀌지 않는다는 점은 렌더된 계산 스타일(글자·배경·버튼·오류 색, 여백)이 기존 hex 값과 같음을 로컬 헤드리스 Chrome 측정으로 확인했다(수동, 저장소에 스크립트 없음).

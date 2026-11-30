@@ -75,7 +75,7 @@ Tab·명시 버튼·focus 복귀·한국어 상태 안내를 제공하고 사용
 
 ## 재사용 / 대안 / trade-off
 
-**[확인]** 2026-11-29 [현재 앱](../../apps/web/app/screens.tsx)은 로그인·빈 Dashboard이고 React Flow/Motion 의존성은 [package.json](../../apps/web/package.json)에 없다.
+**[확인]** 2026-11-29 [현재 앱](../../apps/web/src/_pages/home/ui/HomePage.tsx)은 로그인·빈 Dashboard이고 React Flow/Motion 의존성은 [package.json](../../apps/web/package.json)에 없다.
 **[제안]** 재사용 대상은 현재의 토큰·폼/접근성 원칙과 Atlas/Code Anatomy의 **설계 계약**이다. 존재하지 않는 graph 컴포넌트를 이미 재사용했다고 쓰지 않는다.
 #186 프로토타입에서 React Flow 렌더 adapter·Motion의 문맥 전환을 기존 평가 방침에 따라 검토하고 유용할 때만 설치 이슈로 승인한다.
 기술별 목록만 제공하는 대안은 빠르고 접근하기 쉽지만 프로젝트 간 관계 비교가 제한되므로 동등 fallback으로 유지한다.

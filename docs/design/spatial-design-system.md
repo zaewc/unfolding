@@ -22,7 +22,7 @@
 
 ## 표면과 깊이
 
-**[확인]** 2026-11-29 [tokens.css](../../apps/web/app/tokens.css)에 라이트·다크 의미 토큰이 있다.
+**[확인]** 2026-11-29 [tokens.css](../../apps/web/src/_app/styles/tokens.css)에 라이트·다크 의미 토큰이 있다.
 본문/UI는 SUIT, 코드는 시스템 monospace다. 새 팔레트·폰트 패키지를 추가하지 않는다.
 
 | 층 / 요소 | 사용 규칙 — **[제안]** |

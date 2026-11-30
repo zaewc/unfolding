@@ -7,8 +7,8 @@
     "build": "next build",
     "start": "next start --hostname 127.0.0.1",
     "typecheck": "next typegen && tsc --noEmit",
-    "test": "node --test lib/*.test.ts",
-    "a11y": "node a11y/axe.mjs"
+    "test": "node --test src/shared/api/*.test.ts",
+    "a11y": "node src/shared/a11y/axe.mjs"
   },
   "dependencies": {
     "next": "16.4.6",

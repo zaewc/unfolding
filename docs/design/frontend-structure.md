@@ -1,9 +1,10 @@
 # Frontend Structure — Next.js 앱의 FSD 구성 규칙
 
 > **[확인]** 2026-11-30 소유자 요청 [#229](https://github.com/zaewc/unfolding/issues/229): Next.js 앱은 FSD(Feature-Sliced Design)로 구성한다.
-> **[제안]** 아래는 팀이 따르는 구조 규칙이다. 기존 `apps/web`의 이전과 린트 도구 도입은 이 문서의 범위가 아니다.
+> **[제안]** 아래는 팀이 따르는 구조 규칙이다. 린트 도구 도입은 이 문서의 범위가 아니다.
 > **[확인]** 2026-11-30 [#232](https://github.com/zaewc/unfolding/issues/232): FSD 레이어와 Next.js 폴더의 배치를 아래 "Next.js와의 배치"로 확정했다. 근거는 FSD·Next.js 공식 문서이며 출처와 확인일을 본문에 적었다.
 > **[미결정]** 경계 검사 도구 선택(#233), `proxy.ts` 위치(현재 파일 없음).
+> **[확인]** 2026-11-30 [#234](https://github.com/zaewc/unfolding/issues/234): `apps/web`을 이 구조로 이전했고 별칭 해석과 `_app` 배치 결정을 아래에 기록했다.
 
 ## 규칙
 
@@ -54,7 +55,7 @@ apps/web/
 
 - 라우트 파일(`app/**/page.tsx`, `layout.tsx`)은 `@/_pages/...`·`@/_app/...`을 재수출하거나 import만 하고 로직을 갖지 않는다.
 - `src/app`·`src/pages` 폴더는 만들지 않는다. 만들어도 루트 `app/`이 있으면 무시되므로 혼란만 생긴다.
-- 경로 별칭: `tsconfig.json`에 `"paths": { "@/*": ["./src/*"] }`(`baseUrl` 없이 bundler 해석 사용, 현재 `moduleResolution: bundler`). **[추론]** `paths`만으로 Next.js 번들러가 별칭을 해석한다는 점은 이번에 빌드로 확인하지 않았다. 이전 이슈에서 `next build`와 `typecheck`로 검증한다.
+- 경로 별칭: `tsconfig.json`에 `"paths": { "@/*": ["./src/*"] }`(`baseUrl` 없이 bundler 해석 사용, 현재 `moduleResolution: bundler`). **[확인]** 2026-11-30 [#234](https://github.com/zaewc/unfolding/issues/234): `paths`만으로 `pnpm build:web`(`next build`)과 `pnpm typecheck`가 `@/` 별칭을 해석했다. `baseUrl`과 별도 번들러 설정은 필요 없었다.
 - 레이어 import는 `@/shared/...`, `@/entities/...` 형태의 별칭으로 하고 슬라이스 `index.ts`만 가리킨다.
 
 ### 대안과 트레이드오프 — **[추론]**
@@ -68,7 +69,8 @@ apps/web/
 
 ### 후속 이슈가 가정할 것
 
-- 마이그레이션 [#234](https://github.com/zaewc/unfolding/issues/234): 라우트는 루트 `app/`에 남기고 `app/screens.tsx`·`lib/`·`a11y/` 코드를 `src/_pages`·`src/shared` 등으로 옮긴다. `tsconfig` `paths`와 `include`에 `src/**`를 반영하고 `next build`·`typecheck`·`test`·`a11y`를 확인한다. `app/layout.tsx`·`globals.css`·`tokens.css`·메타데이터 파일(`icon`, `favicon`)은 Next.js 규약 위치인 `app/`에 둘지 `src/_app`으로 옮길지 이전 PR에서 정한다. **[미결정]**
+- **[확인]** 2026-11-30 마이그레이션 [#234](https://github.com/zaewc/unfolding/issues/234) 결과: 라우트 파일 `app/layout.tsx`·`app/page.tsx`는 `@/_app`·`@/_pages/home`을 재수출만 한다. 슬라이스는 `src/_pages/home`, `src/widgets/brand-bar`, `src/features/logout`·`sign-in`, `src/shared/api`이고 각각 `index.ts`가 공개 API다. `entities`는 쓸 슬라이스가 생길 때 만든다. `tsconfig`의 `include`는 `**/*.ts(x)`라 `src/**`를 이미 포함한다.
+- **[확인]** 2026-11-30 결정(#234): `fonts.ts`·`globals.css`·`tokens.css`와 루트 레이아웃은 `src/_app`으로 옮겼다(전역 스타일·폰트는 app 레이어 책임). `icon.png`·`apple-icon.png`·`favicon.ico`는 Next.js 메타데이터 파일 규약이 `app/` 안 위치를 요구하므로 `app/`에 둔다. a11y 검사 스크립트는 `src/shared/a11y/axe.mjs`, 테스트는 `src/shared/api/api.test.ts`(슬라이스 옆 colocate)에 두고 `package.json` 스크립트 경로를 맞췄다.
 - 린트 [#233](https://github.com/zaewc/unfolding/issues/233): 레이어 이름은 `_app`, `_pages`, `widgets`, `features`, `entities`, `shared`로 설정하고 `app/`(Next 라우트 폴더)은 레이어가 아닌 진입점으로 취급한다. 도구와 규칙은 #233에서 정한다.
 - **[미결정]** `proxy.ts`·`instrumentation.ts` 위치: FSD 가이드는 루트의 `app/` 옆에 두라고 하고, Next.js는 `src`를 쓴다면 Proxy를 `src` 안에 두라고 한다(`app`을 `src`로 옮기는 경우를 가정한 문장으로 읽힌다 **[추론]**). 현재 파일이 없으므로 첫 도입 이슈에서 빌드로 확인한다.
 

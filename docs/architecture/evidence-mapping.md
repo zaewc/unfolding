@@ -129,3 +129,67 @@ AI confidence를 증거 점수로 쓰는 대안은 제외한다. 근거 설명·
 **[추론]** 위 계약과 fixture는 #183 수락 기준(구현만·수치 없음·공동·상충·삭제·정정 이력)을 문서 수준에서 모두 대응한다.
 **[미결정]** 저장 스키마 확정과 기여 identity 증거 범위는 #178/#185 및 승인된 구현 이슈에서 결정한다.
 **NOT RUN**: fixture 실행·귀속 정확도·수치 재현은 구현 이슈 이전이므로 수행하지 않았다.
+
+## 개발자 수준 무효화·캐시·작업 결합 (#185)
+
+**[확인]** 2026-11-30 [jobs.rs](../../crates/adapters/src/jobs.rs)를 확인했다. 중복 제거는 `(kind, dedupe_key)` 유일성(queued/running/succeeded)이고 fence는 작업 단위다.
+`NewJob.project_id`는 nullable이며 owner/generation 컬럼은 없다. 아래 계약은 구현이 없는 제안이다.
+
+**[제안]** 사용자 단위 작업은 `project_id`가 없어도 인가를 생략하지 않는다. 작업 문맥에 `owner_user_id`·`profile_generation`·입력 revision을 두고 payload에는 ID만 넣는다.
+`dedupe_key`는 `owner + 단계 + 입력 revision/hash + profile_generation + method/schema/prompt/model version`을 포함해 tenant·generation 간 충돌을 막는다(원문·코드·PII는 key에 넣지 않고 opaque hash만 사용).
+
+## 단계별 의존성과 상태
+
+| 산출물 | 의존하는 버전/입력 | stale 조건 | retired 조건 |
+| --- | --- | --- | --- |
+| ParsedDocument | document hash·parser/config | parser/config 변경 | 문서 삭제 |
+| Claim/Experience 후보 | span hash·schema/prompt/model·동의 generation | 해당 버전 변경, 문서 교체 | 문서 삭제·동의 철회 |
+| MatchRevision | experience revision·repo ID·scope | ID/scope/주장 정정 | 접근 상실 확인·삭제 |
+| EvidenceLink | claim+match revision·snapshot·method | snapshot 변경, method 변경 | 근거/문서 삭제 |
+| KnowledgeState | 근거·평가 참조·계산 버전 | 참조 stale, mapping 변경 | 사용자 삭제 |
+| Assessment 결과 | assessment/concept version | 새 버전 발행(현재 재검증 필요) | 보존(삭제 대상 아님) |
+
+**[제안]** `stale`은 재계산 대상이며 이전 결과는 “오래됨”으로 표시하고 읽을 수 있다. `retired`는 열람·추천에서 제외하고 정리 대상이다. 평가 이력은 retired가 되지 않는다([ADR-0001](decisions/0001-developer-knowledge-overlay.md) 판정).
+
+## 사건별 계약
+
+| 사건 | 계약 — **[제안]** |
+| --- | --- |
+| 중복 이벤트 | 같은 dedupe_key는 no-op; 다른 generation이면 별도 작업 |
+| 역순 이벤트 | 입력 revision/generation 비교로 오래된 이벤트의 게시 거부(최신만 게시) |
+| 권한 회수 | 즉시 열람 차단 → generation 증가 → 진행 중 job 게시 거부 → 역참조로 stale/retired |
+| 문서 교체 | 새 버전 파싱, 종속 후보·match·evidence stale; 사용자 확정 항목은 덮지 않고 차이 표시 |
+| 모델/프롬프트/스키마 변경 | 해당 단계 이후만 stale; 이전 단계 결과 재사용 |
+| 부분 실패 | 성공 단계만 게시, 실패 단계 표시·해당 단계만 재시도; 전체를 성공 처리하지 않음 |
+| 모호한 과금(응답 불명 timeout) | usage unknown으로 기록, 예약을 성급히 환불하지 않음; 재시도는 같은 호출 식별자(fence 기반) 사용 |
+| lease 만료 | fence 증가로 이전 holder의 게시 거부; 핸들러는 게시 전 fence·generation 확인 후 멱등 게시 |
+| 삭제 복구(백업 복원) | tombstone을 복원 후 재적용, 복원된 데이터는 열람 전에 tombstone 대조; 삭제 후 재게시 불가 |
+
+## 캐시 hit / 재분석 조건
+
+**[제안]** hit: 같은 owner+같은 입력 hash+같은 모든 버전+현재 권한/generation 유효. 하나라도 다르면 해당 단계부터 재분석한다.
+다른 사용자 사이의 캐시·응답은 hash 일치여도 공유하지 않는다. repo push는 문서 단계를 다시 실행하지 않고 영향 근거 단계만 stale로 한다.
+캐시 key·payload·로그에는 코드/PII/원문을 넣지 않는다.
+
+## fixture 계획
+
+**[제안]** 합성 데이터만 쓴다.
+
+| # | 시나리오 | 기대 |
+| --- | --- | --- |
+| I1 | 같은 입력 이벤트 두 번 | 작업 하나 |
+| I2 | 두 사용자가 같은 문서 hash | 작업·캐시 분리 |
+| I3 | 새 generation 이벤트 후 옛 이벤트 도착 | 옛 이벤트 게시 거부 |
+| I4 | 철회 중 job 완료 | 게시 차단, 부분 산출물 정리 |
+| I5 | 문서 교체 | 종속 항목 stale, 확정 판정 보존 |
+| I6 | 모델 버전만 변경 | 추출 이후 단계만 재실행 |
+| I7 | 한 단계 실패 | 성공분 게시, 실패분 재시도 |
+| I8 | 응답 불명 timeout | usage unknown, 성급한 환불 없음 |
+| I9 | lease 만료 후 이전 worker 게시 | fence 불일치로 거부 |
+| I10 | 백업 복원 | tombstone 재적용, 열람 불가 |
+
+## 검토 판정 (#185)
+
+**[추론]** 위 의존성·사건표·fixture는 #185 수락 기준(중복·역순·권한회수·문서 교체·모델 변경·부분 실패·모호 과금·만료 lease·삭제 복구와 캐시 조건)을 문서 수준에서 대응한다.
+**[미결정]** typed job context 스키마, 대규모 무효화 성능, 보관/백업 정리 순서는 구현 이슈와 #178/#101에서 정한다.
+**NOT RUN**: 작업 큐·fence 동작 실험·fixture 실행은 수행하지 않았다.

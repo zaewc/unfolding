@@ -23,6 +23,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use unfolding_adapters::db::PgPool;
+use unfolding_adapters::document_parse_store;
 use unfolding_adapters::document_store::{self, DocumentMeta};
 use unfolding_adapters::sessions;
 use unfolding_domain::consent::Gate;
@@ -202,5 +203,24 @@ async fn read(
         .await
         .map_err(|e| internal(e, &id))?
         .ok_or_else(|| api(ErrorKind::NotFound, &id))?;
-    Ok(no_store(Json(view(meta)).into_response()))
+    // Parse state only (state, numbers, codes); the parsed text is never returned.
+    let parse = document_parse_store::summary(&state.pool, user, doc)
+        .await
+        .map_err(|e| internal(e, &id))?;
+    let mut body = serde_json::to_value(view(meta)).map_err(|_| api(ErrorKind::Internal, &id))?;
+    body["parse"] = parse.map_or(serde_json::Value::Null, |p| {
+        serde_json::json!({
+            "state": p.state,
+            "parser_version": p.parser_version,
+            "page_count": p.page_count,
+            "coverage": p.coverage.iter()
+                .map(|(page, chars)| serde_json::json!({ "page_index": page, "text_chars": chars }))
+                .collect::<Vec<_>>(),
+            "missing_pages": p.missing_pages,
+            "warnings": p.warnings,
+            "limit": p.limit_kind,
+            "created_at": p.created_at,
+        })
+    });
+    Ok(no_store(Json(body).into_response()))
 }

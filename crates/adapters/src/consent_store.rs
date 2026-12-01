@@ -168,6 +168,12 @@ impl ConsentStore for PgConsentStore {
                 .await
                 .map_err(unavailable)?;
         }
+        if item == ConsentItem::Analysis {
+            // Parsed text exists only while analysis consent holds (#291).
+            crate::document_parse_store::on_analysis_withdrawn(&mut tx, user)
+                .await
+                .map_err(unavailable)?;
+        }
         let snapshot = load(&mut tx, user).await?;
         tx.commit().await.map_err(unavailable)?;
         Ok(snapshot)

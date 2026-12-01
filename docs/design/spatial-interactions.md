@@ -2,6 +2,7 @@
 
 > **[확인]** 2026-11-29 [#170](https://github.com/zaewc/unfolding/issues/170)의 공간 탐색 동작을 명세한다.
 > **[제안]** 읽기 전용 지도를 기본으로 한다. 관계 편집·노드 삭제·임의 재배치는 탐색 동작이 아니다.
+> **[확인]** #240 owner comment, 2026-12-01: D4 URL·이력 계약과 D2 CSS transition만 사용하는 방식을 확정했다.
 > 기준: [Atlas 상태 경계](knowledge-atlas.md), [반응형 탐색](responsive-exploration.md). 모든 동작은 무모션으로도 완결돼야 한다.
 
 ## 동작 계약
@@ -26,7 +27,8 @@ Select와 Focus는 구분한다. 노드를 눌렀다는 이유로 지도 전체�
 
 **[제안]** 항상 project/branch/SHA, 현재 초점 경로, 선택 이름, 확대율을 확인할 수 있게 한다.
 명시적 focus·검색 결과 진입·레슨 이동은 이력 경계이며 pan/zoom의 매 프레임은 browser history에 추가하지 않는다.
-URL은 project·snapshot·focus/선택 ID를 표현하는 경로를 후속 라우팅 이슈에서 정한다. 좌표·코드 발췌는 URL에 넣지 않는다.
+**[확인]** [#240 owner comment, 2026-12-01](https://github.com/zaewc/unfolding/issues/240): D4는 프로토타입 URL params `snapshot`, `focus`, `sel`, `trail`, `exp`, `kind`, `ev`, `scale`, `trace`, `dir`, `from`을 확정했다. 선택·필터·확장은 replace, 초점과 검색 진입은 push로 처리한다.
+**[제안]** 좌표·코드 발췌는 URL에 넣지 않는다.
 레슨 진입 전에 지도 상태를 저장한다. 레슨 완료 후에도 같은 대상·범위·배율로 돌아오고 성취만 서버 결과로 갱신한다.
 재접속은 권한·snapshot·ID 유효성을 검증한 뒤 복원한다. 없어진 ID는 가장 가까운 남은 부모로 복귀하며 이유를 알린다.
 증분 분석은 현재 화면을 몰래 교체하지 않고 갱신 안내를 띄운다. 새 버전 선택 시 유지된 ID의 위치를 재사용한다.
@@ -46,8 +48,7 @@ URL은 project·snapshot·focus/선택 ID를 표현하는 경로를 후속 라�
 
 **[확인]** 2026-11-29 [MotionConfig](https://motion.dev/docs/react-motion-config)는 `reducedMotion="user"`로 설정을 따르며,
 [useReducedMotion](https://motion.dev/docs/react-use-reduced-motion)은 설정 변경에 맞춰 동작을 조절한다. [현재 앱](../../apps/web/package.json)에는 Motion이 없다.
-**[제안]** 패널 열림·초점 범위 전환의 원인/결과를 잇는 용도로 Motion을 평가한다. 단순 hover/색 전환은 CSS가 대안이다.
-프로토타입에서 효과를 비교하고 유용한 경우에만 설치 이슈에서 버전·호환성·라이선스·유지보수·번들 비용을 검토한다.
-전환 120–180ms는 초기 후보이며 상시 맥동·선 흐름·관성/시차 효과는 쓰지 않는다. Motion과 지도 엔진이 같은 transform을 동시에 제어하지 않게 한다.
+**[확인]** #240 owner comment, 2026-12-01: D2는 CSS transition만 사용하는 현재 방식으로 확정했다.
+**[제안]** 전환 120–180ms는 초기 후보이며 상시 맥동·선 흐름·관성/시차 효과는 쓰지 않는다.
 reduced-motion 및 무모션 모드에서는 pan/focus 확대 이동과 패널 전환을 즉시 처리한다. 로딩·완료·관계 변화는 텍스트로도 전달한다.
-**[미결정]** 실제 입력 장치·스크린리더·무모션 과제 검증은 프로토타입 검토에 남는다.
+**[확인]** #240 owner comment, 2026-12-01: fixture 키보드·무모션 검증은 통과했으나 모바일 실기기 touch·스크린리더 검증은 NOT RUN이다.

@@ -5,5 +5,6 @@ pub mod consent;
 pub mod document;
 pub mod error;
 pub mod http;
+pub mod preview;
 pub mod webhook;
 pub mod worker;

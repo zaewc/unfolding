@@ -363,3 +363,13 @@ GUI 도구(VS Code의 커밋 버튼 등)에서 `pnpm`·`cargo`를 못 찾으면 
 묘비는 불투명 id와 `deleted_at`만 갖는다. 트리거가 같은 id의 사용자 재생성과 그 계정 소유 job의 새 등록을 막는다. `jobs.owner_id`는 FK 없이 둔 소유자 열이다.
 **[제안]** `ai_usage` 행은 삭제하지 않고 유지한다: 계정 열이 불투명 id 문자열이고 사용자 행을 참조하지 않으며 개인정보가 없다(모델·토큰·비용 수치뿐). 연결고리는 묘비의 같은 id뿐이다.
 **[미결정]** 사용량·감사 행의 보관 기간과 만료 후 삭제는 2026-12-01 소유자가 법률 검토 이후로 보류했다(MVP 영향 없음, 기간을 임의로 정하지 않았다). 백업 복원, 제공자 측 삭제, 저장소·스냅샷·레슨 데이터, UI는 이 슬라이스 밖이다.
+
+## 문서 마스킹 미리보기 — #292
+
+> **[확인]** 2026-12-01 구현 기준. `GET /documents/{id}/preview?identifier=<이름>&identifier=<주소>`는 로그인한 소유자의 저장 문서를 복호화해 기존 parser(#276)로 파싱하고 `minimal_text` 후 `mask`를 적용한 결과를 돌려준다. 외부 전송 동의를 읽거나 암시하지 않으며 어떤 provider에도 아무것도 보내지 않는다.
+
+- **계약**: 응답 `state`(`parsed`/`partial`, 실패는 `unsupported_scanned`·`rejected_encrypted`·`rejected_limit`(+`limit`)·`rejected_corrupt`·`parse_failed`이며 실패에는 본문 없음), `text`(마스킹된 최소 텍스트), `counts_by_kind`, `warnings`(kind와 범위만, 범위는 마스킹 전 최소 텍스트의 문자 오프셋), `confidence`, `missing_pages`. 항상 `Cache-Control: no-store`.
+- **인증/동의**: 세션 쿠키 사용자만. 다른 사용자 문서·없는 id는 `404`. 저장과 분석 동의가 모두 있어야 하며 아니면 `403 consent_required`.
+- **본인 식별자**: `identifier` 쿼리 값(이름, 주소)은 요청에서만 쓰고 저장하지 않는다. 쿼리 문자열은 로그에 남기지 않는다(라우트 패턴만 기록).
+- **설정(기본값 없음)**: `UNFOLDING_PARSE_MAX_PAGES`, `UNFOLDING_PARSE_MAX_DECOMPRESSED_BYTES`, `UNFOLDING_PARSE_TIMEOUT_MS`, `UNFOLDING_PARSE_MAX_OBJECTS`, `UNFOLDING_PARSE_COVERAGE_THRESHOLD`(쪽당 최소 비공백 문자 수). 하나도 없으면 라우트를 마운트하지 않고(`404`), 일부만 있으면 시작을 거부한다. 문서 업로드 라우트가 켜진 경우에만 마운트된다. 출력 크기는 이 상한이 제한한다.
+- **하지 않는 것**: AI 호출, 파싱·마스킹 텍스트의 저장·캐시·로그, UI, 전송기. 마스킹은 완전 제거를 보장하지 않는다(잔여 위험 경고는 휴리스틱).

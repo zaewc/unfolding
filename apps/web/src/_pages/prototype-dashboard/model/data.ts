@@ -13,7 +13,7 @@ export const recommendation = {
   lessonId: "l-session",
   moduleId: "m-session",
   reason:
-    "로그인 기능의 핵심 개념이며 선수 지식이 없어 바로 시작할 수 있습니다.",
+    "로그인 기능의 핵심 모듈이며 선수 지식이 없어 바로 시작할 수 있습니다.",
   minutes: 5,
 };
 

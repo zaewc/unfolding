@@ -267,7 +267,8 @@ async fn run(
     let mut bytes = 0;
     for file in files {
         let room = settings.max_batch_bytes.saturating_sub(file.path.len());
-        if room < 4 {
+        // 4바이트 최소값은 나눠야 할 때만 필요하다.
+        if room < 4 && file.masked_content.len() > room {
             report.path_too_long.push(file.path.clone());
             continue;
         }

@@ -191,6 +191,17 @@ async fn large_file_is_summarized_in_chunks() {
 }
 
 #[tokio::test]
+async fn small_content_fits_beside_a_long_path() {
+    // 경로를 빼면 3바이트가 남는다. 들어가면 보내고, 나눠야 하면 건너뛴다.
+    let (fits, splits) = ("a".repeat(97), "b".repeat(97));
+    let files = [file(&fits, "1", "x"), file(&splits, "2", "xxxx")];
+    let report = run(&Echo::default(), &Memory::default(), "p", &files).await;
+    assert_eq!(report.summaries[0].path, fits);
+    assert_eq!(report.summaries.len(), 1);
+    assert_eq!(report.path_too_long, [splits]);
+}
+
+#[tokio::test]
 async fn bad_batch_is_skipped_but_other_errors_stop_with_the_partial_report() {
     let provider = Echo {
         errors: HashMap::from([(0, ErrorKind::Truncated), (2, ErrorKind::Upstream)]),

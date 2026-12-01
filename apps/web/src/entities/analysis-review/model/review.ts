@@ -91,15 +91,22 @@ const renamedNote = (seen: string, now: string) => `재분석에서 이름이 �
 function latestDecisions(byId: ReadonlyMap<string, Candidate>, overrides: readonly Override[]) {
   const orphaned: Override[] = [];
   const latest = new Map<string, Override>();
+  const unresolved = new Set<string>();
   for (const o of overrides) {
     const target = byId.get(o.targetId);
     const into = o.kind === "merge" ? byId.get(o.intoId) : target;
     // A missing candidate, or a merge whose kinds diverged after re-analysis, waits for the user.
     if (!target || into?.kind !== target.kind) {
       orphaned.push(o);
+      // The orphaned merge still replaced the earlier decision; do not revive it.
+      if (target) {
+        latest.delete(track(o));
+        unresolved.add(o.targetId);
+      }
       continue;
     }
     latest.set(track(o), o);
+    unresolved.delete(o.targetId);
   }
   const merges = new Map<string, string>();
   for (const o of latest.values()) {
@@ -107,12 +114,12 @@ function latestDecisions(byId: ReadonlyMap<string, Candidate>, overrides: readon
       merges.set(o.targetId, o.intoId);
     }
   }
-  return { latest, merges, orphaned };
+  return { latest, merges, orphaned, unresolved };
 }
 
 export function applyOverrides(snapshot: ReviewSnapshot, overrides: readonly Override[]): ReviewResult {
   const byId = new Map(snapshot.candidates.map((c) => [c.id, c]));
-  const { latest, merges, orphaned } = latestDecisions(byId, overrides);
+  const { latest, merges, orphaned, unresolved } = latestDecisions(byId, overrides);
 
   const folded = new Map<string, { labels: string[]; recheck: string[] }>();
   for (const [id, intoId] of merges) {
@@ -146,6 +153,9 @@ export function applyOverrides(snapshot: ReviewSnapshot, overrides: readonly Ove
       }
     }
     recheck.push(...(into?.recheck ?? []));
+    if (unresolved.has(candidate.id)) {
+      recheck.push("재분석 후 병합 대상을 찾지 못했습니다. 병합을 다시 지정하거나 되돌려 주세요.");
+    }
     if (root === undefined) {
       recheck.push("병합 관계가 순환합니다. 병합을 다시 지정해 주세요.");
     }
@@ -203,9 +213,10 @@ export function validateOverride(snapshot: ReviewSnapshot, existing: readonly Ov
     return "merge-kind";
   }
   const { latest, merges } = latestDecisions(byId, [...existing, next]);
-  const intoState = latest.get(`${into.id}:state`)?.kind;
-  if (intoState === "hide" || intoState === "wrong") {
-    return "merge-into-excluded";
+  const survivor = resolveMerge(next.targetId, merges);
+  if (survivor === undefined) {
+    return "merge-cycle";
   }
-  return resolveMerge(next.targetId, merges) === undefined ? "merge-cycle" : null;
+  const survivorState = latest.get(`${survivor}:state`)?.kind;
+  return survivorState === "hide" || survivorState === "wrong" ? "merge-into-excluded" : null;
 }

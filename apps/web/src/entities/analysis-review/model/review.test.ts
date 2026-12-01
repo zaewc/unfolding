@@ -129,3 +129,23 @@ test("merging into a hidden or wrong item is rejected", () => {
   const merge: Override = { kind: "merge", targetId: "f-checkout", seenName: "Checkout", intoId: "f-admin" };
   assert.equal(validateOverride(first, overrides, merge), "merge-into-excluded");
 });
+
+test("an orphaned merge does not revive the decision it replaced", () => {
+  const result = applyOverrides(second, [
+    { kind: "accept", targetId: "f-admin", seenName: "Admin" },
+    { kind: "merge", targetId: "f-admin", seenName: "Admin", intoId: "f-legacy" },
+  ]);
+  const admin = pick(result, "f-admin");
+  assert.equal(admin.status, "candidate");
+  assert.equal(admin.usableForPath, false);
+  assert.ok(admin.recheck.some((r) => r.includes("병합 대상을 찾지 못했습니다")));
+});
+
+test("merging into an item that already folds into a hidden survivor is rejected", () => {
+  const existing: Override[] = [
+    { kind: "merge", targetId: "f-pay", seenName: "Payment", intoId: "f-checkout" },
+    { kind: "hide", targetId: "f-checkout", seenName: "Checkout" },
+  ];
+  const next: Override = { kind: "merge", targetId: "f-admin", seenName: "Admin", intoId: "f-pay" };
+  assert.equal(validateOverride(first, existing, next), "merge-into-excluded");
+});

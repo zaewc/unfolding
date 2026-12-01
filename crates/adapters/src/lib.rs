@@ -15,5 +15,6 @@ pub mod github_oauth;
 pub mod identities;
 pub mod jobs;
 pub mod pdf_parser;
+pub mod projects;
 pub mod sessions;
 pub mod webhooks;

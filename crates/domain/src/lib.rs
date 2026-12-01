@@ -6,4 +6,5 @@ pub mod consent;
 pub mod credentials;
 pub mod document;
 pub mod installation_token;
+pub mod profile;
 pub mod source;

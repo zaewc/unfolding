@@ -2,7 +2,7 @@
 
 > **[확인]** 2026-12-01 #279의 설치·사용자 Integration 영속화 계약이다.
 > 근거: `crates/domain/src/github_integration.rs`, `crates/adapters/src/github_integrations.rs`,
-> `crates/adapters/migrations/20261201150000_create_github_integrations.sql`.
+> `crates/adapters/migrations/20261201154000_create_github_integrations.sql`.
 > 범위: 합성 메타데이터 저장소. HTTP endpoint·ApiError 추가는 없다.
 
 **[확인]** 설치 내부 ID와 Integration ID는 UUID다. 설치 외부 식별자는

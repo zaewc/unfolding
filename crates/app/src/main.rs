@@ -18,6 +18,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ),
         )
         .try_init()?;
+    unfolding_app::panic_hook::install();
     match mode.as_deref() {
         None | Some("api") => serve_api(config).await,
         Some("worker") => run_worker(config).await,

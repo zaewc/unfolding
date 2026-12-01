@@ -363,3 +363,9 @@ GUI 도구(VS Code의 커밋 버튼 등)에서 `pnpm`·`cargo`를 못 찾으면 
 묘비는 불투명 id와 `deleted_at`만 갖는다. 트리거가 같은 id의 사용자 재생성과 그 계정 소유 job의 새 등록을 막는다. `jobs.owner_id`는 FK 없이 둔 소유자 열이다.
 **[제안]** `ai_usage` 행은 삭제하지 않고 유지한다: 계정 열이 불투명 id 문자열이고 사용자 행을 참조하지 않으며 개인정보가 없다(모델·토큰·비용 수치뿐). 연결고리는 묘비의 같은 id뿐이다.
 **[미결정]** 사용량·감사 행의 보관 기간과 만료 후 삭제는 2026-12-01 소유자가 법률 검토 이후로 보류했다(MVP 영향 없음, 기간을 임의로 정하지 않았다). 백업 복원, 제공자 측 삭제, 저장소·스냅샷·레슨 데이터, UI는 이 슬라이스 밖이다.
+
+## 패닉 로그에 입력 조각 남기지 않기 — #290
+
+**[확인]** 2026-12-01 `unfolding-app`은 시작 시(tracing 초기화 직후, API·워커 공통) 프로세스 전역 패닉 훅(`crates/app/src/panic_hook.rs`)을 설치한다. 훅은 안정 코드 `panic_caught`, 스레드 이름, `file`·`line`만 JSON 로그(`error`)로 남기고 패닉 메시지·페이로드는 읽지도 출력하지도 않는다. 기본 훅을 대체하므로 백트레이스도 출력하지 않는다: `RUST_BACKTRACE=1`로 테스트를 돌려 stderr에 아무것도 나오지 않음을 확인했다.
+PDF 파서의 `catch_unwind`는 페이로드를 `_`로 버리고 안정 실패 `ParserFailed`만 돌려준다(포맷·downcast 없음). 테스트: `crates/app/tests/panic_hook.rs`(`&str`·`String` 페이로드의 sentinel이 로그에 없고 코드·위치는 있음), `pdf_parser`의 `string_payload_panic_leaves_no_sentinel`.
+**[확인]** 한계: 훅은 `unfolding-app` 프로세스에만 적용된다. 이 설치 전(설정 로드 실패 등)의 패닉은 기본 훅이 메시지를 stderr에 쓴다. 로그 수준이 `error`를 막으면(`off`) 위치도 남지 않는다. 라이브러리 테스트 바이너리는 기본 훅을 쓴다. `panic=abort/unwind` 설정은 바꾸지 않았다.

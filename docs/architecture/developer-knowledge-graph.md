@@ -3,7 +3,7 @@
 > **[제안]** 기존 repository 단위 분석·학습 모델 위에 경험과 사용자 개념 상태를 연결하는 overlay를 둔다. 상태 **Proposed**.
 > **[확인]** 2026-11-29 [도메인 정본](domain-model.md), 실제 identity/jobs/AI 코드와 [Epic #173](https://github.com/zaewc/unfolding/issues/173)을 대조했다.
 > **[미결정]** 모델 승인은 #177/#184, 정책은 #178/#99/#101. 스키마·Graph DB·migration은 도입하지 않는다.
-> **[제안]** 끝의 "Experience 표시 그룹 계약 (#211)"이 여러 repo 제품의 표시 그룹 계약 초안이다. 형태·소유·권한은 **[미결정]**(소유자 판정 대기).
+> **[제안]** 끝의 "Experience 표시 그룹 계약 (#211)"이 여러 repo 제품의 표시 그룹 계약 초안이다. 멤버 단위는 2026-12-01 소유자가 Experience로 결정했고, 가시 범위·그룹 군집 노드 상한 등은 **[미결정]**.
 
 ## 배경 / 문제 / 목표 / 비목표
 
@@ -188,7 +188,7 @@ KnowledgeState는 위 근거 참조와 계산 버전을 가진 파생 read model
 ## ADR 판정 상태 (#184)
 
 **[추론]** 위 계획은 #184 수락 기준(관계/역참조 인덱스·bounded traversal·중복 개념·권한철회·삭제 전파·진척도 fixture)을 문서 수준에서 대응한다.
-**[확인]** 2026-11-30 ADR-0001 소유자 판정 기록됨(Concept 동등성 정책은 보류). **[미결정]** 동등성 정책 최종안, 표시 그룹 계약, 상한 수치, 인덱스 효과는 승인·측정이 필요하다.
+**[확인]** 2026-11-30 ADR-0001 소유자 판정 기록됨(Concept 동등성 정책은 보류). **[미결정]** 동등성 정책 최종안(2026-12-01 소유자: 계속 보류), 표시 그룹 계약(멤버 단위는 2026-12-01 Experience로 결정, 나머지 미결정), 상한 수치, 인덱스 효과는 승인·측정이 필요하다.
 **NOT RUN**: `EXPLAIN`·부하·fixture 실행은 수행하지 않았다.
 
 ## Experience 표시 그룹 계약 (#211)
@@ -202,7 +202,7 @@ KnowledgeState는 위 근거 참조와 계산 버전을 가진 파생 read model
 | --- | --- |
 | 엔티티 | `ExperienceDisplayGroup`(이하 그룹)과 멤버 관계 `DisplayGroupMember` |
 | ID | `group_id`(불투명·내부 생성, repo/Project 이름에서 파생하지 않음), `owner_user_id`, `revision`, `generation`, 사용자 입력 `label` |
-| 멤버 | `member_ref`: Experience ID 또는 MatchRevision이 확정한 Project 참조(+선택 subpath)와 `added_at`, 표시 순서. 멤버 자체를 복제하지 않고 ID로만 참조 |
+| 멤버 | **[확인]** 2026-12-01 소유자 결정(대화 응답): 멤버 단위는 **Experience만**이며 Project를 직접 멤버로 두지 않는다. `member_ref`: Experience ID와 `added_at`, 표시 순서. 멤버 자체를 복제하지 않고 ID로만 참조 |
 | 소유 모듈 | Knowledge Profile(위 소유 표 후보와 동일). Project·Snapshot·Assessment 모듈은 그룹을 알지 못한다 |
 | 공개 범위 | 기본 비공개. 공개·공유는 이 계약 범위 밖이며 별도 동의(#99/#101) 이후 검토 |
 
@@ -210,7 +210,7 @@ KnowledgeState는 위 근거 참조와 계산 버전을 가진 파생 read model
 
 - 그룹 → Experience: 다대다. 한 Experience가 여러 그룹에 속할 수 있다.
 - 그룹 → Project: **직접 연결하지 않는다.** Project는 Experience의 사용자 확인 MatchRevision을 통해서만 도달하며(P1과 동일), 그룹이 새 MatchRevision을 만들거나 확정하지 않는다.
-- Project를 멤버로 직접 추가하는 UI가 필요해도 내부 표현은 사용자 확인 MatchRevision 참조다. Project 의미(repo/branch 범위)와 repo ID는 변경하지 않는다.
+- Project 직접 멤버는 없다(2026-12-01 결정). Project 의미(repo/branch 범위)와 repo ID는 변경하지 않는다.
 - 그룹 안의 순서·라벨·접힘 상태는 표시 속성이며 어떤 도메인 판정에도 쓰지 않는다.
 
 ### 권한 lineage
@@ -235,7 +235,7 @@ KnowledgeState는 위 근거 참조와 계산 버전을 가진 파생 read model
 
 ### Atlas / Evidence Explorer / Timeline 처리
 
-- **Atlas:** 그룹은 군집 라벨/경계로만 그린다. 노드 ID는 기존 Experience·Project ID를 유지하고 그룹 노드가 새 근거나 성취를 갖지 않는다. 그룹 군집 가시량은 기존 [가시량 예산](../design/developer-knowledge-atlas.md)에 포함하며 별도 상한은 **[미결정]**. 접근 불가 멤버는 그리지 않는다.
+- **Atlas:** 그룹은 군집 라벨/경계로만 그린다. 노드 ID는 기존 Experience·Project ID를 유지하고 그룹 노드가 새 근거나 성취를 갖지 않는다. 그룹 군집 가시량은 기존 [가시량 예산](../design/developer-knowledge-atlas.md)에 포함하며 별도 상한과 가시 범위는 **[미결정]**(멤버 단위만 2026-12-01 결정). 접근 불가 멤버는 그리지 않는다.
 - **Evidence Explorer:** 근거는 멤버 Experience/Project 단위로만 연다. 그룹 수준 근거·점수는 없으며 "그룹 Verified" 같은 표현을 쓰지 않는다. 그룹에서 진입해도 각 근거의 고정 SHA와 현재 권한 확인을 그대로 따른다.
 - **Timeline:** 항목은 멤버 Experience별로 표시하고 그룹은 필터/묶음 보기일 뿐이다. 그룹 기간을 멤버 기간의 합집합으로 계산해 표시하지 않는다(불확실 기간 규칙 유지).
 - 모든 화면에서 같은 concept의 평가는 멤버별 문맥(Project·모듈·버전·시점)으로 나란히 보여주고 합산·평균·최고값을 만들지 않는다(위 Concept 정책, G1·P6).
@@ -259,7 +259,7 @@ KnowledgeState는 위 근거 참조와 계산 버전을 가진 파생 read model
 | --- | --- | --- |
 | D1 | 멤버 repo 하나의 권한 회수 | 그 멤버만 즉시 제외, 이름·개수 단서 없음, 나머지 유지 |
 | D2 | 멤버 Experience 삭제 | 멤버 관계 제거, 그룹·다른 멤버·Attempt 보존 |
-| D3 | 같은 repo(Project)가 두 그룹에 속함 | 각 그룹에 표시, Project·평가 단일, 합산 중복 없음 |
+| D3 | 같은 repo(Project)를 가진 Experience들이 서로 다른 두 그룹에 속함 | 각 그룹에 표시, Project·평가 단일, 합산 중복 없음 |
 | D4 | 빈 그룹 | 유지, 빈 상태 표시, 자동 삭제 없음 |
 | D5 | 그룹 개명 | ID·멤버·근거 불변, 이전 label 노출 없음 |
 | D6 | 그룹 삭제 | 그룹/멤버 관계만 삭제, Experience·Project·평가 이력 보존 |

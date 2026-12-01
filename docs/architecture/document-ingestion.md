@@ -2,7 +2,7 @@
 
 > **[제안]** 상태 Proposed. 텍스트 PDF 우선, 이미지·시각 문서는 명시적 한계와 별도 검토 경로를 둔다.
 > **[확인]** 2026-11-29 코드·공식 자료 확인 결과는 [AI 정본](ai-architecture.md), 제품 범위는 [Profile](../product/developer-knowledge-profile.md)이다.
-> **[미결정]** #178 정책·용량 상한, #179 parser/OCR·품질 기준, #180 추출 계약. 업로드·파싱 기능은 아직 없다.
+> **[확인]** 2026-12-01 소유자가 업로드 byte 상한을 PDF당 25MB로 정했다(25 MiB = 26214400 bytes로 해석 **[제안]**, MB/MiB는 소유자가 정정 가능; 대화 응답). **[미결정]** #178 page·해제량·시간 상한, #179 parser/OCR·품질 기준, #180 추출 계약. 업로드·파싱 기능은 아직 없다.
 
 ## 배경과 문제 / 목표 / 비목표
 
@@ -25,7 +25,7 @@
 
 ## 비기능 요구사항
 
-**[제안]** byte/page/해제량/객체 수·CPU/메모리/시간·동시 업로드 상한을 수신/파싱 전후로 집행한다. 정확한 숫자는 #178/#179에서 정한다.
+**[제안]** byte/page/해제량/객체 수·CPU/메모리/시간·동시 업로드 상한을 수신/파싱 전후로 집행한다. byte 상한은 2026-12-01 소유자가 PDF당 25MB(해석: 25 MiB = 26214400 bytes)로 정했고, 나머지 숫자는 #178/#179에서 정한다.
 owner별 격리·전송 전 PII/secret 최소화·원문 없는 로그·취소 후 정리·버전 재현성이 필요하다. 지원 불가와 일시 실패는 다르게 안내한다.
 원본·추출문·page image·후보·캐시의 생명주기는 [개인정보 정책](../security/developer-data-privacy.md)을 따른다.
 
@@ -95,7 +95,7 @@ parser/OCR 후보는 한국어·다단·bbox·스캔·악성 문서 corpus로 �
 **[제안]** 레이아웃 오독·누락된 PII·가짜 수치/역할·주입·큰 파일·중복 정산이 주요 위험이다.
 수락 fixture는 한국어 텍스트·다단·스캔/혼합·표/이미지 성과·날짜 없음·깨짐·암호/악성·주입·재업로드·취소·삭제/권한회수·truncation을 포함한다.
 필드별 span 정확도·누락률·사용자 정정률·페이지/처리시간·토큰/실제 비용을 측정하고 cutoff는 결과 후 승인한다.
-**[미결정]** #178 파일/기간/전송 정책, #179 parser/OCR/threshold, #180 필드별 품질 수락치, #185 retry/캐시 운영 상한. 구현·렌더·부하·실문서·유료 모델 검증은 NOT RUN이다.
+**[미결정]** #178 page/해제량/시간/전송 정책(byte 상한은 2026-12-01 결정), #179 parser/OCR/threshold, #180 필드별 품질 수락치, #185 retry/캐시 운영 상한. 구현·렌더·부하·실문서·유료 모델 검증은 NOT RUN이다.
 
 ## 입력 검증·문서 버전 계약 (#179)
 
@@ -111,7 +111,7 @@ parser/OCR 후보는 한국어·다단·bbox·스캔·악성 문서 corpus로 �
 | `partial` | 일부 페이지만 텍스트 추출 | 추출된 페이지만 표시하고 누락 페이지를 명시 |
 | `parsed` | 정책 내 추출 성공 | 추출 후보 검토 |
 
-**[미결정]** 각 상한의 수치와 coverage 기준값은 #178 승인과 합성 corpus 측정 후 정한다. 이 문서는 수치를 확정하지 않는다.
+**[확인]** byte 상한은 2026-12-01 소유자가 PDF당 25MB(25 MiB = 26214400 bytes로 해석 **[제안]**)로 정했다. **[미결정]** page 수·해제량·객체 수·시간 상한과 coverage 기준값은 #178 승인과 합성 corpus 측정 후 정한다.
 **[제안]** DocumentVersion은 불변이다. 같은 hash의 재업로드는 같은 owner 안에서만 중복 처리하고 다른 사용자의 hash 존재 여부를 노출하지 않는다.
 페이지 참조는 `page_index`+문자 범위+선택적 bbox이며, 읽기 순서 오류가 의심되면 `warnings`로 표시하고 순서를 추정해 보정하지 않는다.
 URL은 후보 텍스트로만 저장하고 서버가 자동 fetch하지 않는다.
@@ -153,7 +153,7 @@ URL은 후보 텍스트로만 저장하고 서버가 자동 fetch하지 않는�
 ## 검토 판정
 
 **[추론]** 위 상태 계약·후보 비교·corpus 계획은 #179 수락 기준을 문서 수준에서 대응한다. 단, parser/OCR 비용·품질은 실측 전이다.
-**[미결정]** parser 선정, 각 상한/coverage 수치, OCR 도입, 후보 라이선스의 법률 검토는 승인된 구현 이슈와 #178 결정에서 정한다.
+**[미결정]** parser 선정, byte 외 상한/coverage 수치, OCR 도입, 후보 라이선스의 법률 검토는 승인된 구현 이슈와 #178 결정에서 정한다.
 **NOT RUN**: 후보 설치·실행, corpus 파싱, 한국어 품질·성능 측정은 수행하지 않았다.
 
 ## 경험·주장 추출 계약 (#180)
@@ -218,6 +218,6 @@ URL은 후보 텍스트로만 저장하고 서버가 자동 fetch하지 않는�
 - **[확인]** `POST /documents?extension=pdf` (raw body, `Content-Type: application/pdf`; 세션 쿠키·Origin 검사, user id는 요청에서 받지 않음). multipart 대신 raw body를 써서 새 의존성이 없다. 파일명은 받지도 저장하지도 않는다. `GET /documents`, `GET /documents/{id}`는 소유자 메타데이터만 반환한다(타인 id는 404).
 - **[확인]** 검증 순서: 세션·Origin → 확장자/MIME → 상한+1 byte까지만 읽는 byte 상한 → `%PDF-` magic → 동의 게이트(`Gate`로 `storage` 현재 부여 여부, user row lock 안에서 재확인). 코드: `rejected_type`(415), `rejected_limit`(413), `consent_required`(403).
 - **[확인]** 설정: `UNFOLDING_DOCUMENT_UPLOAD_ENABLED`(기본 false), `UNFOLDING_DOCUMENT_MAX_BYTES`(기본값 없음; 미설정이면 라우트 미탑재), `UNFOLDING_DOCUMENT_RETENTION_DAYS`(기본 14, #101 결정: 미검토 14일·장기 보관 MVP 제외). 암호화 키는 기존 `UNFOLDING_CREDENTIAL_KEYS`/`UNFOLDING_CREDENTIAL_PRIMARY_KEY_ID` 재사용.
-- **[확인]** 저장: `document_versions.ciphertext`(bytea)에 credential과 같은 AES-256-GCM envelope 암호화 결과만 저장한다. cipher context는 `user id + sha256`. **[추론]** bytea는 행당 TOAST로 DB·백업이 문서 크기만큼 커지므로 상한(#178 미결정)이 정해지기 전에는 작은 값으로 시작하고, 상한이 크면 객체 저장소로 옮긴다.
+- **[확인]** 저장: `document_versions.ciphertext`(bytea)에 credential과 같은 AES-256-GCM envelope 암호화 결과만 저장한다. cipher context는 `user id + sha256`. **[추론]** bytea는 행당 TOAST로 DB·백업이 문서 크기만큼 커지므로 상한(2026-12-01 결정: 25MB)에서 bytea 행 크기·백업 증가가 문제가 되면 객체 저장소로 옮긴다.
 - **[확인]** 삭제: 동의 철회(`storage`)는 같은 트랜잭션에서 해당 user의 행을 삭제하고, 만료 sweeper `document_store::sweep_expired`가 `expires_at` 지난 행을 삭제하며(만료 행은 조회도 차단), 사용자 삭제는 FK cascade다. 동일 사용자의 같은 hash 재업로드는 기존 행을 반환하고 다른 사용자에게 영향이 없다.
-- **[미결정]** sweeper의 주기 실행(worker 연결), 계정 삭제 완료 검증 연계(#256), 업로드 byte 상한 수치(#178).
+- **[미결정]** sweeper의 주기 실행(worker 연결), 계정 삭제 완료 검증 연계(#256), 업로드 byte 상한 기본값 반영(2026-12-01 결정: `UNFOLDING_DOCUMENT_MAX_BYTES` = 26214400, 코드는 별도 이슈).

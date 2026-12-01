@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::watch;
+use unfolding_adapters::account_deletion;
 use unfolding_adapters::db::PgPool;
 use unfolding_adapters::jobs::{self, Claimed, Lease};
 
@@ -101,6 +102,12 @@ pub async fn run(
     while !*shutdown.borrow() {
         if let Err(error) = jobs::reap_expired(&pool).await {
             tracing::warn!(error = %error, "worker_reap_failed");
+        }
+        // Finish account deletions whose request failed midway (#256).
+        match account_deletion::sweep(&pool, 20).await {
+            Ok((_, 0)) => {}
+            Ok((_, failed)) => tracing::warn!(failed, "worker_account_deletion_retry_pending"),
+            Err(error) => tracing::warn!(error = %error, "worker_account_deletion_sweep_failed"),
         }
         match jobs::claim(&pool, &kinds, settings.lease).await {
             Ok(Some(job)) => run_one(&pool, &registry, &settings, job).await,

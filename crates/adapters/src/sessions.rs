@@ -110,12 +110,15 @@ pub async fn issue(pool: &PgPool, user_id: Uuid, policy: Policy) -> Result<Issue
 /// Unknown, expired, idle and revoked tokens all return `None`.
 pub async fn validate(pool: &PgPool, token: &str, policy: Policy) -> Result<Option<Active>, Error> {
     let row = sqlx::query!(
-        r#"UPDATE sessions SET last_seen_at = now()
-           WHERE token_hash = $1
-             AND revoked_at IS NULL
-             AND expires_at > now()
-             AND last_seen_at > now() - $2::float8 * interval '1 second'
-           RETURNING id, user_id"#,
+        r#"UPDATE sessions s SET last_seen_at = now()
+           FROM users u
+           WHERE s.token_hash = $1
+             AND u.id = s.user_id
+             AND u.deletion_started_at IS NULL
+             AND s.revoked_at IS NULL
+             AND s.expires_at > now()
+             AND s.last_seen_at > now() - $2::float8 * interval '1 second'
+           RETURNING s.id, s.user_id"#,
         &hash_token(token)[..],
         secs(policy.idle),
     )
@@ -133,12 +136,15 @@ pub async fn rotate(pool: &PgPool, token: &str, policy: Policy) -> Result<Option
     let fresh = random_token()?;
     let mut tx = pool.begin().await?;
     let revoked = sqlx::query_scalar!(
-        r#"UPDATE sessions SET revoked_at = now()
-           WHERE token_hash = $1
-             AND revoked_at IS NULL
-             AND expires_at > now()
-             AND last_seen_at > now() - $2::float8 * interval '1 second'
-           RETURNING user_id"#,
+        r#"UPDATE sessions s SET revoked_at = now()
+           FROM users u
+           WHERE s.token_hash = $1
+             AND u.id = s.user_id
+             AND u.deletion_started_at IS NULL
+             AND s.revoked_at IS NULL
+             AND s.expires_at > now()
+             AND s.last_seen_at > now() - $2::float8 * interval '1 second'
+           RETURNING s.user_id"#,
         &hash_token(token)[..],
         secs(policy.idle),
     )

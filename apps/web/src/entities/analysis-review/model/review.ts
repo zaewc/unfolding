@@ -106,7 +106,10 @@ function latestDecisions(byId: ReadonlyMap<string, Candidate>, overrides: readon
       continue;
     }
     latest.set(track(o), o);
-    unresolved.delete(o.targetId);
+    // Only a newer state decision settles an orphaned merge; a rename does not.
+    if (o.kind !== "rename") {
+      unresolved.delete(o.targetId);
+    }
   }
   const merges = new Map<string, string>();
   for (const o of latest.values()) {

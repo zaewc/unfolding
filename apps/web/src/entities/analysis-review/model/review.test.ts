@@ -149,3 +149,13 @@ test("merging into an item that already folds into a hidden survivor is rejected
   const next: Override = { kind: "merge", targetId: "f-admin", seenName: "Admin", intoId: "f-pay" };
   assert.equal(validateOverride(first, existing, next), "merge-into-excluded");
 });
+
+test("a rename after an orphaned merge keeps the recheck warning", () => {
+  const result = applyOverrides(second, [
+    { kind: "merge", targetId: "f-admin", seenName: "Admin", intoId: "f-legacy" },
+    { kind: "rename", targetId: "f-admin", seenName: "Admin", name: "운영 도구" },
+  ]);
+  const admin = pick(result, "f-admin");
+  assert.equal(admin.displayName, "운영 도구");
+  assert.ok(admin.recheck.some((r) => r.includes("병합 대상을 찾지 못했습니다")));
+});

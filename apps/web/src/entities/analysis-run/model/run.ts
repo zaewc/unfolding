@@ -96,8 +96,11 @@ function stagesFor(current: StageId | undefined, at: "current" | "failed" | "sto
   const index = current ? ANALYSIS_STAGES.findIndex((stage) => stage.id === current) : -1;
   return ANALYSIS_STAGES.map((stage, i) => {
     let status: StageStatus = "pending";
-    if (at === "all-done" || i < index) status = "done";
-    else if (i === index && at !== "none" && at !== "all-done") status = at;
+    if (at === "all-done" || i < index) {
+      status = "done";
+    } else if (i === index && at !== "none") {
+      status = at;
+    }
     return { id: stage.id, label: stage.label, status };
   });
 }
@@ -106,11 +109,17 @@ export function describeRun(run: AnalysisRun): RunView {
   const facts = [`branch ${run.branch}`, `commit ${run.targetSha.slice(0, 12)} 기준으로 고정`];
   switch (run.kind) {
     case "queued":
-      if (run.position !== undefined) facts.push(`대기 순서 ${run.position}번째`);
-      if (run.resumesAt) facts.push(`재개 가능 시각 ${run.resumesAt}`);
+      if (run.position !== undefined) {
+        facts.push(`대기 순서 ${run.position}번째`);
+      }
+      if (run.resumesAt) {
+        facts.push(`재개 가능 시각 ${run.resumesAt}`);
+      }
       return { title: "시작 대기", body: WAIT_COPY[run.wait], facts, tone: "status", busy: true, stages: stagesFor(undefined, "none"), actions: ["cancel"] };
     case "running":
-      if (run.files) facts.push(`처리한 파일 ${run.files.done} / ${run.files.total}`);
+      if (run.files) {
+        facts.push(`처리한 파일 ${run.files.done} / ${run.files.total}`);
+      }
       return {
         title: `분석 중: ${ANALYSIS_STAGES.find((s) => s.id === run.stage)?.label}`,
         body: "완료 예상 시간은 근거가 없어 표시하지 않습니다. 표시된 단계는 마지막으로 확인한 작업 상태입니다.",

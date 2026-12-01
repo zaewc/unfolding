@@ -22,7 +22,9 @@ test("every run state and every transition target has a description", () => {
   const kinds = new Set(SAMPLES.map((run) => run.kind));
   for (const kind of Object.keys(RUN_TRANSITIONS) as RunKind[]) {
     assert.ok(kinds.has(kind), `no sample for ${kind}`);
-    for (const next of RUN_TRANSITIONS[kind]) assert.ok(kinds.has(next));
+    for (const next of RUN_TRANSITIONS[kind]) {
+      assert.ok(kinds.has(next));
+    }
   }
   for (const run of SAMPLES) {
     const view = describeRun(run);

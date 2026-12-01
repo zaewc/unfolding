@@ -46,7 +46,13 @@ export function AnalysisProgress({ screen, retry, onAction }: {
         )}
         {screen.kind === "error" && (
           <button className="button" disabled={pending} onClick={() => {
-            startTransition(() => (retry ? retry() : router.refresh()));
+            startTransition(() => {
+              if (retry) {
+                retry();
+              } else {
+                router.refresh();
+              }
+            });
           }}>
             {pending ? "다시 확인하는 중" : "다시 시도"}
           </button>
@@ -89,11 +95,17 @@ function ActionControl({ action, projectId, onAction }: {
 }) {
   const id = encodeURIComponent(projectId);
   // The review screen is a separate route (#46); offer it only once that route exists.
-  if (action === "open-review") return null;
-  if (action === "open-overview") return <Link className="button primary" href={`/projects/${id}`}>{ACTION_LABEL[action]}</Link>;
+  if (action === "open-review") {
+    return null;
+  }
+  if (action === "open-overview") {
+    return <Link className="button primary" href={`/projects/${id}`}>{ACTION_LABEL[action]}</Link>;
+  }
   // Commands need a connected job API; without a handler the control is not offered at all.
-  if (!onAction) return null;
-  return <button className="button" onClick={() => onAction(action)}>{ACTION_LABEL[action]}</button>;
+  if (!onAction) {
+    return null;
+  }
+  return <button className="button" onClick={() => { onAction(action); }}>{ACTION_LABEL[action]}</button>;
 }
 
 export function AnalysisLoading() {

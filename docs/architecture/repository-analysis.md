@@ -47,6 +47,14 @@ AI가 선택 이유를 단정하면 ADR/주석 등 명시 근거를 요구하며
 graph hash·prompt/model 버전을 포함한다. 결과 캐시 hit와 공급자 prompt cache hit를 구분한다.
 캐시에도 원본과 같은 보관·접근·삭제 정책을 적용한다.
 
+**[확인]** 2026-12-01 #42 [파일 요약 코드](../../crates/domain/src/analysis/interpretation/summary.rs):
+캐시 키는 project·접근 권한 generation·blob SHA·경로·마스킹 청크의 SHA-256·요약 버전(지시문+출력 형식)·모델·thinking 여부다.
+마스킹된 소스 파일만 묶어 보내며, 묶음 한도보다 큰 파일은 줄 경계 우선으로 나눠 청크마다 요약한다.
+한 실행의 묶음 수를 제한하고, 쓸 수 없는 응답은 그 묶음만 실패로 남긴다. job 전체의 시간·비용 한도는 아직 없다.
+[Postgres 캐시](../../crates/adapters/src/ai/summary_cache.rs)는 요약을 암호화해 저장하며, 재분석 적중률은 합성 파일과 mock 모델을 쓰는 [CI 테스트](../../crates/adapters/tests/summary_cache.rs)로만 확인한다.
+폐기된 마스터 키의 행은 미스로 보고 다시 요약해 덮어쓰며, 그 밖에 열 수 없는 행은 오류다.
+분석 job 연결·project FK(#285)·보관 기한은 아직 없다.
+
 ## 증분 처리
 
 **[제안]** 이벤트 서명·delivery 중복 검사 → 선택 ref 확인 → GitHub의 현재 head 조회 →

@@ -3,6 +3,7 @@
 //! echo the request, never leaves this module.
 
 pub mod ledger;
+pub mod summary_cache;
 
 use std::fmt;
 

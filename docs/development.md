@@ -363,3 +363,28 @@ GUI 도구(VS Code의 커밋 버튼 등)에서 `pnpm`·`cargo`를 못 찾으면 
 묘비는 불투명 id와 `deleted_at`만 갖는다. 트리거가 같은 id의 사용자 재생성과 그 계정 소유 job의 새 등록을 막는다. `jobs.owner_id`는 FK 없이 둔 소유자 열이다.
 **[제안]** `ai_usage` 행은 삭제하지 않고 유지한다: 계정 열이 불투명 id 문자열이고 사용자 행을 참조하지 않으며 개인정보가 없다(모델·토큰·비용 수치뿐). 연결고리는 묘비의 같은 id뿐이다.
 **[미결정]** 사용량·감사 행의 보관 기간과 만료 후 삭제는 2026-12-01 소유자가 법률 검토 이후로 보류했다(MVP 영향 없음, 기간을 임의로 정하지 않았다). 백업 복원, 제공자 측 삭제, 저장소·스냅샷·레슨 데이터, UI는 이 슬라이스 밖이다.
+
+## 문서 파싱 job — #291
+
+**[확인]** 2026-12-01 저장된 문서를 백그라운드로 파싱하고 결과를 저장한다(AI 호출·마스킹·OCR·UI 없음).
+- **설정(기본값 없음, 소유자 결정 #178)**: `UNFOLDING_PARSE_MAX_PAGES`, `UNFOLDING_PARSE_MAX_DECOMPRESSED_BYTES`, `UNFOLDING_PARSE_TIMEOUT_MS`, `UNFOLDING_PARSE_MAX_OBJECTS`, `UNFOLDING_PARSE_COVERAGE_THRESHOLD`(쪽당 최소 비공백 글자, `min_page_chars`). 마스킹 미리보기(#292)와 같은 한 세트를 `preview::PreviewConfig::from_lookup` 한 곳에서 읽는다. 전부 양의 정수여야 하고 하나도 없으면 기능이 꺼진다(라우트 미마운트, 워커가 핸들러 미등록). 일부만 있거나 값이 잘못되면 값을 출력하지 않고 변수 이름만 밝히며 기동을 거부한다.
+- **job**: 종류 `parse_document`, `owner_id` 설정(계정 삭제가 취소·삭제), 중복 키 = 사용자·문서 id·sha256·파서 버전·한도 버전, payload는 `user_id`·`document_id`만 담는다. 핸들러는 시작할 때 저장·분석 동의를 Gate로 확인하고, 복호화·파싱 뒤 게시 직전에 같은 사용자 행 잠금 트랜잭션에서 동의·job fence(취소 요청 포함)·문서 존재를 다시 확인한다. 하나라도 어긋나면 아무것도 쓰지 않는다(동의 철회는 `consent_withdrawn`으로 재시도 없이 실패, 낡은 fence는 조용히 종료). 파서의 거부(`rejected_*`, `unsupported_scanned`, `parse_failed`)는 job 실패가 아니라 문서의 파싱 상태로 저장한다.
+- **저장**: 테이블 `document_parses`(마이그레이션 `20261201153000`). 문서당 한 행(재파싱은 교체), FK `document_versions`·`users` 모두 `ON DELETE CASCADE`. 열은 상태·파서 버전·쪽 수·쪽별 글자 수(`coverage_pages`/`coverage_chars`)·누락 쪽·경고 코드·한도 종류와, 암호화된 쪽 텍스트(`key_id`·`wrapped_key`·`ciphertext`, 컨텍스트 = 사용자 id + 문서 id)다. 평문 텍스트 열은 없다. 문서 만료·저장 동의 철회·계정 삭제는 cascade로, 분석 동의 철회는 `consent_store`의 훅이 같은 트랜잭션에서 파싱 행과 끝난 `parse_document` job을 삭제하고 진행 중 job에 취소를 요청한다(이후 다시 동의하면 새로 파싱할 수 있다).
+- **엔드포인트**: `POST /documents/{id}/parse`(세션 쿠키·Origin 검사, 사용자는 쿠키로만 정함) → `202 {"state":"accepted"}`, 저장·분석 동의가 없으면 `403 consent_required`, 다른 사용자의 문서나 잘못된 id는 `404`. 업로드 라우트와 같은 조건에 위 설정이 모두 있을 때만 마운트한다. `GET /documents/{id}`는 `parse`(상태·쪽 수·쪽별 글자 수·누락 쪽·경고 코드·한도·시각, 없으면 `null`)를 함께 돌려주며 텍스트는 절대 포함하지 않는다.
+- **로그**: 로그에는 job id·종류·안정 코드만 남고 문서 텍스트·해시·사용자 id는 남지 않는다. 복호화된 쪽(`StoredPage`)의 `Debug`는 텍스트를 가린다.
+
+## 패닉 로그에 입력 조각 남기지 않기 — #290
+
+**[확인]** 2026-12-01 `unfolding-app`은 시작 시(tracing 초기화 직후, API·워커 공통) 프로세스 전역 패닉 훅(`crates/app/src/panic_hook.rs`)을 설치한다. 훅은 안정 코드 `panic_caught`, 스레드 이름, `file`·`line`만 JSON 로그(`error`)로 남기고 패닉 메시지·페이로드는 읽지도 출력하지도 않는다. 기본 훅을 대체하므로 백트레이스도 출력하지 않는다: `RUST_BACKTRACE=1`로 테스트를 돌려 stderr에 아무것도 나오지 않음을 확인했다.
+PDF 파서의 `catch_unwind`는 페이로드를 `_`로 버리고 안정 실패 `ParserFailed`만 돌려준다(포맷·downcast 없음). 테스트: `crates/app/tests/panic_hook.rs`(`&str`·`String` 페이로드의 sentinel이 로그에 없고 코드·위치는 있음), `pdf_parser`의 `string_payload_panic_leaves_no_sentinel`.
+**[확인]** 한계: 훅은 `unfolding-app` 프로세스에만 적용된다. 이 설치 전(설정 로드 실패 등)의 패닉은 기본 훅이 메시지를 stderr에 쓴다. 로그 수준이 `error`를 막으면(`off`) 위치도 남지 않는다. 라이브러리 테스트 바이너리는 기본 훅을 쓴다. `panic=abort/unwind` 설정은 바꾸지 않았다.
+
+## 문서 마스킹 미리보기 — #292
+
+> **[확인]** 2026-12-01 구현 기준. `POST /documents/{id}/preview`(JSON 본문 `{"identifiers":["<이름>","<주소>"]}`)는 로그인한 소유자의 저장 문서를 복호화해 기존 parser(#276)로 파싱하고 `minimal_text` 후 `mask`를 적용한 결과를 돌려준다. 외부 전송 동의를 읽거나 암시하지 않으며 어떤 provider에도 아무것도 보내지 않는다.
+
+- **계약**: 응답 `state`(`parsed`/`partial`, 실패는 `unsupported_scanned`·`rejected_encrypted`·`rejected_limit`(+`limit`)·`rejected_corrupt`·`parse_failed`이며 실패에는 본문 없음), `text`(마스킹된 최소 텍스트), `counts_by_kind`, `warnings`(kind와 범위만, 범위는 마스킹 전 최소 텍스트의 문자 오프셋), `confidence`, `missing_pages`. 항상 `Cache-Control: no-store`.
+- **인증/동의**: 세션 쿠키 사용자만. 다른 사용자 문서·없는 id는 `404`. 저장과 분석 동의가 모두 있어야 하며 아니면 `403 consent_required`.
+- **본인 식별자**: 본문 `identifiers`(이름, 주소; 최대 8개, 각 200자 이하, 알 수 없는 필드 거부 `400`)는 요청에서만 쓰고 URL·로그·저장소에 남기지 않는다. 쓰기 라우트처럼 `Origin`이 웹 origin과 같아야 한다(아니면 `403`).
+- **설정(기본값 없음)**: `UNFOLDING_PARSE_MAX_PAGES`, `UNFOLDING_PARSE_MAX_DECOMPRESSED_BYTES`, `UNFOLDING_PARSE_TIMEOUT_MS`, `UNFOLDING_PARSE_MAX_OBJECTS`, `UNFOLDING_PARSE_COVERAGE_THRESHOLD`(쪽당 최소 비공백 문자 수). 하나도 없으면 라우트를 마운트하지 않고(`404`), 일부만 있으면 시작을 거부한다. 문서 업로드 라우트가 켜진 경우에만 마운트된다. 출력 크기는 이 상한이 제한한다.
+- **하지 않는 것**: AI 호출, 파싱·마스킹 텍스트의 저장·캐시·로그, UI, 전송기. 마스킹은 완전 제거를 보장하지 않는다(잔여 위험 경고는 휴리스틱).

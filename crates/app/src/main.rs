@@ -18,6 +18,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ),
         )
         .try_init()?;
+    unfolding_app::panic_hook::install();
     match mode.as_deref() {
         None | Some("api") => serve_api(config).await,
         Some("worker") => run_worker(config).await,
@@ -57,17 +58,44 @@ async fn serve_api(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                     unfolding_adapters::credential_cipher::EnvelopeCipher::from_lookup(|name| {
                         std::env::var(name)
                     })?;
+                let cipher: std::sync::Arc<dyn unfolding_domain::credentials::CredentialCipher> =
+                    std::sync::Arc::new(cipher);
+                if let Some(parse) = unfolding_app::preview::PreviewConfig::from_env()? {
+                    tracing::info!("preview_route_enabled");
+                    extra = extra.merge(unfolding_app::preview::routes(
+                        unfolding_app::preview::PreviewState {
+                            pool: pool.clone(),
+                            policy: Default::default(),
+                            web_origin: config.web_origin.clone(),
+                            gate: Default::default(),
+                            cipher: cipher.clone(),
+                            config: parse,
+                        },
+                    ));
+                }
                 extra = extra.merge(unfolding_app::document::routes(
                     unfolding_app::document::DocumentState {
                         pool: pool.clone(),
                         policy: Default::default(),
                         web_origin: config.web_origin.clone(),
                         gate: Default::default(),
-                        cipher: std::sync::Arc::new(cipher),
+                        cipher,
                         max_bytes,
                         retention_days: config.document_retention_days,
                     },
                 ));
+                if let Some(settings) = unfolding_app::document_parse::ParseSettings::from_env()? {
+                    tracing::info!("document_parse_route_enabled");
+                    extra = extra.merge(unfolding_app::document_parse::routes(
+                        unfolding_app::document_parse::ParseState {
+                            pool: pool.clone(),
+                            policy: Default::default(),
+                            web_origin: config.web_origin.clone(),
+                            gate: Default::default(),
+                            settings,
+                        },
+                    ));
+                }
             }
             extra = extra.merge(unfolding_app::account::routes(
                 unfolding_app::account::DeletionState {
@@ -123,7 +151,23 @@ async fn run_worker(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         let _ = stop.send(true);
     });
     // Job kinds register here as their issues land (analysis, lessons, ...).
-    let registry = worker::Registry::default();
+    let mut registry = worker::Registry::default();
+    if let Some(settings) = unfolding_app::document_parse::ParseSettings::from_env()? {
+        tracing::info!("document_parse_job_enabled");
+        let cipher = unfolding_adapters::credential_cipher::EnvelopeCipher::from_lookup(|name| {
+            std::env::var(name)
+        })?;
+        unfolding_app::document_parse::register(
+            &mut registry,
+            unfolding_app::document_parse::ParseJob {
+                pool: pool.clone(),
+                cipher: std::sync::Arc::new(cipher),
+                gate: Default::default(),
+                settings,
+                parser: unfolding_adapters::pdf_parser::LopdfParser,
+            },
+        );
+    }
     worker::run(pool, registry, worker::Settings::default(), stopped).await;
     Ok(())
 }

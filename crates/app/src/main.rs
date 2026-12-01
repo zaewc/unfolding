@@ -49,6 +49,26 @@ async fn serve_api(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                     },
                 },
             ));
+            if let (true, Some(max_bytes)) =
+                (config.document_upload_enabled, config.document_max_bytes)
+            {
+                tracing::info!("document_routes_enabled");
+                let cipher =
+                    unfolding_adapters::credential_cipher::EnvelopeCipher::from_lookup(|name| {
+                        std::env::var(name)
+                    })?;
+                extra = extra.merge(unfolding_app::document::routes(
+                    unfolding_app::document::DocumentState {
+                        pool: pool.clone(),
+                        policy: Default::default(),
+                        web_origin: config.web_origin.clone(),
+                        gate: Default::default(),
+                        cipher: std::sync::Arc::new(cipher),
+                        max_bytes,
+                        retention_days: config.document_retention_days,
+                    },
+                ));
+            }
             extra = extra.merge(unfolding_app::auth::routes(AuthState {
                 pool: pool.clone(),
                 app: unfolding_adapters::github_oauth::OAuthApp::new(

@@ -30,7 +30,10 @@ fn unavailable(_: sqlx::Error) -> ConsentError {
     ConsentError::Unavailable
 }
 
-async fn load(conn: &mut sqlx::PgConnection, user: Uuid) -> Result<Snapshot, ConsentError> {
+pub(crate) async fn load(
+    conn: &mut sqlx::PgConnection,
+    user: Uuid,
+) -> Result<Snapshot, ConsentError> {
     let rows: Vec<(String, String, i32, i32, String)> = sqlx::query_as(
         "SELECT DISTINCT ON (item) item, action, consent_revision, notice_version, scope
          FROM consent_records WHERE user_id = $1 ORDER BY item, seq DESC",
@@ -63,7 +66,10 @@ async fn load(conn: &mut sqlx::PgConnection, user: Uuid) -> Result<Snapshot, Con
 }
 
 /// Locks the user row; fails when the user does not exist.
-async fn lock_user(conn: &mut sqlx::PgConnection, user: Uuid) -> Result<(), ConsentError> {
+pub(crate) async fn lock_user(
+    conn: &mut sqlx::PgConnection,
+    user: Uuid,
+) -> Result<(), ConsentError> {
     sqlx::query_scalar::<_, Uuid>("SELECT id FROM users WHERE id = $1 FOR UPDATE")
         .bind(user)
         .fetch_optional(&mut *conn)
@@ -152,6 +158,15 @@ impl ConsentStore for PgConsentStore {
             if let Some(state) = current.state(*dependent).filter(|s| s.granted) {
                 append(&mut tx, user, *dependent, "withdrawn", state).await?;
             }
+        }
+        if item == ConsentItem::Storage {
+            // Withdrawing storage consent deletes the stored bytes in the same
+            // transaction, so no document outlives the withdrawal (#257).
+            sqlx::query("DELETE FROM document_versions WHERE user_id = $1")
+                .bind(user)
+                .execute(&mut *tx)
+                .await
+                .map_err(unavailable)?;
         }
         let snapshot = load(&mut tx, user).await?;
         tx.commit().await.map_err(unavailable)?;

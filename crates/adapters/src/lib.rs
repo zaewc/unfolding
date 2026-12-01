@@ -1,5 +1,6 @@
 //! External integrations will implement domain ports in their respective issues.
 
+pub mod account_deletion;
 pub mod ai;
 pub mod commit_source;
 pub mod consent_store;

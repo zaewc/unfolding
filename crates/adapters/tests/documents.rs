@@ -161,3 +161,28 @@ async fn deleting_the_user_cascades(pool: PgPool) {
         .unwrap();
     assert_eq!(left, 0);
 }
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn account_deletion_removes_documents(pool: PgPool) {
+    let a = user(&pool, true).await;
+    let b = user(&pool, true).await;
+    for u in [a, b] {
+        store(&pool, &cipher(), Gate::default(), u, BYTES, 14)
+            .await
+            .unwrap();
+    }
+    assert!(
+        unfolding_adapters::account_deletion::begin(&pool, a)
+            .await
+            .unwrap()
+    );
+    unfolding_adapters::account_deletion::finish(&pool, a)
+        .await
+        .unwrap();
+    assert!(list(&pool, a).await.unwrap().is_empty());
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM document_versions")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 1);
+}

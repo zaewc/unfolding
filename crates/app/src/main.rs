@@ -69,6 +69,13 @@ async fn serve_api(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                     },
                 ));
             }
+            extra = extra.merge(unfolding_app::account::routes(
+                unfolding_app::account::DeletionState {
+                    pool: pool.clone(),
+                    policy: Default::default(),
+                    web_origin: config.web_origin.clone(),
+                },
+            ));
             extra = extra.merge(unfolding_app::auth::routes(AuthState {
                 pool: pool.clone(),
                 app: unfolding_adapters::github_oauth::OAuthApp::new(

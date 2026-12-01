@@ -80,7 +80,7 @@ fn set_cookie(name: &str, value: &str, max_age: u64, path: &str, secure: bool) -
     .expect("cookie values are base64url or empty")
 }
 
-fn clear_cookie(name: &str, path: &str, secure: bool) -> HeaderValue {
+pub(crate) fn clear_cookie(name: &str, path: &str, secure: bool) -> HeaderValue {
     set_cookie(name, "", 0, path, secure)
 }
 

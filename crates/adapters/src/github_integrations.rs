@@ -67,7 +67,10 @@ pub async fn verify_integration(
 ) -> Result<bool, sqlx::Error> {
     let done = sqlx::query(
         "UPDATE github_integrations SET status = 'active', verified_at = now()
-         WHERE id = $1 AND user_id = $2 AND status = 'pending'",
+         WHERE id = $1 AND user_id = $2 AND status = 'pending'
+           AND EXISTS (SELECT 1 FROM github_installations i
+                       WHERE i.id = github_integrations.installation_id
+                         AND i.status IN ('pending', 'active'))",
     )
     .bind(id)
     .bind(user_id)

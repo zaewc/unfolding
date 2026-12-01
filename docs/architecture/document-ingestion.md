@@ -210,3 +210,14 @@ URL은 후보 텍스트로만 저장하고 서버가 자동 fetch하지 않는�
 **[추론]** 위 필드 규칙·판정 보존·fixture 계획은 #180 수락 기준(모호 역할·수치·기간·URL·주입 및 사용자 판정 보존)을 문서 수준에서 대응한다.
 **[미결정]** 필드별 품질 수락치와 토큰/문자 상한은 #77 평가 결과와 #178 승인 후 정한다.
 **NOT RUN**: 모델 호출·추출 품질·fixture 실행은 수행하지 않았다.
+
+## 업로드 intake 구현 (#257)
+
+**[확인]** 2026-12-01 코드 기준. 파서·OCR·AI 호출·UI는 없다. 위 상태표 중 `rejected_type`·`rejected_limit`·`stored`만 구현했고 거절된 문서는 저장하지 않는다.
+
+- **[확인]** `POST /documents?extension=pdf` (raw body, `Content-Type: application/pdf`; 세션 쿠키·Origin 검사, user id는 요청에서 받지 않음). multipart 대신 raw body를 써서 새 의존성이 없다. 파일명은 받지도 저장하지도 않는다. `GET /documents`, `GET /documents/{id}`는 소유자 메타데이터만 반환한다(타인 id는 404).
+- **[확인]** 검증 순서: 세션·Origin → 확장자/MIME → 상한+1 byte까지만 읽는 byte 상한 → `%PDF-` magic → 동의 게이트(`Gate`로 `storage` 현재 부여 여부, user row lock 안에서 재확인). 코드: `rejected_type`(415), `rejected_limit`(413), `consent_required`(403).
+- **[확인]** 설정: `UNFOLDING_DOCUMENT_UPLOAD_ENABLED`(기본 false), `UNFOLDING_DOCUMENT_MAX_BYTES`(기본값 없음; 미설정이면 라우트 미탑재), `UNFOLDING_DOCUMENT_RETENTION_DAYS`(기본 14, #101 결정: 미검토 14일·장기 보관 MVP 제외). 암호화 키는 기존 `UNFOLDING_CREDENTIAL_KEYS`/`UNFOLDING_CREDENTIAL_PRIMARY_KEY_ID` 재사용.
+- **[확인]** 저장: `document_versions.ciphertext`(bytea)에 credential과 같은 AES-256-GCM envelope 암호화 결과만 저장한다. cipher context는 `user id + sha256`. **[추론]** bytea는 행당 TOAST로 DB·백업이 문서 크기만큼 커지므로 상한(#178 미결정)이 정해지기 전에는 작은 값으로 시작하고, 상한이 크면 객체 저장소로 옮긴다.
+- **[확인]** 삭제: 동의 철회(`storage`)는 같은 트랜잭션에서 해당 user의 행을 삭제하고, 만료 sweeper `document_store::sweep_expired`가 `expires_at` 지난 행을 삭제하며(만료 행은 조회도 차단), 사용자 삭제는 FK cascade다. 동일 사용자의 같은 hash 재업로드는 기존 행을 반환하고 다른 사용자에게 영향이 없다.
+- **[미결정]** sweeper의 주기 실행(worker 연결), 계정 삭제 완료 검증 연계(#256), 업로드 byte 상한 수치(#178).

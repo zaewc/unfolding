@@ -7,6 +7,7 @@ pub mod consent_store;
 pub mod credential_cipher;
 pub mod credential_store;
 pub mod db;
+pub mod document_store;
 pub mod github_installation_token;
 pub mod github_oauth;
 pub mod identities;

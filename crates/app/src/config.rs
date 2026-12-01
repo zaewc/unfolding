@@ -16,6 +16,12 @@ pub struct Config {
     /// Opens consent for external AI transfer (C3/C4). Default off; stays off
     /// until the written provider source (#99) and legal review are recorded.
     pub external_ai_transfer_enabled: bool,
+    /// Document upload intake (#257). Off by default and also off while
+    /// `document_max_bytes` is unset: there is deliberately no default cap.
+    pub document_upload_enabled: bool,
+    pub document_max_bytes: Option<u64>,
+    /// Unreviewed documents are deleted after this many days (#101 decision: 14).
+    pub document_retention_days: i32,
 }
 
 #[derive(Debug)]
@@ -112,6 +118,33 @@ impl Config {
                     );
                 }
             },
+            document_upload_enabled: match value(
+                &lookup,
+                "UNFOLDING_DOCUMENT_UPLOAD_ENABLED",
+                "false",
+            )?
+            .as_str()
+            {
+                "true" => true,
+                "false" => false,
+                _ => return Err("UNFOLDING_DOCUMENT_UPLOAD_ENABLED must be true or false".into()),
+            },
+            document_max_bytes: match lookup("UNFOLDING_DOCUMENT_MAX_BYTES") {
+                Ok(v) if v.is_empty() => None,
+                Ok(v) => Some(
+                    v.parse::<u64>()
+                        .ok()
+                        .filter(|n| *n > 0)
+                        .ok_or("UNFOLDING_DOCUMENT_MAX_BYTES must be a positive integer")?,
+                ),
+                Err(VarError::NotPresent) => None,
+                Err(_) => return Err("UNFOLDING_DOCUMENT_MAX_BYTES must be valid Unicode".into()),
+            },
+            document_retention_days: value(&lookup, "UNFOLDING_DOCUMENT_RETENTION_DAYS", "14")?
+                .parse::<i32>()
+                .ok()
+                .filter(|n| (1..=365).contains(n))
+                .ok_or("UNFOLDING_DOCUMENT_RETENTION_DAYS must be 1 to 365")?,
         })
     }
 }
@@ -273,6 +306,29 @@ mod tests {
         for bad in ["1", "yes", "TRUE", ""] {
             let pairs = [("UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED", bad)];
             assert!(Config::from_lookup(env(&pairs)).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn document_intake_is_off_without_cap_and_retention_defaults_to_14_days() {
+        let off = Config::from_lookup(env(&[])).unwrap();
+        assert!(!off.document_upload_enabled && off.document_max_bytes.is_none());
+        assert_eq!(off.document_retention_days, 14);
+        let pairs = [
+            ("UNFOLDING_DOCUMENT_UPLOAD_ENABLED", "true"),
+            ("UNFOLDING_DOCUMENT_MAX_BYTES", "1048576"),
+        ];
+        let on = Config::from_lookup(env(&pairs)).unwrap();
+        assert!(on.document_upload_enabled);
+        assert_eq!(on.document_max_bytes, Some(1_048_576));
+        for (k, v) in [
+            ("UNFOLDING_DOCUMENT_MAX_BYTES", "0"),
+            ("UNFOLDING_DOCUMENT_MAX_BYTES", "big"),
+            ("UNFOLDING_DOCUMENT_RETENTION_DAYS", "0"),
+            ("UNFOLDING_DOCUMENT_UPLOAD_ENABLED", "yes"),
+        ] {
+            let error = Config::from_lookup(env(&[(k, v)])).unwrap_err();
+            assert!(error.contains(k), "{error}");
         }
     }
 

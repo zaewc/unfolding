@@ -159,3 +159,63 @@ fn backoff_doubles_and_caps() {
     assert_eq!(worker::backoff(&s, 10), Duration::from_secs(60));
     assert_eq!(worker::backoff(&s, 0), Duration::from_secs(5));
 }
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn worker_sweeps_expired_documents_and_keeps_fresh_ones(pool: PgPool) {
+    use unfolding_adapters::consent_store::PgConsentStore;
+    use unfolding_adapters::credential_cipher::EnvelopeCipher;
+    use unfolding_adapters::document_store::store;
+    use unfolding_domain::consent::{ConsentItem::Storage, ConsentStore, Gate};
+
+    let user: sqlx::types::Uuid =
+        sqlx::query_scalar("INSERT INTO users DEFAULT VALUES RETURNING id")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    PgConsentStore::new(pool.clone())
+        .grant(user, Storage, "kr.v1", 1)
+        .await
+        .unwrap();
+    let cipher = EnvelopeCipher::new("k1", vec![("k1".to_owned(), [7; 32])]).unwrap();
+    let old = store(&pool, &cipher, Gate::default(), user, b"%PDF-1.7 old", 14)
+        .await
+        .unwrap();
+    store(&pool, &cipher, Gate::default(), user, b"%PDF-1.7 new", 14)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE document_versions SET expires_at = now() - interval '1 second' WHERE id = $1",
+    )
+    .bind(old.id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let (stop, shutdown) = watch::channel(false);
+    let handle = tokio::spawn(worker::run(
+        pool.clone(),
+        Registry::default(),
+        fast(),
+        shutdown,
+    ));
+    let mut left = 2i64;
+    for _ in 0..250 {
+        left = sqlx::query_scalar("SELECT count(*) FROM document_versions")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        if left == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    stop.send(true).unwrap();
+    handle.await.unwrap();
+    assert_eq!(left, 1);
+    let old_left: i64 = sqlx::query_scalar("SELECT count(*) FROM document_versions WHERE id = $1")
+        .bind(old.id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(old_left, 0);
+}

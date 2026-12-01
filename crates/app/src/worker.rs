@@ -14,6 +14,7 @@ use std::time::Duration;
 use tokio::sync::watch;
 use unfolding_adapters::account_deletion;
 use unfolding_adapters::db::PgPool;
+use unfolding_adapters::document_store;
 use unfolding_adapters::jobs::{self, Claimed, Lease};
 
 /// A handler failure: a short stable code and whether a retry can help.
@@ -108,6 +109,15 @@ pub async fn run(
             Ok((_, 0)) => {}
             Ok((_, failed)) => tracing::warn!(failed, "worker_account_deletion_retry_pending"),
             Err(error) => tracing::warn!(error = %error, "worker_account_deletion_sweep_failed"),
+        }
+        // Delete unreviewed documents past their retention (#257). Always on: with
+        // upload disabled it deletes nothing new but lets leftovers expire. Logs a
+        // stable code only, never document, hash or user identifiers.
+        if document_store::sweep_expired(&pool).await.is_err() {
+            tracing::warn!(
+                code = "document_sweep_failed",
+                "worker_document_sweep_failed"
+            );
         }
         match jobs::claim(&pool, &kinds, settings.lease).await {
             Ok(Some(job)) => run_one(&pool, &registry, &settings, job).await,

@@ -364,12 +364,18 @@ GUI 도구(VS Code의 커밋 버튼 등)에서 `pnpm`·`cargo`를 못 찾으면 
 **[제안]** `ai_usage` 행은 삭제하지 않고 유지한다: 계정 열이 불투명 id 문자열이고 사용자 행을 참조하지 않으며 개인정보가 없다(모델·토큰·비용 수치뿐). 연결고리는 묘비의 같은 id뿐이다.
 **[미결정]** 사용량·감사 행의 보관 기간과 만료 후 삭제는 2026-12-01 소유자가 법률 검토 이후로 보류했다(MVP 영향 없음, 기간을 임의로 정하지 않았다). 백업 복원, 제공자 측 삭제, 저장소·스냅샷·레슨 데이터, UI는 이 슬라이스 밖이다.
 
+## 패닉 로그에 입력 조각 남기지 않기 — #290
+
+**[확인]** 2026-12-01 `unfolding-app`은 시작 시(tracing 초기화 직후, API·워커 공통) 프로세스 전역 패닉 훅(`crates/app/src/panic_hook.rs`)을 설치한다. 훅은 안정 코드 `panic_caught`, 스레드 이름, `file`·`line`만 JSON 로그(`error`)로 남기고 패닉 메시지·페이로드는 읽지도 출력하지도 않는다. 기본 훅을 대체하므로 백트레이스도 출력하지 않는다: `RUST_BACKTRACE=1`로 테스트를 돌려 stderr에 아무것도 나오지 않음을 확인했다.
+PDF 파서의 `catch_unwind`는 페이로드를 `_`로 버리고 안정 실패 `ParserFailed`만 돌려준다(포맷·downcast 없음). 테스트: `crates/app/tests/panic_hook.rs`(`&str`·`String` 페이로드의 sentinel이 로그에 없고 코드·위치는 있음), `pdf_parser`의 `string_payload_panic_leaves_no_sentinel`.
+**[확인]** 한계: 훅은 `unfolding-app` 프로세스에만 적용된다. 이 설치 전(설정 로드 실패 등)의 패닉은 기본 훅이 메시지를 stderr에 쓴다. 로그 수준이 `error`를 막으면(`off`) 위치도 남지 않는다. 라이브러리 테스트 바이너리는 기본 훅을 쓴다. `panic=abort/unwind` 설정은 바꾸지 않았다.
+
 ## 문서 마스킹 미리보기 — #292
 
-> **[확인]** 2026-12-01 구현 기준. `GET /documents/{id}/preview?identifier=<이름>&identifier=<주소>`는 로그인한 소유자의 저장 문서를 복호화해 기존 parser(#276)로 파싱하고 `minimal_text` 후 `mask`를 적용한 결과를 돌려준다. 외부 전송 동의를 읽거나 암시하지 않으며 어떤 provider에도 아무것도 보내지 않는다.
+> **[확인]** 2026-12-01 구현 기준. `POST /documents/{id}/preview`(JSON 본문 `{"identifiers":["<이름>","<주소>"]}`)는 로그인한 소유자의 저장 문서를 복호화해 기존 parser(#276)로 파싱하고 `minimal_text` 후 `mask`를 적용한 결과를 돌려준다. 외부 전송 동의를 읽거나 암시하지 않으며 어떤 provider에도 아무것도 보내지 않는다.
 
 - **계약**: 응답 `state`(`parsed`/`partial`, 실패는 `unsupported_scanned`·`rejected_encrypted`·`rejected_limit`(+`limit`)·`rejected_corrupt`·`parse_failed`이며 실패에는 본문 없음), `text`(마스킹된 최소 텍스트), `counts_by_kind`, `warnings`(kind와 범위만, 범위는 마스킹 전 최소 텍스트의 문자 오프셋), `confidence`, `missing_pages`. 항상 `Cache-Control: no-store`.
 - **인증/동의**: 세션 쿠키 사용자만. 다른 사용자 문서·없는 id는 `404`. 저장과 분석 동의가 모두 있어야 하며 아니면 `403 consent_required`.
-- **본인 식별자**: `identifier` 쿼리 값(이름, 주소)은 요청에서만 쓰고 저장하지 않는다. 쿼리 문자열은 로그에 남기지 않는다(라우트 패턴만 기록).
+- **본인 식별자**: 본문 `identifiers`(이름, 주소; 최대 8개, 각 200자 이하, 알 수 없는 필드 거부 `400`)는 요청에서만 쓰고 URL·로그·저장소에 남기지 않는다. 쓰기 라우트처럼 `Origin`이 웹 origin과 같아야 한다(아니면 `403`).
 - **설정(기본값 없음)**: `UNFOLDING_PARSE_MAX_PAGES`, `UNFOLDING_PARSE_MAX_DECOMPRESSED_BYTES`, `UNFOLDING_PARSE_TIMEOUT_MS`, `UNFOLDING_PARSE_MAX_OBJECTS`, `UNFOLDING_PARSE_COVERAGE_THRESHOLD`(쪽당 최소 비공백 문자 수). 하나도 없으면 라우트를 마운트하지 않고(`404`), 일부만 있으면 시작을 거부한다. 문서 업로드 라우트가 켜진 경우에만 마운트된다. 출력 크기는 이 상한이 제한한다.
 - **하지 않는 것**: AI 호출, 파싱·마스킹 텍스트의 저장·캐시·로그, UI, 전송기. 마스킹은 완전 제거를 보장하지 않는다(잔여 위험 경고는 휴리스틱).

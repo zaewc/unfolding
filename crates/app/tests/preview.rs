@@ -37,6 +37,7 @@ fn app(pool: &PgPool) -> axum::Router {
     router_with(routes(PreviewState {
         pool: pool.clone(),
         policy: Policy::default(),
+        web_origin: WEB.into(),
         gate: Default::default(),
         cipher: cipher(),
         config: config(),
@@ -168,18 +169,37 @@ async fn stored(pool: &PgPool, owner: sqlx::types::Uuid, bytes: &[u8]) -> String
     .to_string()
 }
 
+const WEB: &str = "http://127.0.0.1:3000";
+
+/// POST with the web origin and no identifiers.
 async fn get(
     app: &axum::Router,
     uri: &str,
     cookie: Option<&str>,
 ) -> (StatusCode, axum::http::HeaderMap, Value) {
-    let mut request = Request::builder().method("GET").uri(uri);
+    send(app, uri, cookie, Some(WEB), "{}").await
+}
+
+async fn send(
+    app: &axum::Router,
+    uri: &str,
+    cookie: Option<&str>,
+    origin: Option<&str>,
+    body: &str,
+) -> (StatusCode, axum::http::HeaderMap, Value) {
+    let mut request = Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header(header::CONTENT_TYPE, "application/json");
     if let Some(v) = cookie {
         request = request.header(header::COOKIE, v);
     }
+    if let Some(v) = origin {
+        request = request.header(header::ORIGIN, v);
+    }
     let response = app
         .clone()
-        .oneshot(request.body(Body::empty()).unwrap())
+        .oneshot(request.body(Body::from(body.to_owned())).unwrap())
         .await
         .unwrap();
     let (status, headers) = (response.status(), response.headers().clone());
@@ -236,8 +256,15 @@ async fn preview_masks_counts_warns_and_is_not_logged(pool: PgPool) {
     let doc = stored(&pool, owner, &resume_pdf()).await;
     let app = app(&pool);
 
-    let uri = format!("/documents/{doc}/preview?identifier=Zyxwv%20Qrstu&identifier=x");
-    let (status, headers, body) = get(&app, &uri, Some(&cookie)).await;
+    let uri = format!("/documents/{doc}/preview");
+    let (status, headers, body) = send(
+        &app,
+        &uri,
+        Some(&cookie),
+        Some(WEB),
+        r#"{"identifiers":["Zyxwv Qrstu","x"]}"#,
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(headers[header::CACHE_CONTROL], "no-store");
     assert_eq!(body["state"], "parsed");
@@ -273,6 +300,36 @@ async fn preview_masks_counts_warns_and_is_not_logged(pool: PgPool) {
     // Without identifiers the sentinel is not masked: they only come from the request.
     let (_, _, plain) = get(&app, &format!("/documents/{doc}/preview"), Some(&cookie)).await;
     assert!(plain["text"].as_str().unwrap().contains(SENTINEL_NAME));
+
+    // Request validation: origin, unknown fields, bounds, malformed JSON.
+    let s = |origin, body: &str| {
+        let (app, uri, cookie) = (app.clone(), uri.clone(), cookie.clone());
+        let body = body.to_owned();
+        async move { send(&app, &uri, Some(&cookie), origin, &body).await.0 }
+    };
+    assert_eq!(s(None, "{}").await, StatusCode::FORBIDDEN);
+    assert_eq!(
+        s(Some("http://evil.example"), "{}").await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        s(Some(WEB), r#"{"identifiers":[],"x":1}"#).await,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(s(Some(WEB), "not json").await, StatusCode::BAD_REQUEST);
+    assert_eq!(s(Some(WEB), "").await, StatusCode::BAD_REQUEST);
+    let many = format!(r#"{{"identifiers":[{}]}}"#, ["\"abcd\""; 9].join(","));
+    assert_eq!(s(Some(WEB), &many).await, StatusCode::BAD_REQUEST);
+    let long = format!(r#"{{"identifiers":["{}"]}}"#, "a".repeat(201));
+    assert_eq!(s(Some(WEB), &long).await, StatusCode::BAD_REQUEST);
+    // The URL never carries identifiers: a query is ignored.
+    let (_, _, q) = get(
+        &app,
+        &format!("{uri}?identifier=Zyxwv%20Qrstu"),
+        Some(&cookie),
+    )
+    .await;
+    assert!(q["text"].as_str().unwrap().contains(SENTINEL_NAME));
 
     let logs = String::from_utf8(sink.0.lock().unwrap().clone()).unwrap();
     assert!(
@@ -401,6 +458,7 @@ async fn partial_documents_list_missing_pages_and_limits_apply(pool: PgPool) {
     let tight_app = router_with(routes(PreviewState {
         pool: pool.clone(),
         policy: Policy::default(),
+        web_origin: WEB.into(),
         gate: Default::default(),
         cipher: cipher(),
         config: tight,

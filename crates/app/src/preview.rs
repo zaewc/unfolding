@@ -1,6 +1,7 @@
 //! Masking preview of a stored document for its owner (#292).
 //!
-//! `GET /documents/{id}/preview?identifier=<name>&identifier=<address>` returns what
+//! `POST /documents/{id}/preview` with JSON `{"identifiers": ["<name>", "<address>"]}`
+//! returns what
 //! would be sent after local preparation: the parse outcome, the masked minimal
 //! text, counts per kind and residual-risk warnings. Nothing is persisted, cached,
 //! logged or sent anywhere: there is no AI call and no external-transfer consent is
@@ -9,8 +10,10 @@
 //!
 //! - The user comes from the session cookie only; another user's id is `404`.
 //! - Storage and analysis consent must both be granted, else `403 consent_required`.
-//! - The `identifier` values (the user's own name, address) exist only for this
-//!   request; the query string is never logged (only the matched route is).
+//! - The identifiers (the user's own name, address) travel in the JSON body only,
+//!   never in the URL, exist only for this request and are never logged. Unknown
+//!   fields are rejected; at most 8 identifiers of at most 200 chars each.
+//! - A write-style route: `Origin` must equal the web origin.
 //! - Warning ranges are char offsets into the minimal text before masking.
 //! - Parse failures (`unsupported_scanned`, `rejected_encrypted`, ...) are `200`
 //!   with a `state` and no text.
@@ -24,11 +27,13 @@ use std::time::Duration;
 
 use axum::{
     Extension, Json, Router,
-    extract::{Path, Query, State},
+    body::Bytes,
+    extract::{DefaultBodyLimit, Path, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::post,
 };
+use serde::Deserialize;
 use unfolding_adapters::consent_store::PgConsentStore;
 use unfolding_adapters::db::PgPool;
 use unfolding_adapters::document_store;
@@ -43,7 +48,7 @@ use unfolding_domain::profile::masking::{Identifiers, mask};
 use unfolding_domain::profile::minimal::{Confidence, minimal_text};
 use unfolding_domain::profile::residual::WarningKind;
 
-use crate::auth::signed_in_user;
+use crate::auth::{require_web_origin, signed_in_user};
 use crate::error::{ApiError, ErrorKind, RequestId};
 
 /// Parse limits for the preview. Every value is required; there are no defaults.
@@ -115,6 +120,7 @@ impl PreviewConfig {
 pub struct PreviewState {
     pub pool: PgPool,
     pub policy: sessions::Policy,
+    pub web_origin: String,
     pub gate: Gate,
     pub cipher: Arc<dyn CredentialCipher>,
     pub config: PreviewConfig,
@@ -122,8 +128,20 @@ pub struct PreviewState {
 
 pub fn routes(state: PreviewState) -> Router {
     Router::new()
-        .route("/documents/{id}/preview", get(preview))
+        .route("/documents/{id}/preview", post(preview))
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .with_state(state)
+}
+
+const MAX_BODY_BYTES: usize = 16 * 1024;
+const MAX_IDENTIFIERS: usize = 8;
+const MAX_IDENTIFIER_CHARS: usize = 200;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PreviewRequest {
+    #[serde(default)]
+    identifiers: Vec<String>,
 }
 
 fn no_store(mut response: Response) -> Response {
@@ -164,11 +182,21 @@ async fn preview(
     State(state): State<PreviewState>,
     Extension(id): Extension<RequestId>,
     Path(doc): Path<String>,
-    Query(params): Query<Vec<(String, String)>>,
     headers: HeaderMap,
+    body: Bytes,
 ) -> Result<Response, ApiError> {
+    require_web_origin(&headers, &state.web_origin, &id)?;
     let user = signed_in_user(&state.pool, state.policy, &headers, &id).await?;
     let doc = uuid::Uuid::parse_str(&doc).map_err(|_| api(ErrorKind::NotFound, &id))?;
+    let request: PreviewRequest = serde_json::from_slice(&body)
+        .ok()
+        .filter(|r: &PreviewRequest| {
+            r.identifiers.len() <= MAX_IDENTIFIERS
+                && r.identifiers
+                    .iter()
+                    .all(|v| v.chars().count() <= MAX_IDENTIFIER_CHARS)
+        })
+        .ok_or_else(|| api(ErrorKind::InvalidRequest, &id))?;
     let internal = || api(ErrorKind::Internal, &id);
 
     let snapshot = PgConsentStore::new(state.pool.clone())
@@ -196,12 +224,7 @@ async fn preview(
     let body = match LopdfParser.parse(bytes, state.config.0).await {
         Err(failure) => failure_body(failure),
         Ok(outcome) => {
-            let identifiers = Identifiers::new(
-                params
-                    .iter()
-                    .filter(|(k, _)| k == "identifier")
-                    .map(|(_, v)| v.as_str()),
-            );
+            let identifiers = Identifiers::new(&request.identifiers);
             let missing: Vec<u32> = match &outcome {
                 ParseOutcome::Partial { missing_pages, .. } => missing_pages.clone(),
                 ParseOutcome::Parsed(_) => Vec::new(),

@@ -18,6 +18,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ),
         )
         .try_init()?;
+    unfolding_app::panic_hook::install();
     match mode.as_deref() {
         None | Some("api") => serve_api(config).await,
         Some("worker") => run_worker(config).await,
@@ -65,6 +66,7 @@ async fn serve_api(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                         unfolding_app::preview::PreviewState {
                             pool: pool.clone(),
                             policy: Default::default(),
+                            web_origin: config.web_origin.clone(),
                             gate: Default::default(),
                             cipher: cipher.clone(),
                             config: parse,

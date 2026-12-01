@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type Override, type ReviewSnapshot, applyOverrides, validateOverride } from "./review.ts";
+import { type Override, type ReviewItem, type ReviewResult, type ReviewSnapshot, applyOverrides, validateOverride } from "./review.ts";
 
 const first: ReviewSnapshot = {
   snapshotId: "s1",
@@ -34,25 +34,30 @@ const second: ReviewSnapshot = {
   ],
 };
 
-const item = (snapshot: ReviewSnapshot, id: string) => applyOverrides(snapshot, overrides).items.find((i) => i.id === id);
+function pick(result: ReviewResult, id: string): ReviewItem {
+  const found = result.items.find((i) => i.id === id);
+  assert.ok(found, `missing ${id}`);
+  return found;
+}
+const item = (snapshot: ReviewSnapshot, id: string) => pick(applyOverrides(snapshot, overrides), id);
 
 test("overrides persist after re-analysis", () => {
   for (const snapshot of [first, second]) {
     const checkout = item(snapshot, "f-checkout");
-    assert.equal(checkout?.displayName, "주문 결제");
-    assert.equal(checkout?.mergedFrom.length, 1);
-    assert.equal(item(snapshot, "f-pay"), undefined, "merged source is folded into its target");
-    assert.equal(item(snapshot, "f-admin")?.status, "wrong");
-    assert.equal(item(snapshot, "f-admin")?.usableForPath, false);
+    assert.equal(checkout.displayName, "주문 결제");
+    assert.equal(checkout.mergedFrom.length, 1);
+    assert.ok(!applyOverrides(snapshot, overrides).items.some((i) => i.id === "f-pay"), "merged source is folded into its target");
+    assert.equal(item(snapshot, "f-admin").status, "wrong");
+    assert.equal(item(snapshot, "f-admin").usableForPath, false);
   }
 });
 
 test("analysis-side renames are flagged for recheck without dropping the user's name", () => {
   const checkout = item(second, "f-checkout");
-  assert.equal(checkout?.analysisName, "Checkout flow");
-  assert.equal(checkout?.displayName, "주문 결제");
-  assert.match(checkout?.recheck[0] ?? "", /Checkout → Checkout flow/);
-  assert.deepEqual(item(first, "f-checkout")?.recheck, []);
+  assert.equal(checkout.analysisName, "Checkout flow");
+  assert.equal(checkout.displayName, "주문 결제");
+  assert.match(checkout.recheck.join(" "), /Checkout → Checkout flow/);
+  assert.deepEqual(item(first, "f-checkout").recheck, []);
 });
 
 test("overrides for candidates missing after re-analysis are kept as orphaned", () => {
@@ -62,9 +67,9 @@ test("overrides for candidates missing after re-analysis are kept as orphaned", 
 
 test("user corrections never become code facts", () => {
   const checkout = item(first, "f-checkout");
-  assert.equal(checkout?.evidence, "direct");
-  assert.equal(checkout?.analysisName, "Checkout");
-  assert.equal(item(first, "f-legacy")?.usableForPath, false);
+  assert.equal(checkout.evidence, "direct");
+  assert.equal(checkout.analysisName, "Checkout");
+  assert.equal(item(first, "f-legacy").usableForPath, false);
 });
 
 test("later decisions replace earlier ones; a rename stays", () => {
@@ -72,9 +77,9 @@ test("later decisions replace earlier ones; a rename stays", () => {
     ...overrides,
     { kind: "hide", targetId: "f-checkout", seenName: "Checkout" },
   ]);
-  const checkout = result.items.find((i) => i.id === "f-checkout");
-  assert.equal(checkout?.status, "hidden");
-  assert.equal(checkout?.displayName, "주문 결제");
+  const checkout = pick(result, "f-checkout");
+  assert.equal(checkout.status, "hidden");
+  assert.equal(checkout.displayName, "주문 결제");
 });
 
 test("invalid overrides are rejected", () => {
@@ -89,15 +94,15 @@ test("invalid overrides are rejected", () => {
 });
 
 test("only accepted candidates with code evidence feed learning paths", () => {
-  assert.equal(item(first, "f-checkout")?.usableForPath, true);
-  assert.equal(item(first, "t-react")?.status, "candidate");
-  assert.equal(item(first, "t-react")?.usableForPath, false, "unreviewed is not accepted");
+  assert.equal(item(first, "f-checkout").usableForPath, true);
+  assert.equal(item(first, "t-react").status, "candidate");
+  assert.equal(item(first, "t-react").usableForPath, false, "unreviewed is not accepted");
 });
 
 test("merged sources keep the user's label and flag their own re-analysis rename", () => {
   const checkout = item(second, "f-checkout");
-  assert.deepEqual(checkout?.mergedFrom, ["Payment"]);
-  assert.ok(checkout?.recheck.some((r) => r.includes("병합한 항목") && r.includes("Payment → Payments")));
+  assert.deepEqual(checkout.mergedFrom, ["Payment"]);
+  assert.ok(checkout.recheck.some((r) => r.includes("병합한 항목") && r.includes("Payment → Payments")));
 });
 
 test("a merge whose kinds diverged after re-analysis is not applied", () => {
@@ -116,8 +121,8 @@ test("restore undoes a merge, hide or wrong mark", () => {
     { kind: "restore", targetId: "f-pay", seenName: "Payment" },
     { kind: "restore", targetId: "f-admin", seenName: "Admin" },
   ]);
-  assert.equal(result.items.find((i) => i.id === "f-pay")?.status, "candidate");
-  assert.equal(result.items.find((i) => i.id === "f-admin")?.status, "candidate");
+  assert.equal(pick(result, "f-pay").status, "candidate");
+  assert.equal(pick(result, "f-admin").status, "candidate");
 });
 
 test("merging into a hidden or wrong item is rejected", () => {

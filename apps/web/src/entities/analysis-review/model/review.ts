@@ -95,7 +95,7 @@ function latestDecisions(byId: ReadonlyMap<string, Candidate>, overrides: readon
     const target = byId.get(o.targetId);
     const into = o.kind === "merge" ? byId.get(o.intoId) : target;
     // A missing candidate, or a merge whose kinds diverged after re-analysis, waits for the user.
-    if (!target || !into || into.kind !== target.kind) {
+    if (!target || into?.kind !== target.kind) {
       orphaned.push(o);
       continue;
     }

@@ -2,7 +2,7 @@
 
 > **[제안]** 상태 Proposed. 텍스트 PDF 우선, 이미지·시각 문서는 명시적 한계와 별도 검토 경로를 둔다.
 > **[확인]** 2026-11-29 코드·공식 자료 확인 결과는 [AI 정본](ai-architecture.md), 제품 범위는 [Profile](../product/developer-knowledge-profile.md)이다.
-> **[확인]** 2026-12-01 소유자가 업로드 byte 상한을 PDF당 25MB로 정했다(25 MiB = 26214400 bytes로 해석 **[제안]**, MB/MiB는 소유자가 정정 가능; 대화 응답). **[미결정]** #178 page·해제량·시간 상한, #179 parser/OCR·품질 기준, #180 추출 계약. 업로드·파싱 기능은 아직 없다.
+> **[확인]** 2026-12-01 소유자가 업로드 byte 상한을 PDF당 25MB로 정했다(25MB = 25,000,000 bytes; 소유자가 MiB가 아니라 MB라고 정정, 대화 응답). **[미결정]** #178 page·해제량·시간 상한, #179 parser/OCR·품질 기준, #180 추출 계약. 업로드·파싱 기능은 아직 없다.
 
 ## 배경과 문제 / 목표 / 비목표
 
@@ -25,7 +25,7 @@
 
 ## 비기능 요구사항
 
-**[제안]** byte/page/해제량/객체 수·CPU/메모리/시간·동시 업로드 상한을 수신/파싱 전후로 집행한다. byte 상한은 2026-12-01 소유자가 PDF당 25MB(해석: 25 MiB = 26214400 bytes)로 정했고, 나머지 숫자는 #178/#179에서 정한다.
+**[제안]** byte/page/해제량/객체 수·CPU/메모리/시간·동시 업로드 상한을 수신/파싱 전후로 집행한다. byte 상한은 2026-12-01 소유자가 PDF당 25MB(25MB = 25,000,000 bytes)로 정했고, 나머지 숫자는 #178/#179에서 정한다.
 owner별 격리·전송 전 PII/secret 최소화·원문 없는 로그·취소 후 정리·버전 재현성이 필요하다. 지원 불가와 일시 실패는 다르게 안내한다.
 원본·추출문·page image·후보·캐시의 생명주기는 [개인정보 정책](../security/developer-data-privacy.md)을 따른다.
 
@@ -111,7 +111,7 @@ parser/OCR 후보는 한국어·다단·bbox·스캔·악성 문서 corpus로 �
 | `partial` | 일부 페이지만 텍스트 추출 | 추출된 페이지만 표시하고 누락 페이지를 명시 |
 | `parsed` | 정책 내 추출 성공 | 추출 후보 검토 |
 
-**[확인]** byte 상한은 2026-12-01 소유자가 PDF당 25MB(25 MiB = 26214400 bytes로 해석 **[제안]**)로 정했다. **[미결정]** page 수·해제량·객체 수·시간 상한과 coverage 기준값은 #178 승인과 합성 corpus 측정 후 정한다.
+**[확인]** byte 상한은 2026-12-01 소유자가 PDF당 25MB(25MB = 25,000,000 bytes, 2026-12-01 소유자가 MiB가 아니라 MB로 정정)로 정했다. **[미결정]** page 수·해제량·객체 수·시간 상한과 coverage 기준값은 #178 승인과 합성 corpus 측정 후 정한다.
 **[제안]** DocumentVersion은 불변이다. 같은 hash의 재업로드는 같은 owner 안에서만 중복 처리하고 다른 사용자의 hash 존재 여부를 노출하지 않는다.
 페이지 참조는 `page_index`+문자 범위+선택적 bbox이며, 읽기 순서 오류가 의심되면 `warnings`로 표시하고 순서를 추정해 보정하지 않는다.
 URL은 후보 텍스트로만 저장하고 서버가 자동 fetch하지 않는다.
@@ -220,4 +220,4 @@ URL은 후보 텍스트로만 저장하고 서버가 자동 fetch하지 않는�
 - **[확인]** 설정: `UNFOLDING_DOCUMENT_UPLOAD_ENABLED`(기본 false), `UNFOLDING_DOCUMENT_MAX_BYTES`(기본값 없음; 미설정이면 라우트 미탑재), `UNFOLDING_DOCUMENT_RETENTION_DAYS`(기본 14, #101 결정: 미검토 14일·장기 보관 MVP 제외). 암호화 키는 기존 `UNFOLDING_CREDENTIAL_KEYS`/`UNFOLDING_CREDENTIAL_PRIMARY_KEY_ID` 재사용.
 - **[확인]** 저장: `document_versions.ciphertext`(bytea)에 credential과 같은 AES-256-GCM envelope 암호화 결과만 저장한다. cipher context는 `user id + sha256`. **[추론]** bytea는 행당 TOAST로 DB·백업이 문서 크기만큼 커지므로 상한(2026-12-01 결정: 25MB)에서 bytea 행 크기·백업 증가가 문제가 되면 객체 저장소로 옮긴다.
 - **[확인]** 삭제: 동의 철회(`storage`)는 같은 트랜잭션에서 해당 user의 행을 삭제하고, 만료 sweeper `document_store::sweep_expired`가 `expires_at` 지난 행을 삭제하며(만료 행은 조회도 차단), 사용자 삭제는 FK cascade다. 동일 사용자의 같은 hash 재업로드는 기존 행을 반환하고 다른 사용자에게 영향이 없다.
-- **[미결정]** sweeper의 주기 실행(worker 연결), 계정 삭제 완료 검증 연계(#256), 업로드 byte 상한 기본값 반영(2026-12-01 결정: `UNFOLDING_DOCUMENT_MAX_BYTES` = 26214400, 코드는 별도 이슈).
+- **[확인]** sweeper의 worker 연결(#260)과 계정 삭제 시 문서 제거 검증(#259)은 끝났다. **[미결정]** 배포 설정에 `UNFOLDING_DOCUMENT_MAX_BYTES=25000000`을 넣는 일은 운영 설정이며 코드에는 기본값이 없다.

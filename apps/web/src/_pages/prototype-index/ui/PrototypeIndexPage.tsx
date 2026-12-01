@@ -1,10 +1,13 @@
 import Link from "next/link";
+import { connection } from "next/server";
 import { atlasHref, project } from "@/entities/knowledge-graph";
 import { ContextBar, requirePrototype } from "@/shared/prototype";
 
 const card = "block rounded-lg border border-border bg-elevated p-4 text-text no-underline hover:bg-selected";
 
-export function PrototypeIndexPage() {
+export async function PrototypeIndexPage() {
+  // Render per request so the gate reads the runtime env; a prerendered page would keep the build-time result.
+  await connection();
   requirePrototype();
   return (
     <>

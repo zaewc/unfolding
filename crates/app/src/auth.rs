@@ -97,7 +97,7 @@ fn error(kind: ErrorKind, id: &RequestId) -> ApiError {
     ApiError::new(kind, id.clone())
 }
 
-fn with_cookies(mut response: Response, cookies: Vec<HeaderValue>) -> Response {
+pub(crate) fn with_cookies(mut response: Response, cookies: Vec<HeaderValue>) -> Response {
     let headers = response.headers_mut();
     for cookie in cookies {
         headers.append(header::SET_COOKIE, cookie);
@@ -285,18 +285,45 @@ async fn session(
     ))
 }
 
+/// State-changing requests must carry `Origin` equal to the web origin.
+pub(crate) fn require_web_origin(
+    headers: &HeaderMap,
+    web_origin: &str,
+    id: &RequestId,
+) -> Result<(), ApiError> {
+    let from_web = headers
+        .get(header::ORIGIN)
+        .and_then(|origin| origin.to_str().ok())
+        .is_some_and(|origin| origin == web_origin);
+    if from_web {
+        Ok(())
+    } else {
+        Err(error(ErrorKind::Forbidden, id))
+    }
+}
+
+/// The signed-in user of the request's session cookie, or 401.
+pub(crate) async fn signed_in_user(
+    pool: &PgPool,
+    policy: sessions::Policy,
+    headers: &HeaderMap,
+    id: &RequestId,
+) -> Result<uuid::Uuid, ApiError> {
+    let token =
+        cookie_value(headers, SESSION_COOKIE).ok_or_else(|| error(ErrorKind::Unauthorized, id))?;
+    sessions::validate(pool, token, policy)
+        .await
+        .map_err(|_| error(ErrorKind::Internal, id))?
+        .map(|active| active.user_id)
+        .ok_or_else(|| error(ErrorKind::Unauthorized, id))
+}
+
 async fn logout(
     State(auth): State<AuthState>,
     Extension(id): Extension<RequestId>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    let from_web = headers
-        .get(header::ORIGIN)
-        .and_then(|origin| origin.to_str().ok())
-        .is_some_and(|origin| origin == auth.web_origin);
-    if !from_web {
-        return Err(error(ErrorKind::Forbidden, &id));
-    }
+    require_web_origin(&headers, &auth.web_origin, &id)?;
     if let Some(token) = cookie_value(&headers, SESSION_COOKIE) {
         sessions::revoke(&auth.pool, token)
             .await

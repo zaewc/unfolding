@@ -16,7 +16,13 @@ export function pickState<T extends string>(raw: string | string[] | undefined, 
   return allowed.find((slug) => slug === value) ?? null;
 }
 
-// Only same-app prototype paths are accepted as a return target (no open redirect).
+// Only same-app prototype paths are accepted as a return target (no open redirect). The check runs on the
+// normalized URL, so "//host", "/\\host" and "/prototype/../x" (also percent-encoded) fall back.
+const ORIGIN = "http://prototype.invalid";
 export function safeReturn(from: string | undefined, fallback: string) {
-  return from && from.startsWith("/prototype/") && !from.startsWith("//") ? from : fallback;
+  if (!from?.startsWith("/")) {
+    return fallback;
+  }
+  const url = new URL(from, ORIGIN);
+  return url.origin === ORIGIN && url.pathname.startsWith("/prototype/") ? `${url.pathname}${url.search}${url.hash}` : fallback;
 }

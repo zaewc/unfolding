@@ -23,6 +23,8 @@ pub struct NewJob {
     pub payload: Value,
     pub priority: i16,
     pub max_attempts: i32,
+    /// The user this job works for; account deletion cancels and removes it.
+    pub owner_id: Option<Uuid>,
 }
 
 impl NewJob {
@@ -34,6 +36,7 @@ impl NewJob {
             payload,
             priority: 0,
             max_attempts: 5,
+            owner_id: None,
         }
     }
 }
@@ -74,8 +77,8 @@ fn secs(d: Duration) -> f64 {
 /// Inserts a job, or returns `None` when the dedupe key is already live or done.
 pub async fn enqueue(pool: &PgPool, job: &NewJob) -> Result<Option<Uuid>, sqlx::Error> {
     sqlx::query_scalar!(
-        r#"INSERT INTO jobs (kind, project_id, dedupe_key, payload, priority, max_attempts)
-           VALUES ($1, $2, $3, $4, $5, $6)
+        r#"INSERT INTO jobs (kind, project_id, dedupe_key, payload, priority, max_attempts, owner_id)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)
            ON CONFLICT (kind, dedupe_key)
                WHERE dedupe_key IS NOT NULL AND state IN ('queued', 'running', 'succeeded')
                DO NOTHING
@@ -86,6 +89,7 @@ pub async fn enqueue(pool: &PgPool, job: &NewJob) -> Result<Option<Uuid>, sqlx::
         job.payload,
         job.priority,
         job.max_attempts,
+        job.owner_id,
     )
     .fetch_optional(pool)
     .await

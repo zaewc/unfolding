@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO jobs (kind, project_id, dedupe_key, payload, priority, max_attempts)\n           VALUES ($1, $2, $3, $4, $5, $6)\n           ON CONFLICT (kind, dedupe_key)\n               WHERE dedupe_key IS NOT NULL AND state IN ('queued', 'running', 'succeeded')\n               DO NOTHING\n           RETURNING id",
+  "query": "INSERT INTO jobs (kind, project_id, dedupe_key, payload, priority, max_attempts, owner_id)\n           VALUES ($1, $2, $3, $4, $5, $6, $7)\n           ON CONFLICT (kind, dedupe_key)\n               WHERE dedupe_key IS NOT NULL AND state IN ('queued', 'running', 'succeeded')\n               DO NOTHING\n           RETURNING id",
   "describe": {
     "columns": [
       {
@@ -22,12 +22,13 @@
         "Text",
         "Jsonb",
         "Int2",
-        "Int4"
+        "Int4",
+        "Uuid"
       ]
     },
     "nullable": [
       false
     ]
   },
-  "hash": "84d883dc7135976696a415ccd6f2cbbf80963750b6dad1bbc8d1760396aa65c0"
+  "hash": "f17d849f7b0df06ef97c5f28ad09216a091ce699c9e79d4cef3ada200f0895c4"
 }

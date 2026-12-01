@@ -26,6 +26,7 @@ const MAX_BODY: usize = 1024 * 1024;
 pub struct WebhookState {
     pub pool: PgPool,
     pub secret: Vec<u8>,
+    pub installation_scope: Option<(i64, &'static str)>,
 }
 
 pub fn routes(state: WebhookState) -> Router {
@@ -72,6 +73,28 @@ async fn receive(
         serde_json::from_slice(&body).map_err(|_| fail(ErrorKind::InvalidRequest))?;
     if event == "ping" {
         return Ok(StatusCode::OK);
+    }
+    if matches!(event, "installation" | "installation_repositories") {
+        let observation = state
+            .installation_scope
+            .and_then(|scope| {
+                unfolding_adapters::installation_events::InstallationEvent::parse(
+                    event, &payload, scope,
+                )
+            })
+            .ok_or_else(|| fail(ErrorKind::InvalidRequest))?;
+        let fresh = observation
+            .record(&state.pool, delivery, event)
+            .await
+            .map_err(|_| {
+                tracing::error!("installation_event_record_failed");
+                fail(ErrorKind::Internal)
+            })?;
+        return Ok(if fresh {
+            StatusCode::ACCEPTED
+        } else {
+            StatusCode::OK
+        });
     }
     let record = webhooks::Delivery {
         id: delivery.to_owned(),

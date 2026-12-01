@@ -13,6 +13,7 @@ pub mod github_installation_token;
 pub mod github_integrations;
 pub mod github_oauth;
 pub mod identities;
+pub mod installation_events;
 pub mod jobs;
 pub mod pdf_parser;
 pub mod sessions;

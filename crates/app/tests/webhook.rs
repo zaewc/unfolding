@@ -16,6 +16,7 @@ fn app(pool: &PgPool) -> Router {
     router_with(routes(WebhookState {
         pool: pool.clone(),
         secret: SECRET.to_vec(),
+        installation_scope: Some((10, "development")),
     }))
 }
 
@@ -27,6 +28,23 @@ struct Hook<'a> {
 }
 
 impl<'a> Hook<'a> {
+    fn installation(delivery: &'a str, action: &str) -> Self {
+        let mut hook = Self::push(delivery);
+        hook.event = Some(if matches!(action, "added" | "removed") {
+            "installation_repositories"
+        } else {
+            "installation"
+        });
+        hook.body = serde_json::to_vec(&json!({
+            "action": action, "installation": {"id": 20, "app_id": 10,
+                "account": {"id": 30, "type": "Organization", "login": "private name"},
+                "repository_selection": "selected", "permissions": {"contents": "read", "metadata": "read"}},
+            "repositories_added": [{"id": 77, "name": "private name"}],
+            "repositories_removed": [{"id": 78}], "token": "raw secret"
+        })).unwrap();
+        hook
+    }
+
     fn push(delivery: &'a str) -> Self {
         let body = json!({
             "ref": "refs/heads/main",
@@ -189,3 +207,6 @@ async fn ping_is_acknowledged_without_storing_and_big_bodies_are_refused(pool: P
     );
     assert_eq!(rows(&pool).await, 0);
 }
+
+#[path = "webhook/installations.rs"]
+mod installations;

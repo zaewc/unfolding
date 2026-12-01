@@ -63,7 +63,7 @@ export const edges: ProtoEdge[] = [
 export const snapshotSha: Record<string, string | undefined> = { "s-0": "9f8e7d6c5b4a", "s-1": "a1b2c3d4e5f6" };
 export const previousSnapshot = { snapshotId: "s-0", sha: "9f8e7d6c5b4a" };
 
-export const kindLabel: Record<NodeKind, string> = { feature: "기능", technology: "기술", module: "개념" };
+export const kindLabel: Record<NodeKind, string> = { feature: "기능", technology: "기술", module: "모듈" };
 export const relationLabel: Record<ProtoEdge["relation"], string> = {
   uses: "사용",
   learns: "학습",

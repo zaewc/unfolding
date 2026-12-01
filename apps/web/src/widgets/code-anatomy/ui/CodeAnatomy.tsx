@@ -142,10 +142,10 @@ export function CodeAnatomy({ view, state, snapshot, atlas }: { view: FlowView; 
             </p>
             {lessonId ? (
               <Link className="button primary" href={lessonHref(lessonId, snapshot, here)}>
-                이 개념 배우기
+                이 모듈 배우기
               </Link>
             ) : (
-              <p>이 개념의 레슨은 아직 없습니다.</p>
+              <p>이 모듈의 레슨은 아직 없습니다.</p>
             )}
           </>
         ) : (

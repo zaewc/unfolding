@@ -3,6 +3,7 @@
 > **[확인]** 2026-11-29 소유자의 [방향 고정 요청 #170](https://github.com/zaewc/unfolding/issues/170): **B. Spatial / Explorative**가 승인 방향이다.
 > 핵심 경험명은 **Unfolding Interface**. 소프트웨어 지식을 공간적·연결적·점진적으로 탐색한다.
 > **[제안]** 아래는 설계 구조이며 구현 완료가 아니다. 구조와 프로토타입 검토 후에만 전체 UI 구현을 시작한다.
+> **[확인]** #240 owner comment, 2026-12-01: **구조·접근성 검증 통과, 학습 효과 미검증**. 사용자 과제와 실기기 검증은 남아 있다.
 
 ## 결정과 시각 계약
 
@@ -59,9 +60,9 @@
 4. 무모션·키보드·모바일에서도 같은 과제를 수행하고 일반 SaaS 패턴 여부를 검수한다. 관찰된 결함·스크린샷·성능 측정·수정 결과를 기록한다.
 5. 구조와 프로토타입 모두 소유자 검토를 통과한 뒤 화면별 이슈로 나누어 구현한다.
 
-**[확인]** 2026-12-01 소유자가 대화 응답으로 알린 게이트 현황([#240](https://github.com/zaewc/unfolding/issues/240)):
+**[확인]** [#240 owner comment, 2026-12-01](https://github.com/zaewc/unfolding/issues/240)의 게이트 현황(게이트 정의·D1–D6: [#198 구조 검토](https://github.com/zaewc/unfolding/issues/198)):
 - 게이트 1(구조 검토): 승인. Atlas(#186)·Timeline(#187) 구조는 승인됐다.
-- 게이트 2(합성 fixture 프로토타입): 판정은 **구조·접근성은 합성 fixture에서 확인**, **학습 효과는 확인되지 않음**이다. 게이트 3의 지도 대 목록 사용자 과제를 **실행하지 않았다(NOT RUN)**.
+- 게이트 2(합성 fixture 프로토타입): **구조·접근성 검증 통과, 학습 효과 미검증**. fixture 기준 판정이며 지도 vs 목록 사용자 과제, 모바일 실기기 touch, 스크린리더, 선택 노드 삭제 후 복구는 **NOT RUN**이다.
 - 게이트 3~5: 미완료(3은 NOT RUN). 따라서 전체 UI 구현 시작 조건(게이트 5)은 충족되지 않았다.
 - 프로토타입 결정: URL 계약 D4는 프로토타입 구현대로 확정(`snapshot`, `focus`, `sel`, `trail`, `exp`, `kind`, `ev`, `scale`, `trace`, `dir`, `from`; 선택·필터·확장은 replace, 초점·검색 진입은 push). 200 노드 가시 시 조밀 지도 compact 레이아웃은 군집화(60 초과)가 부족하다는 사용자 과제 결과가 나올 때까지 보류.
-**[확인]** 2026-12-01 소유자가 D6의 담당자를 cfcromn으로 정했다(대화 응답): Code Anatomy를 맡는 이슈와 사용자 과제(지도 vs 목록) 실행을 cfcromn이 맡는다. **[미결정]** 담당 이슈 번호와 과제 일정은 cfcromn이 정해 [#240](https://github.com/zaewc/unfolding/issues/240)에 적는다. 사용자 과제, 실제 touch·스크린리더 검증, 성능 측정은 NOT RUN이다. 설계가 학습 효과를 입증한 것으로 표현하지 않는다.
+**[확인]** #240 owner comment, 2026-12-01: D3은 빌드 시점 플래그(`UNFOLDING_PROTOTYPE=1`)와 화면별 합성 fixture 라벨을 유지한다. D6은 cfcromn이 Code Anatomy 담당 이슈와 사용자 과제(지도 vs 목록 비교) 진행을 맡는다. **[미결정]** 담당 이슈 번호와 과제 일정은 cfcromn이 정해 #240에 게시한다. 합성 fixture 성능 측정은 [수락표](responsive-exploration.md#프로토타입-수락표)에 기록하며 실제 이웃 API 지연은 미측정이다.

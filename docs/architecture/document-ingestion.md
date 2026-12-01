@@ -1,8 +1,8 @@
 # Document Ingestion — 문서에서 검토 가능한 경험 후보까지
 
-> **[제안]** 상태 Proposed. 텍스트 PDF 우선, 이미지·시각 문서는 명시적 한계와 별도 검토 경로를 둔다.
+> **[제안]** 상태: 설계 Proposed, PDF parser adapter(#276)만 구현(job·OCR·AI 미구현). 텍스트 PDF 우선, 이미지·시각 문서는 명시적 한계와 별도 검토 경로를 둔다.
 > **[확인]** 2026-11-29 코드·공식 자료 확인 결과는 [AI 정본](ai-architecture.md), 제품 범위는 [Profile](../product/developer-knowledge-profile.md)이다.
-> **[확인]** 2026-12-01 소유자가 업로드 byte 상한을 PDF당 25MB로 정했다(25MB = 25,000,000 bytes; 소유자가 MiB가 아니라 MB라고 정정, 대화 응답). **[미결정]** #178 page·해제량·시간 상한, #179 parser/OCR·품질 기준, #180 추출 계약. 업로드·파싱 기능은 아직 없다.
+> **[확인]** 2026-12-01 소유자가 업로드 byte 상한을 PDF당 25MB로 정했다(25MB = 25,000,000 bytes; 소유자가 MiB가 아니라 MB라고 정정, 대화 응답). **[미결정]** #178 page·해제량·시간 상한, #179 parser/OCR·품질 기준, #180 추출 계약. 업로드 intake(#257)와 PDF parser adapter(#276, 아래)는 구현됐고 job 연결·OCR·AI 호출은 없다.
 
 ## 배경과 문제 / 목표 / 비목표
 
@@ -154,7 +154,7 @@ URL은 후보 텍스트로만 저장하고 서버가 자동 fetch하지 않는�
 
 **[추론]** 위 상태 계약·후보 비교·corpus 계획은 #179 수락 기준을 문서 수준에서 대응한다. 단, parser/OCR 비용·품질은 실측 전이다.
 **[미결정]** parser 선정, byte 외 상한/coverage 수치, OCR 도입, 후보 라이선스의 법률 검토는 승인된 구현 이슈와 #178 결정에서 정한다.
-**NOT RUN**: 후보 설치·실행, corpus 파싱, 한국어 품질·성능 측정은 수행하지 않았다.
+**NOT RUN (#179 시점)**: 후보 설치·실행, corpus 파싱, 한국어 품질·성능 측정은 수행하지 않았다. #276에서 합성 corpus로 실행했다(아래 "PDF parser 구현 (#276)").
 
 ## 경험·주장 추출 계약 (#180)
 
@@ -221,3 +221,51 @@ URL은 후보 텍스트로만 저장하고 서버가 자동 fetch하지 않는�
 - **[확인]** 저장: `document_versions.ciphertext`(bytea)에 credential과 같은 AES-256-GCM envelope 암호화 결과만 저장한다. cipher context는 `user id + sha256`. **[추론]** bytea는 행당 TOAST로 DB·백업이 문서 크기만큼 커지므로 상한(2026-12-01 결정: 25MB)에서 bytea 행 크기·백업 증가가 문제가 되면 객체 저장소로 옮긴다.
 - **[확인]** 삭제: 동의 철회(`storage`)는 같은 트랜잭션에서 해당 user의 행을 삭제하고, 만료 sweeper `document_store::sweep_expired`가 `expires_at` 지난 행을 삭제하며(만료 행은 조회도 차단), 사용자 삭제는 FK cascade다. 동일 사용자의 같은 hash 재업로드는 기존 행을 반환하고 다른 사용자에게 영향이 없다.
 - **[확인]** sweeper의 worker 연결(#260)과 계정 삭제 시 문서 제거 검증(#259)은 끝났다. **[미결정]** 배포 설정에 `UNFOLDING_DOCUMENT_MAX_BYTES=25000000`을 넣는 일은 운영 설정이며 코드에는 기본값이 없다.
+
+## PDF parser 구현 (#276)
+
+**[확인]** 2026-12-01 코드·실측 기준. 포트 `domain::document_parse::DocumentParser`, adapter `adapters::pdf_parser::LopdfParser`. 저장·job·마스킹·OCR·AI·UI는 없다. corpus는 [tests/fixtures/pdf](../../tests/fixtures/pdf/README.md)다.
+
+### 후보 측정 (합성 corpus 11개, 릴리스 빌드, macOS 단일 실행)
+
+**[확인]** 버전·라이선스·날짜는 2026-12-01 crates.io API 값이다. 시간·메모리는 파일당 1회 실행의 거친 값이고 통계가 아니다. pdfium-render는 PDFium 바이너리가 필요해 실행하지 않았다.
+
+| 항목 | lopdf 0.47.0 | pdf-extract 0.12.1 | pdf_oxide 0.3.78 |
+| --- | --- | --- | --- |
+| 라이선스 / 릴리스 | MIT / 2026-11-04 | MIT / 2026-09-16 | MIT OR Apache-2.0 / 2026-09-08 |
+| 한국어 D1·D2·D9 | 정확(줄 단위 일치) | 정확(줄 사이 빈 줄 추가) | 정확(괄호 앞 공백 일부 소실) |
+| 이미지 전용 D3 | 빈 문자열 | 빈 문자열 | 빈 문자열 |
+| 암호화 D6 | `is_encrypted()`로 판별 | 비밀번호 오류로 실패 | `is_encrypted()`로 판별 |
+| 압축 폭탄 D7 (64MiB) | 상한 지정 API가 오류 반환, RSS 약 22MB | 상한 없음, RSS 약 160MB | 상한 없음, RSS 약 178MB |
+| 잘린 파일 D7 | 관대하게 로드, 빈 페이지, 복구 플래그 노출 | 오류 | 성공으로 보고하며 깨진 글자 반환 |
+| 800쪽 전체 추출 | 약 73ms(기본 feature) | 약 97ms | 약 15ms |
+| 의존 crate 수(`cargo tree`) | 75(기본 feature), 이 저장소에 새로 늘어난 것은 13 | 71 | 172, crate 소스 6.8MB |
+
+**[확인]** 읽기 순서: 세 후보 모두 content stream 순서대로 내보내며 좌표 정보를 주지 않는다(D2는 단별로 이어진 채 반환). 읽기 순서 판정은 후보와 무관하게 adapter가 content stream의 위치 연산자로 한다.
+**[확인]** 바이너리 크기는 측정하지 않았다(후보별 단독 빌드 없음); 의존 crate 수로 대신한다.
+
+### 선택: lopdf 0.47.0 (`default-features = false`)
+
+**[추론]** 이유: (1) 페이지 content stream과 폰트 해제량을 호출 단위로 제한하는 API(`get_page_content_with_limit`, `extract_text_with_limit`, `LoadOptions::max_decompressed_size`)가 있어 폭탄이 전부 풀리기 전에 멈춘다. 나머지 두 후보는 같은 파일에서 약 160~178MB를 할당했고 상한을 줄 수 없었다. (2) 암호화 판별 API, 구조 복구 플래그, 페이지 단위 오류가 있어 상태 매핑이 쉽다. (3) 한국어 추출이 정확했다. (4) 의존이 가장 작고 이미 쓰는 `flate2`·`sha2`·`getrandom`과 겹친다. 기본 feature의 `rayon`·`chrono`는 끈다.
+**[추론]** 대안 평가: pdf_oxide는 가장 빠르지만 의존 172개, 폭탄 상한 없음, 잘린 파일을 성공으로 보고해 거절 근거로 약하다. pdf-extract는 상한 없음에 더해 `lopdf` 0.42를 별도로 끌어온다.
+
+### 계약
+
+**[확인]** 아래는 `crates/domain/src/document_parse.rs`·`crates/adapters/src/pdf_parser.rs` 기준(2026-12-01)이며 **[제안]** 표시는 설계 의도다.
+
+- 상태: `parsed`, `partial`(누락 쪽 `missing_pages`, 0 기준 index), `unsupported_scanned`, `rejected_encrypted`, `rejected_limit`(`LimitKind`: pages, decompressed_bytes, objects, time). **[제안]** 문서에 없던 두 코드를 추가했다: `rejected_corrupt`(읽을 수 없는 PDF; 구조를 복구했는데도 텍스트가 없으면 스캔이 아니라 손상으로 본다), `parse_failed`(parser panic·worker 실패). `rejected_type`은 intake가 담당한다.
+- `ParseLimits{max_pages, max_decompressed_bytes, timeout, max_objects}`와 `min_page_chars`는 `Default`가 없고 호출자가 넘긴다. 운영 수치는 **[미결정]**(#178)이며 테스트 값(500쪽, 8MiB, 10,000 객체, 10초, 쪽당 10자)은 예시다.
+- coverage는 쪽의 비공백 문자 수와 `min_page_chars` 비교다. 기준 미만 쪽은 텍스트 없음으로 보고, 전부면 `unsupported_scanned`, 일부면 `partial`이다. 문자 수 기준이라 이미지 위에 글자가 일부 있는 쪽의 누락은 알 수 없다.
+- span은 비어 있지 않은 줄 하나(`char_start..char_end`는 문자 단위, `text_hash`는 그 조각의 SHA-256 hex)다. 쪽 텍스트는 제어 문자 제거·줄 끝 공백 제거만 하고 재정렬하지 않는다.
+- 읽기 순서 경고 `reading_order_suspected`: content stream 순서에서 두 줄 이상 뒤에 줄 시작이 위로 올라가며 오른쪽으로 크게 이동하면 표시한다. 합성 D2에서만 검증했다. 줄이 단 사이로 섞인 스트림, `cm` 변환 좌표, 단별로 쓰인 표는 못 잡거나 다르게 잡을 수 있다.
+- `Debug`/`Display`는 텍스트와 hash를 출력하지 않는다. 오류 값은 코드만 가진다.
+
+### 방어와 subprocess 판단
+
+**[확인]** 순서: `%PDF-` magic → `endobj` byte 사전 스캔으로 객체 수 상한 → 해제 상한을 준 로드 → 암호화 → 선언된 `/Count`와 실제 쪽 수 상한 → 쪽마다 deadline 확인과 문서 전체 해제 예산 차감 → 추출. blocking thread에서 `catch_unwind`(panic은 `parse_failed`)와 wall-clock timeout(`rejected_limit`/time)으로 감싼다. 조작된 `/Count`, 순환 page tree, 잘림·바이트 변조 입력이 panic·hang 없이 끝나는 것을 테스트했다.
+**[추론]** 이번에는 subprocess를 쓰지 않는다. 폭탄이 해제 예산에서 멈추고 순수 Rust crate라 메모리 안전 문제는 낮다고 보기 때문이다. 남는 위험: (1) timeout 뒤에도 해당 thread는 죽일 수 없고 다음 쪽 경계의 deadline 확인이나 종료까지 계속 돈다. 한 쪽 안의 병적 입력은 막지 못하며, 동시 파싱 수 상한은 두지 않았다. (2) 해제 예산은 쪽 content stream 합계이고 폰트 stream은 호출당 같은 상한만 적용한다. (3) 기본 panic hook은 stderr에 panic 메시지를 쓰며 crate 내부 메시지에 입력 조각이 들어갈 가능성을 배제하지 못했다. 실제 worker에서는 panic hook과 OS 메모리/CPU 제한(subprocess 또는 컨테이너 한도)을 따로 정해야 한다.
+
+### 검증하지 않은 것
+
+**[확인]** 합성 corpus 11개와 변조 입력만 실행했다. 실제 이력서, 한글/Word/LaTeX/Google Docs 출력물, 스캔 후 OCR 텍스트 레이어가 있는 PDF, 비표준 인코딩·CID 변형 글꼴, 세로쓰기, 대용량(25MB) 정상 문서의 시간·메모리는 검증하지 않았다. OCR은 없다. 시간·메모리는 거친 단일 측정이다.
+**[미결정]** 운영 상한 수치(#178), coverage 기준값, 동시 파싱 수 상한과 subprocess 도입, `rejected_corrupt`·`parse_failed` 코드의 채택, 실제 문서 corpus 평가.

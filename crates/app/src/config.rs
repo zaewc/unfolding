@@ -13,6 +13,9 @@ pub struct Config {
     pub webhook_secret: Option<Secret>,
     /// The browser origin of the web app (CSRF check and post-login redirect).
     pub web_origin: String,
+    /// Opens consent for external AI transfer (C3/C4). Default off; stays off
+    /// until the written provider source (#99) and legal review are recorded.
+    pub external_ai_transfer_enabled: bool,
 }
 
 #[derive(Debug)]
@@ -94,6 +97,21 @@ impl Config {
                 "UNFOLDING_WEB_ORIGIN",
                 "http://127.0.0.1:3000",
             )?)?,
+            external_ai_transfer_enabled: match value(
+                &lookup,
+                "UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED",
+                "false",
+            )?
+            .as_str()
+            {
+                "true" => true,
+                "false" => false,
+                _ => {
+                    return Err(
+                        "UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED must be true or false".into(),
+                    );
+                }
+            },
         })
     }
 }
@@ -243,6 +261,19 @@ mod tests {
             Config::from_lookup(env(&[("UNFOLDING_GITHUB_WEBHOOK_SECRET", "hunter2")])).unwrap();
         assert_eq!(config.webhook_secret.as_ref().unwrap().expose(), "hunter2");
         assert!(!format!("{config:?}").contains("hunter2"));
+    }
+
+    #[test]
+    fn external_ai_transfer_is_off_unless_explicitly_true() {
+        let off = Config::from_lookup(env(&[])).unwrap();
+        assert!(!off.external_ai_transfer_enabled);
+        let on = [("UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED", "true")];
+        let on = Config::from_lookup(env(&on)).unwrap();
+        assert!(on.external_ai_transfer_enabled);
+        for bad in ["1", "yes", "TRUE", ""] {
+            let pairs = [("UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED", bad)];
+            assert!(Config::from_lookup(env(&pairs)).is_err(), "{bad}");
+        }
     }
 
     #[test]

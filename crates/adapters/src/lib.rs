@@ -2,6 +2,7 @@
 
 pub mod ai;
 pub mod commit_source;
+pub mod consent_store;
 pub mod credential_cipher;
 pub mod credential_store;
 pub mod db;

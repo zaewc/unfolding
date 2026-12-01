@@ -94,9 +94,8 @@ function ActionControl({ action, projectId, onAction }: {
   onAction?: (action: "cancel" | "retry" | "narrow-scope") => void;
 }) {
   const id = encodeURIComponent(projectId);
-  // The review screen is a separate route (#46); offer it only once that route exists.
   if (action === "open-review") {
-    return null;
+    return <Link className="button primary" href={`/projects/${id}/analysis/review`}>{ACTION_LABEL[action]}</Link>;
   }
   if (action === "open-overview") {
     return <Link className="button primary" href={`/projects/${id}`}>{ACTION_LABEL[action]}</Link>;

@@ -1,0 +1,126 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { type Override, type ReviewSnapshot, applyOverrides, validateOverride } from "./review.ts";
+
+const first: ReviewSnapshot = {
+  snapshotId: "s1",
+  targetSha: "aaa",
+  candidates: [
+    { id: "f-checkout", kind: "feature", name: "Checkout", evidence: "direct", references: 6 },
+    { id: "f-pay", kind: "feature", name: "Payment", evidence: "partial", references: 3 },
+    { id: "f-legacy", kind: "feature", name: "Legacy export", evidence: "insufficient", references: 1 },
+    { id: "f-admin", kind: "feature", name: "Admin", evidence: "direct", references: 4 },
+    { id: "t-react", kind: "technology", name: "React", evidence: "direct", references: 9 },
+  ],
+};
+
+const overrides: Override[] = [
+  { kind: "rename", targetId: "f-checkout", seenName: "Checkout", name: "주문 결제" },
+  { kind: "merge", targetId: "f-pay", seenName: "Payment", intoId: "f-checkout" },
+  { kind: "hide", targetId: "f-legacy", seenName: "Legacy export" },
+  { kind: "wrong", targetId: "f-admin", seenName: "Admin", note: "관리 화면이 아니라 내부 스크립트" },
+  { kind: "accept", targetId: "f-checkout", seenName: "Checkout" },
+];
+
+// Re-analysis: new snapshot, same stable IDs, analysis renamed one, reordered, dropped one.
+const second: ReviewSnapshot = {
+  snapshotId: "s2",
+  targetSha: "bbb",
+  candidates: [
+    { id: "t-react", kind: "technology", name: "React", evidence: "direct", references: 10 },
+    { id: "f-admin", kind: "feature", name: "Admin", evidence: "direct", references: 4 },
+    { id: "f-pay", kind: "feature", name: "Payments", evidence: "direct", references: 5 },
+    { id: "f-checkout", kind: "feature", name: "Checkout flow", evidence: "direct", references: 7 },
+  ],
+};
+
+const item = (snapshot: ReviewSnapshot, id: string) => applyOverrides(snapshot, overrides).items.find((i) => i.id === id);
+
+test("overrides persist after re-analysis", () => {
+  for (const snapshot of [first, second]) {
+    const checkout = item(snapshot, "f-checkout");
+    assert.equal(checkout?.displayName, "주문 결제");
+    assert.equal(checkout?.mergedFrom.length, 1);
+    assert.equal(item(snapshot, "f-pay"), undefined, "merged source is folded into its target");
+    assert.equal(item(snapshot, "f-admin")?.status, "wrong");
+    assert.equal(item(snapshot, "f-admin")?.usableForPath, false);
+  }
+});
+
+test("analysis-side renames are flagged for recheck without dropping the user's name", () => {
+  const checkout = item(second, "f-checkout");
+  assert.equal(checkout?.analysisName, "Checkout flow");
+  assert.equal(checkout?.displayName, "주문 결제");
+  assert.match(checkout?.recheck[0] ?? "", /Checkout → Checkout flow/);
+  assert.deepEqual(item(first, "f-checkout")?.recheck, []);
+});
+
+test("overrides for candidates missing after re-analysis are kept as orphaned", () => {
+  const result = applyOverrides(second, overrides);
+  assert.deepEqual(result.orphaned.map((o) => o.targetId), ["f-legacy"]);
+});
+
+test("user corrections never become code facts", () => {
+  const checkout = item(first, "f-checkout");
+  assert.equal(checkout?.evidence, "direct");
+  assert.equal(checkout?.analysisName, "Checkout");
+  assert.equal(item(first, "f-legacy")?.usableForPath, false);
+});
+
+test("later decisions replace earlier ones; a rename stays", () => {
+  const result = applyOverrides(first, [
+    ...overrides,
+    { kind: "hide", targetId: "f-checkout", seenName: "Checkout" },
+  ]);
+  const checkout = result.items.find((i) => i.id === "f-checkout");
+  assert.equal(checkout?.status, "hidden");
+  assert.equal(checkout?.displayName, "주문 결제");
+});
+
+test("invalid overrides are rejected", () => {
+  const merge = (targetId: string, intoId: string): Override => ({ kind: "merge", targetId, seenName: "", intoId });
+  assert.equal(validateOverride(first, [], merge("f-pay", "f-pay")), "merge-self");
+  assert.equal(validateOverride(first, [], merge("f-pay", "t-react")), "merge-kind");
+  assert.equal(validateOverride(first, overrides, merge("f-checkout", "f-pay")), "merge-cycle");
+  assert.equal(validateOverride(first, [], { kind: "rename", targetId: "f-pay", seenName: "Payment", name: "  " }), "empty-text");
+  assert.equal(validateOverride(first, [], { kind: "hide", targetId: "nope", seenName: "" }), "unknown-target");
+  assert.equal(validateOverride(first, overrides, merge("t-react", "f-checkout")), "merge-kind");
+  assert.equal(validateOverride(first, [], merge("f-admin", "f-checkout")), null);
+});
+
+test("only accepted candidates with code evidence feed learning paths", () => {
+  assert.equal(item(first, "f-checkout")?.usableForPath, true);
+  assert.equal(item(first, "t-react")?.status, "candidate");
+  assert.equal(item(first, "t-react")?.usableForPath, false, "unreviewed is not accepted");
+});
+
+test("merged sources keep the user's label and flag their own re-analysis rename", () => {
+  const checkout = item(second, "f-checkout");
+  assert.deepEqual(checkout?.mergedFrom, ["Payment"]);
+  assert.ok(checkout?.recheck.some((r) => r.includes("병합한 항목") && r.includes("Payment → Payments")));
+});
+
+test("a merge whose kinds diverged after re-analysis is not applied", () => {
+  const third: ReviewSnapshot = {
+    ...second,
+    candidates: second.candidates.map((c) => (c.id === "f-pay" ? { ...c, kind: "technology" as const } : c)),
+  };
+  const result = applyOverrides(third, overrides);
+  assert.ok(result.orphaned.some((o) => o.kind === "merge"));
+  assert.ok(result.items.some((i) => i.id === "f-pay"));
+});
+
+test("restore undoes a merge, hide or wrong mark", () => {
+  const result = applyOverrides(first, [
+    ...overrides,
+    { kind: "restore", targetId: "f-pay", seenName: "Payment" },
+    { kind: "restore", targetId: "f-admin", seenName: "Admin" },
+  ]);
+  assert.equal(result.items.find((i) => i.id === "f-pay")?.status, "candidate");
+  assert.equal(result.items.find((i) => i.id === "f-admin")?.status, "candidate");
+});
+
+test("merging into a hidden or wrong item is rejected", () => {
+  const merge: Override = { kind: "merge", targetId: "f-checkout", seenName: "Checkout", intoId: "f-admin" };
+  assert.equal(validateOverride(first, overrides, merge), "merge-into-excluded");
+});

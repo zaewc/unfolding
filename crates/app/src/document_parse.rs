@@ -8,7 +8,6 @@
 //! never document text, ids or hashes.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use axum::{
     Extension, Json, Router,
@@ -27,15 +26,16 @@ use unfolding_adapters::pdf_parser::PARSER_VERSION;
 use unfolding_adapters::sessions;
 use unfolding_domain::consent::{ConsentItem, ConsentStore, Gate};
 use unfolding_domain::credentials::CredentialCipher;
-use unfolding_domain::document_parse::{DocumentParser, ParseConfig, ParseLimits};
+use unfolding_domain::document_parse::{DocumentParser, ParseConfig};
 
 use crate::auth::{require_web_origin, signed_in_user};
 use crate::error::{ApiError, ErrorKind, RequestId};
+use crate::preview::PreviewConfig;
 use crate::worker::{JobError, Registry};
 
 const MAX_ATTEMPTS: i32 = 3;
 
-/// Parse limits from the environment. Every value is required.
+/// Parse limits from the environment (shared with the masking preview). Every value is required.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ParseSettings {
     pub config: ParseConfig,
@@ -48,40 +48,13 @@ impl ParseSettings {
         Self::from_lookup(|name| std::env::var(name))
     }
 
+    /// Delegates to the one shared reader of the `UNFOLDING_PARSE_*` set
+    /// ([`PreviewConfig`], also used by the masking preview), so a single
+    /// environment configures both features.
     pub fn from_lookup(
         lookup: impl Fn(&str) -> Result<String, std::env::VarError>,
     ) -> Result<Option<Self>, String> {
-        const NAMES: [&str; 5] = [
-            "UNFOLDING_PARSE_MAX_PAGES",
-            "UNFOLDING_PARSE_MAX_DECOMPRESSED_BYTES",
-            "UNFOLDING_PARSE_TIMEOUT_SECS",
-            "UNFOLDING_PARSE_MAX_OBJECTS",
-            "UNFOLDING_PARSE_MIN_PAGE_CHARS",
-        ];
-        if NAMES.iter().all(|n| lookup(n).is_err()) {
-            return Ok(None);
-        }
-        let number = |name: &str| -> Result<u64, String> {
-            lookup(name)
-                .ok()
-                .and_then(|v| v.trim().parse::<u64>().ok())
-                .filter(|n| *n > 0)
-                .ok_or_else(|| format!("{name} must be set to a positive integer"))
-        };
-        let [pages, bytes, secs, objects, min_chars] = NAMES.map(number);
-        Ok(Some(Self {
-            config: ParseConfig {
-                limits: ParseLimits {
-                    max_pages: u32::try_from(pages?)
-                        .map_err(|_| format!("{} is too large", NAMES[0]))?,
-                    max_decompressed_bytes: bytes?,
-                    timeout: Duration::from_secs(secs?),
-                    max_objects: objects?,
-                },
-                min_page_chars: usize::try_from(min_chars?)
-                    .map_err(|_| format!("{} is too large", NAMES[4]))?,
-            },
-        }))
+        Ok(PreviewConfig::from_lookup(lookup)?.map(|c| Self { config: c.0 }))
     }
 
     /// Part of the dedupe key: a different limit set parses again.
@@ -294,6 +267,7 @@ async fn start(
 mod tests {
     use super::*;
     use std::env::VarError;
+    use std::time::Duration;
 
     fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Result<String, VarError> + 'a {
         move |name| {
@@ -308,9 +282,9 @@ mod tests {
     const ALL: [(&str, &str); 5] = [
         ("UNFOLDING_PARSE_MAX_PAGES", "500"),
         ("UNFOLDING_PARSE_MAX_DECOMPRESSED_BYTES", "8388608"),
-        ("UNFOLDING_PARSE_TIMEOUT_SECS", "10"),
+        ("UNFOLDING_PARSE_TIMEOUT_MS", "10000"),
         ("UNFOLDING_PARSE_MAX_OBJECTS", "10000"),
-        ("UNFOLDING_PARSE_MIN_PAGE_CHARS", "10"),
+        ("UNFOLDING_PARSE_COVERAGE_THRESHOLD", "10"),
     ];
 
     #[test]

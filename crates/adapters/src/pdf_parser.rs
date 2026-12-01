@@ -57,7 +57,8 @@ where
     match tokio::time::timeout(timeout, task).await {
         Err(_) => Err(ParseFailure::RejectedLimit(LimitKind::Time)),
         Ok(Err(_join)) => Err(ParseFailure::ParserFailed),
-        Ok(Ok(Err(_panic))) => Err(ParseFailure::ParserFailed),
+        // The payload may hold input fragments: dropped unread, never formatted.
+        Ok(Ok(Err(_))) => Err(ParseFailure::ParserFailed),
         Ok(Ok(Ok(result))) => result,
     }
 }
@@ -318,6 +319,17 @@ mod tests {
         .await;
         assert_eq!(r, Err(ParseFailure::ParserFailed));
         assert!(!format!("{r:?}").contains("synthetic-secret"));
+    }
+
+    #[tokio::test]
+    async fn string_payload_panic_leaves_no_sentinel() {
+        let sentinel = "sentinel-owned-payload-9f3a";
+        let r = run_guarded(Duration::from_secs(5), move || {
+            std::panic::panic_any(format!("lopdf failed near {sentinel}"))
+        })
+        .await;
+        assert_eq!(r, Err(ParseFailure::ParserFailed));
+        assert!(!format!("{r:?}").contains(sentinel));
     }
 
     #[tokio::test]

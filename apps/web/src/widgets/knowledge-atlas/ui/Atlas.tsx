@@ -528,7 +528,7 @@ function ContextPanel({ g, node, focus, from, onSelect, onFocus, children }: {
     return (
       <>
         <h2 id="panel-title">Context Panel</h2>
-        <p>기능을 선택하면 직접 연결된 기술·개념만 펼쳐집니다. 선택은 지도를 움직이지 않습니다.</p>
+        <p>기능을 선택하면 직접 연결된 기술·모듈만 펼쳐집니다. 선택은 지도를 움직이지 않습니다.</p>
       </>
     );
   }
@@ -557,8 +557,8 @@ function ContextPanel({ g, node, focus, from, onSelect, onFocus, children }: {
       <div className="mt-4 flex flex-wrap gap-2">
         {focus !== node.id && <button type="button" onClick={() => { onFocus(node.id); }} className="button">이 대상으로 집중</button>}
         {lesson ? (
-          <Link href={lessonHref(lesson, project.snapshotId, from)} className="button primary">이 개념 배우기</Link>
-        ) : node.kind === "module" ? <p className="text-sm">이 개념의 레슨은 아직 없습니다.</p> : null}
+          <Link href={lessonHref(lesson, project.snapshotId, from)} className="button primary">이 모듈 배우기</Link>
+        ) : node.kind === "module" ? <p className="text-sm">이 모듈의 레슨은 아직 없습니다.</p> : null}
         {node.id === FLOW_FEATURE && (
           <Link href={`/prototype/projects/${project.id}/features/${node.id}?${new URLSearchParams({ snapshot: project.snapshotId, from })}`} className="button">
             코드 흐름 보기

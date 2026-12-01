@@ -76,7 +76,7 @@ export async function LessonPage(props: {
       body: (
         <>
           <p>{lesson.goal}</p>
-          <p>이 개념은 {concept.name} 모듈입니다. {concept.summary}</p>
+          <p>이 레슨은 {concept.name} 모듈을 다룹니다. {concept.summary}</p>
         </>
       ),
     },

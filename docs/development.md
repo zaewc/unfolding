@@ -227,6 +227,16 @@ ID·시크릿 쌍 검증은 단위 테스트가 확인하고, 데이터베이스
 | `GET /auth/session` | 쿠키의 세션이 유효하면 `{user_id, login}`(`login`은 표시용이며 식별자가 아님), 아니면 401 |
 | `POST /auth/logout` | `Origin`이 `UNFOLDING_WEB_ORIGIN`과 정확히 같을 때만 세션 폐기, 아니면 403 |
 
+동의 기록(#252)은 같은 조건(GitHub 로그인 설정)에서 로그인한 본인 것만 다룬다. **[제안]** 쓰기는 `Origin` 검사를 거친다.
+
+| 경로 | 동작 |
+| --- | --- |
+| `GET /consents` | 항목 4개(`storage`·`analysis`·`ai_text`·`ai_image`)의 현재 상태, `usable`, 철회 generation |
+| `POST /consents/{item}/grant` | 본문 `{scope, notice_version}`. 선행 항목이 없으면 400. `ai_text`·`ai_image`는 아래 플래그가 꺼져 있으면 403 |
+| `POST /consents/{item}/withdraw` | 즉시 철회(뒤따르는 항목도 함께), generation 증가 |
+
+`UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED`(`true`/`false`, 기본 `false`)가 꺼져 있으면 기록이 있어도 C3·C4는 항상 사용 불가다. #99 서면 근거와 법률 검토가 끝나기 전에는 켜지 않는다.
+
 쿠키는 HttpOnly·SameSite=Lax이고 웹 origin이 https이면 Secure가 붙는다(콜백은 github.com에서 오는 최상위 GET이라 Lax로 충분하다).
 `state` 쿠키는 성공·state 불일치·GitHub 거절·잘못된 쿼리(중복 파라미터 포함)를 가리지 않고 콜백이 한 번 처리되면 만료시킨다. 응답은 `no-store`다.
 오류 응답과 로그에는 code·state·토큰·시크릿이 없다(콜백은 정적 라우트 이름만 기록).

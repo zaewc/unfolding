@@ -364,6 +364,15 @@ GUI 도구(VS Code의 커밋 버튼 등)에서 `pnpm`·`cargo`를 못 찾으면 
 **[제안]** `ai_usage` 행은 삭제하지 않고 유지한다: 계정 열이 불투명 id 문자열이고 사용자 행을 참조하지 않으며 개인정보가 없다(모델·토큰·비용 수치뿐). 연결고리는 묘비의 같은 id뿐이다.
 **[미결정]** 사용량·감사 행의 보관 기간과 만료 후 삭제는 2026-12-01 소유자가 법률 검토 이후로 보류했다(MVP 영향 없음, 기간을 임의로 정하지 않았다). 백업 복원, 제공자 측 삭제, 저장소·스냅샷·레슨 데이터, UI는 이 슬라이스 밖이다.
 
+## 문서 파싱 job — #291
+
+**[확인]** 2026-12-01 저장된 문서를 백그라운드로 파싱하고 결과를 저장한다(AI 호출·마스킹·OCR·UI 없음).
+- **설정(기본값 없음, 소유자 결정 #178)**: `UNFOLDING_PARSE_MAX_PAGES`, `UNFOLDING_PARSE_MAX_DECOMPRESSED_BYTES`, `UNFOLDING_PARSE_TIMEOUT_MS`, `UNFOLDING_PARSE_MAX_OBJECTS`, `UNFOLDING_PARSE_COVERAGE_THRESHOLD`(쪽당 최소 비공백 글자, `min_page_chars`). 마스킹 미리보기(#292)와 같은 한 세트를 `preview::PreviewConfig::from_lookup` 한 곳에서 읽는다. 전부 양의 정수여야 하고 하나도 없으면 기능이 꺼진다(라우트 미마운트, 워커가 핸들러 미등록). 일부만 있거나 값이 잘못되면 값을 출력하지 않고 변수 이름만 밝히며 기동을 거부한다.
+- **job**: 종류 `parse_document`, `owner_id` 설정(계정 삭제가 취소·삭제), 중복 키 = 사용자·문서 id·sha256·파서 버전·한도 버전, payload는 `user_id`·`document_id`만 담는다. 핸들러는 시작할 때 저장·분석 동의를 Gate로 확인하고, 복호화·파싱 뒤 게시 직전에 같은 사용자 행 잠금 트랜잭션에서 동의·job fence(취소 요청 포함)·문서 존재를 다시 확인한다. 하나라도 어긋나면 아무것도 쓰지 않는다(동의 철회는 `consent_withdrawn`으로 재시도 없이 실패, 낡은 fence는 조용히 종료). 파서의 거부(`rejected_*`, `unsupported_scanned`, `parse_failed`)는 job 실패가 아니라 문서의 파싱 상태로 저장한다.
+- **저장**: 테이블 `document_parses`(마이그레이션 `20261201153000`). 문서당 한 행(재파싱은 교체), FK `document_versions`·`users` 모두 `ON DELETE CASCADE`. 열은 상태·파서 버전·쪽 수·쪽별 글자 수(`coverage_pages`/`coverage_chars`)·누락 쪽·경고 코드·한도 종류와, 암호화된 쪽 텍스트(`key_id`·`wrapped_key`·`ciphertext`, 컨텍스트 = 사용자 id + 문서 id)다. 평문 텍스트 열은 없다. 문서 만료·저장 동의 철회·계정 삭제는 cascade로, 분석 동의 철회는 `consent_store`의 훅이 같은 트랜잭션에서 파싱 행과 끝난 `parse_document` job을 삭제하고 진행 중 job에 취소를 요청한다(이후 다시 동의하면 새로 파싱할 수 있다).
+- **엔드포인트**: `POST /documents/{id}/parse`(세션 쿠키·Origin 검사, 사용자는 쿠키로만 정함) → `202 {"state":"accepted"}`, 저장·분석 동의가 없으면 `403 consent_required`, 다른 사용자의 문서나 잘못된 id는 `404`. 업로드 라우트와 같은 조건에 위 설정이 모두 있을 때만 마운트한다. `GET /documents/{id}`는 `parse`(상태·쪽 수·쪽별 글자 수·누락 쪽·경고 코드·한도·시각, 없으면 `null`)를 함께 돌려주며 텍스트는 절대 포함하지 않는다.
+- **로그**: 로그에는 job id·종류·안정 코드만 남고 문서 텍스트·해시·사용자 id는 남지 않는다. 복호화된 쪽(`StoredPage`)의 `Debug`는 텍스트를 가린다.
+
 ## 패닉 로그에 입력 조각 남기지 않기 — #290
 
 **[확인]** 2026-12-01 `unfolding-app`은 시작 시(tracing 초기화 직후, API·워커 공통) 프로세스 전역 패닉 훅(`crates/app/src/panic_hook.rs`)을 설치한다. 훅은 안정 코드 `panic_caught`, 스레드 이름, `file`·`line`만 JSON 로그(`error`)로 남기고 패닉 메시지·페이로드는 읽지도 출력하지도 않는다. 기본 훅을 대체하므로 백트레이스도 출력하지 않는다: `RUST_BACKTRACE=1`로 테스트를 돌려 stderr에 아무것도 나오지 않음을 확인했다.

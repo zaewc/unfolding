@@ -122,7 +122,6 @@ export function ReviewLoading() {
   return <AnalysisReview screen={{ kind: "loading" }} />;
 }
 
-/** Next.js error boundaries receive `reset`; it re-renders the route segment. */
-export function ReviewError({ reset }: { error: Error; reset: () => void }) {
-  return <AnalysisReview screen={{ kind: "error" }} retry={reset} />;
+export function ReviewError({ retry }: { retry: () => void }) {
+  return <AnalysisReview screen={{ kind: "error" }} retry={retry} />;
 }

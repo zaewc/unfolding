@@ -6,5 +6,6 @@ pub mod document;
 pub mod error;
 pub mod http;
 pub mod panic_hook;
+pub mod preview;
 pub mod webhook;
 pub mod worker;

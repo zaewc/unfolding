@@ -58,13 +58,28 @@ async fn serve_api(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                     unfolding_adapters::credential_cipher::EnvelopeCipher::from_lookup(|name| {
                         std::env::var(name)
                     })?;
+                let cipher: std::sync::Arc<dyn unfolding_domain::credentials::CredentialCipher> =
+                    std::sync::Arc::new(cipher);
+                if let Some(parse) = unfolding_app::preview::PreviewConfig::from_env()? {
+                    tracing::info!("preview_route_enabled");
+                    extra = extra.merge(unfolding_app::preview::routes(
+                        unfolding_app::preview::PreviewState {
+                            pool: pool.clone(),
+                            policy: Default::default(),
+                            web_origin: config.web_origin.clone(),
+                            gate: Default::default(),
+                            cipher: cipher.clone(),
+                            config: parse,
+                        },
+                    ));
+                }
                 extra = extra.merge(unfolding_app::document::routes(
                     unfolding_app::document::DocumentState {
                         pool: pool.clone(),
                         policy: Default::default(),
                         web_origin: config.web_origin.clone(),
                         gate: Default::default(),
-                        cipher: std::sync::Arc::new(cipher),
+                        cipher,
                         max_bytes,
                         retention_days: config.document_retention_days,
                     },

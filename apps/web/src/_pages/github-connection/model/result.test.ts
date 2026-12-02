@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { NOT_INSTALLED, RESULT_VIEWS, canonicalPath, pathFor, readResult, viewFor } from "./result.ts";
+import { NOT_INSTALLED, RESULT_VIEWS, canonicalPath, pathFor, readIntegration, readResult, viewFor } from "./result.ts";
 
 test("reads only the fixed result codes", () => {
   for (const code of Object.keys(RESULT_VIEWS)) {
@@ -41,4 +41,18 @@ test("drops callback values and unknown codes from the URL", () => {
 test("retry links keep a recognized result", () => {
   assert.equal(pathFor(null), "/connect/github");
   assert.equal(pathFor("pending"), "/connect/github?result=pending");
+});
+
+test("keeps a well-formed integration id only with a connected result", () => {
+  const id = "0b9e1d7a-2c3f-4e5a-9b8c-1d2e3f4a5b6c";
+  assert.equal(readIntegration("connected", id), id);
+  assert.equal(readIntegration("pending", id), null);
+  assert.equal(readIntegration("connected", "123"), null);
+  assert.equal(canonicalPath({ result: "connected", integration: id }), null);
+  assert.equal(
+    canonicalPath({ result: "connected", integration: id, installation_id: "9" }),
+    `/connect/github?result=connected&integration=${id}`,
+  );
+  assert.equal(canonicalPath({ result: "pending", integration: id }), "/connect/github?result=pending");
+  assert.equal(canonicalPath({ result: "connected", integration: "x" }), "/connect/github?result=connected");
 });

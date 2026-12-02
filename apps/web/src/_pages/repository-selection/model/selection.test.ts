@@ -1,0 +1,26 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { CREATE_ERRORS, listProblem, readCreateError, readCursor, readIntegration } from "./selection.ts";
+
+test("reads only well-formed ids, cursors and error codes", () => {
+  assert.equal(readIntegration("0b9e1d7a-2c3f-4e5a-9b8c-1d2e3f4a5b6c"), "0b9e1d7a-2c3f-4e5a-9b8c-1d2e3f4a5b6c");
+  for (const bad of ["", "123", "../x", "0b9e1d7a-2c3f-4e5a-9b8c-1d2e3f4a5b6c/x"]) {
+    assert.equal(readIntegration(bad), null, bad);
+  }
+  assert.equal(readCursor("abc_DEF-1="), "abc_DEF-1=");
+  for (const bad of [undefined, "", "a b", "a&b=c", ["abc"], "x".repeat(257)]) {
+    assert.equal(readCursor(bad), null, String(bad));
+  }
+  for (const code of Object.keys(CREATE_ERRORS)) {
+    assert.equal(readCreateError(code), code);
+  }
+  assert.equal(readCreateError("conflict"), null);
+});
+
+test("list failures point to a recovery that can work", () => {
+  assert.equal(listProblem({ kind: "unavailable" }).next, "retry");
+  assert.equal(listProblem({ kind: "invalid" }).next, "retry");
+  assert.equal(listProblem({ kind: "forbidden" }).next, "reconnect");
+  assert.equal(listProblem({ kind: "deleting" }).next, "reconnect");
+  assert.equal(listProblem({ kind: "signed-out" }).next, "sign-in");
+});

@@ -423,3 +423,72 @@ fn minimal_then_mask_composes() {
         vec![Kind::Email, Kind::Phone]
     );
 }
+
+// Regression tests from the Korean resume PDF corpus (#302): PDF text extraction
+// puts each text run on its own line, so values can arrive split by a line break.
+
+#[test]
+fn email_split_across_extracted_lines_is_masked_whole() {
+    for s in [
+        "narae.kang\n@example\n.com",
+        "narae.kang\n@example.com",
+        "narae.kang@\nexample.com",
+        "narae\n.kang@example.com",
+    ] {
+        let out = m(&format!("이메일 {s} 로 연락"));
+        assert_eq!(out.replacements.len(), 1, "{s:?} -> {out}");
+        assert_eq!(out.replacements[0].kind, Kind::Email);
+        assert_eq!(out.text, "이메일 [EMAIL_1] 로 연락", "{s:?}");
+    }
+}
+
+#[test]
+fn same_email_split_differently_gets_one_placeholder() {
+    let out = m("a.b\n@example.com 그리고 a.b@example.com");
+    assert_eq!(out.text, "[EMAIL_1] 그리고 [EMAIL_1]");
+}
+
+#[test]
+fn line_break_does_not_glue_prose_into_an_email() {
+    for s in [
+        "메일은 아래\nfoo@example.com",
+        "end.\nfoo@example.com",
+        "foo@example.com\n- 다음 항목",
+        "foo@example.com\nNext line",
+    ] {
+        let out = m(s);
+        assert_eq!(out.replacements.len(), 1, "{s:?}");
+        let r = &out.replacements[0].original_range;
+        let masked: String = s.chars().skip(r.start).take(r.len()).collect();
+        assert_eq!(masked, "foo@example.com", "{s:?}");
+    }
+}
+
+#[test]
+fn url_wrapped_across_extracted_lines_is_masked_whole() {
+    for s in [
+        "https://blog.\nexample.com/narae\n-kang/posts",
+        "https://blog.example.com/a/\nb/c",
+        "https://blog.example.com/a\n-b",
+    ] {
+        let out = m(&format!("블로그: {s}\n경력"));
+        assert_eq!(out.replacements.len(), 1, "{s:?} -> {out}");
+        assert_eq!(out.replacements[0].kind, Kind::Url);
+        assert_eq!(out.text, "블로그: [URL_1]\n경력", "{s:?}");
+    }
+}
+
+#[test]
+fn url_line_break_does_not_swallow_the_next_line() {
+    for s in [
+        "https://example.com/a\n- 다음 항목",
+        "https://example.com/a\n다음 줄",
+        "https://example.com/a.\nNext line",
+        "https://example.com/a\n\n기술",
+    ] {
+        let out = m(s);
+        assert_eq!(out.replacements.len(), 1, "{s:?}");
+        let r = &out.replacements[0].original_range;
+        assert_eq!(r.end, "https://example.com/a".chars().count(), "{s:?}");
+    }
+}

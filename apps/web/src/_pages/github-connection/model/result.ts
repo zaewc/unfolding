@@ -41,8 +41,8 @@ export const NOT_INSTALLED: ResultView = {
 
 export const RESULT_VIEWS: Record<ConnectionResult, ResultView> = {
   connected: {
-    title: "GitHub 설치를 마쳤습니다",
-    body: "서버가 설치 완료를 알려 왔습니다. 연결된 계정과 저장소는 저장소 선택 단계에서 서버가 다시 확인하며, 저장소 선택은 아직 준비 중입니다.",
+    title: "설치 결과를 받았습니다",
+    body: "GitHub 설치를 마쳤다는 결과로 돌아왔지만 이 화면은 연결을 확인하지 않습니다. 연결 여부는 저장소 선택 단계에서 서버가 확인하며, 저장소 선택은 아직 준비 중입니다.",
     tone: "status",
     action: null,
   },
@@ -87,9 +87,14 @@ export function viewFor(result: ConnectionResult | null): ResultView {
  * (installation_id, setup_action, state...) or an unknown code is dropped so it
  * never stays in the address bar or history.
  */
+/** The page URL for a result; used for redirects and for retry links. */
+export function pathFor(result: ConnectionResult | null): string {
+  return result === null ? "/connect/github" : `/connect/github?result=${result}`;
+}
+
 export function canonicalPath(query: Record<string, string | string[] | undefined>): string | null {
   const result = readResult(query.result);
-  const canonical = result === null ? "/connect/github" : `/connect/github?result=${result}`;
+  const canonical = pathFor(result);
   const keys = Object.keys(query);
   const isCanonical =
     result === null ? keys.length === 0 : keys.length === 1 && keys[0] === "result";

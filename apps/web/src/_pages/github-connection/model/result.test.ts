@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { NOT_INSTALLED, RESULT_VIEWS, canonicalPath, readResult, viewFor } from "./result.ts";
+import { NOT_INSTALLED, RESULT_VIEWS, canonicalPath, pathFor, readResult, viewFor } from "./result.ts";
 
 test("reads only the fixed result codes", () => {
   for (const code of Object.keys(RESULT_VIEWS)) {
@@ -36,4 +36,9 @@ test("drops callback values and unknown codes from the URL", () => {
   );
   assert.equal(canonicalPath({ result: "bogus" }), "/connect/github");
   assert.equal(canonicalPath({ installation_id: "999" }), "/connect/github");
+});
+
+test("retry links keep a recognized result", () => {
+  assert.equal(pathFor(null), "/connect/github");
+  assert.equal(pathFor("pending"), "/connect/github?result=pending");
 });

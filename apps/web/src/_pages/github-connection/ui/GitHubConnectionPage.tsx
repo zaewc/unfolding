@@ -5,7 +5,7 @@ import { InstallForm } from "@/features/github-install";
 import { SignInButton } from "@/features/sign-in";
 import { readSession, SESSION_COOKIE } from "@/shared/api";
 import { BrandBar } from "@/widgets/brand-bar";
-import { canonicalPath, readResult, viewFor } from "../model/result";
+import { canonicalPath, pathFor, readResult, viewFor } from "../model/result";
 
 export async function GitHubConnectionPage({
   searchParams,
@@ -17,6 +17,7 @@ export async function GitHubConnectionPage({
   if (canonical !== null) {
     redirect(canonical);
   }
+  const result = readResult(query.result);
   const jar = await cookies();
   const session = await readSession(jar.get(SESSION_COOKIE)?.value);
 
@@ -32,7 +33,7 @@ export async function GitHubConnectionPage({
           </p>
           <p className="action">
             {/* A plain anchor on purpose: a full reload re-reads the session from the API. */}
-            <a className="button" href="/connect/github">
+            <a className="button" href={pathFor(result)}>
               다시 시도
             </a>
           </p>
@@ -56,7 +57,7 @@ export async function GitHubConnectionPage({
     );
   }
 
-  const view = viewFor(readResult(query.result));
+  const view = viewFor(result);
   return (
     <>
       <BrandBar>

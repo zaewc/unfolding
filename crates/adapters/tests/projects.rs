@@ -200,6 +200,13 @@ async fn migration_refuses_legacy_orphans_and_enforces_job_fk(pool: PgPool) {
             .unwrap()
             .is_foreign_key_violation()
     );
+    // create_project now reads github_installation_denials from a later migration.
+    for migration in migrations.iter().filter(|m| m.version > 20261201170000) {
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
     let record = fixture(&pool).await;
     let id = create_project(&pool, &record).await.unwrap().unwrap();
     sqlx::query("INSERT INTO jobs (kind, project_id) VALUES ('synthetic',$1)")
@@ -207,4 +214,41 @@ async fn migration_refuses_legacy_orphans_and_enforces_job_fk(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn installation_and_repository_denials_hide_projects(pool: PgPool) {
+    let mut record = fixture(&pool).await;
+    let id = create_project(&pool, &record).await.unwrap().unwrap();
+    for (repository_id, hidden) in [(51_i64, false), (50, true), (0, true)] {
+        sqlx::query("DELETE FROM github_installation_denials")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO github_installation_denials VALUES (10,'development',20,$1)")
+            .bind(repository_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let read = read_project(&pool, record.owner_id, id).await.unwrap();
+        assert_eq!(read.is_none(), hidden, "denial {repository_id}");
+        record.selected_branch = format!("branch-{repository_id}");
+        let created = create_project(&pool, &record).await.unwrap();
+        assert_eq!(created.is_none(), hidden, "denial {repository_id}");
+    }
+    let mut change = ConnectionTransition {
+        project_id: id,
+        owner_id: record.owner_id,
+        generation: 1,
+        target: ConnectionState::Suspended,
+    };
+    assert!(transition_connection(&pool, &change).await.unwrap());
+    change.generation = 2;
+    change.target = ConnectionState::Active;
+    assert!(!transition_connection(&pool, &change).await.unwrap());
+    sqlx::query("DELETE FROM github_installation_denials")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(transition_connection(&pool, &change).await.unwrap());
 }

@@ -5,7 +5,7 @@ import { InstallForm } from "@/features/github-install";
 import { SignInButton } from "@/features/sign-in";
 import { readSession, SESSION_COOKIE } from "@/shared/api";
 import { BrandBar } from "@/widgets/brand-bar";
-import { canonicalPath, pathFor, readResult, viewFor } from "../model/result";
+import { canonicalPath, pathFor, readIntegration, readResult, viewFor } from "../model/result";
 
 export async function GitHubConnectionPage({
   searchParams,
@@ -18,6 +18,7 @@ export async function GitHubConnectionPage({
     redirect(canonical);
   }
   const result = readResult(query.result);
+  const integration = readIntegration(result, query.integration);
   const jar = await cookies();
   const session = await readSession(jar.get(SESSION_COOKIE)?.value);
 
@@ -33,7 +34,7 @@ export async function GitHubConnectionPage({
           </p>
           <p className="action">
             {/* A plain anchor on purpose: a full reload re-reads the session from the API. */}
-            <a className="button" href={pathFor(result)}>
+            <a className="button" href={pathFor(result, integration)}>
               다시 시도
             </a>
           </p>
@@ -71,6 +72,13 @@ export async function GitHubConnectionPage({
           </p>
         ) : (
           <p role="status">{view.body}</p>
+        )}
+        {integration === null ? null : (
+          <p className="action">
+            <Link className="button primary" href={`/connect/github/${integration}`}>
+              저장소 고르기
+            </Link>
+          </p>
         )}
         {view.action === null ? null : (
           <div className="action">

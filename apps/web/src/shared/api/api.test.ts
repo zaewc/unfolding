@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it, mock } from "node:test";
-import { endSession, isSessionToken, readSession } from "./api.ts";
+import { endSession, isInstallLocation, isSessionToken, readSession, startInstall } from "./api.ts";
 
 interface Call {
   url: string;
@@ -113,6 +113,65 @@ describe("endSession", () => {
       mock.restoreAll();
       stubFetch(respond);
       assert.equal(await endSession("tok"), "unavailable");
+    }
+  });
+});
+
+describe("startInstall", () => {
+  const redirectTo = (location: string, status = 303) =>
+    new Response(null, { status, headers: { location } });
+
+  it("posts with the session cookie and web origin, without following redirects", async () => {
+    process.env.UNFOLDING_API_ORIGIN = "http://api.test:9";
+    process.env.UNFOLDING_WEB_ORIGIN = "http://web.test:8";
+    const calls = stubFetch(() =>
+      redirectTo("https://github.com/apps/unfolding/installations/new?state=s"),
+    );
+    assert.deepEqual(await startInstall("tok"), {
+      kind: "redirect",
+      location: "https://github.com/apps/unfolding/installations/new?state=s",
+    });
+    assert.equal(calls[0]?.url, "http://api.test:9/integrations/github/install");
+    assert.equal(calls[0]?.init?.method, "POST");
+    assert.equal(calls[0]?.init?.redirect, "manual");
+    assert.deepEqual(calls[0]?.init?.headers, {
+      cookie: "unfolding_session=tok",
+      origin: "http://web.test:8",
+    });
+  });
+
+  it("maps 401 and 403 to their own outcomes", async () => {
+    stubFetch(() => new Response(null, { status: 401 }));
+    assert.deepEqual(await startInstall("tok"), { kind: "signed-out" });
+    mock.restoreAll();
+    stubFetch(() => new Response(null, { status: 403 }));
+    assert.deepEqual(await startInstall("tok"), { kind: "refused" });
+  });
+
+  it("treats a missing route, provider failure, bad redirect or network error as unavailable", async () => {
+    for (const respond of [
+      () => new Response(null, { status: 404 }),
+      () => new Response(null, { status: 503 }),
+      () => new Response(null, { status: 200 }),
+      () => redirectTo("https://evil.test/install"),
+      () => redirectTo("http://github.com/apps/unfolding"),
+      () => new Response(null, { status: 302 }),
+    ]) {
+      mock.restoreAll();
+      stubFetch(respond);
+      assert.deepEqual(await startInstall("tok"), { kind: "unavailable" });
+    }
+    mock.restoreAll();
+    stubFetch(() => Promise.reject(new Error("down")));
+    assert.deepEqual(await startInstall("tok"), { kind: "unavailable" });
+  });
+});
+
+describe("isInstallLocation", () => {
+  it("accepts only https github.com URLs", () => {
+    assert.equal(isInstallLocation("https://github.com/apps/x/installations/new"), true);
+    for (const bad of [null, "", "/local", "https://github.com.evil.test/x", "javascript:alert(1)"]) {
+      assert.equal(isInstallLocation(bad), false, String(bad));
     }
   });
 });

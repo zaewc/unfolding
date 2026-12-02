@@ -43,10 +43,14 @@ fn cycles_are_rejected_with_their_path() {
 #[test]
 fn self_and_unknown_prerequisites_are_rejected() {
     let mut concepts = base();
-    concepts[1].prerequisites.push("react.components".to_owned());
+    concepts[1]
+        .prerequisites
+        .push("react.components".to_owned());
     assert_eq!(
         Catalog::build(1, concepts),
-        Err(CatalogError::SelfPrerequisite("react.components".to_owned()))
+        Err(CatalogError::SelfPrerequisite(
+            "react.components".to_owned()
+        ))
     );
 
     let mut concepts = base();
@@ -105,7 +109,12 @@ fn shared_prerequisites_are_learned_once_in_order() {
     let order = catalog.learning_order(&["react.state", "next.routing", "unknown"]);
     assert_eq!(
         order.order,
-        ["js.modules", "react.components", "react.state", "next.routing"]
+        [
+            "js.modules",
+            "react.components",
+            "react.state",
+            "next.routing"
+        ]
     );
     assert_eq!(order.missing, ["unknown"]);
 }
@@ -116,10 +125,7 @@ fn ai_proposals_are_checked_and_only_accepted_into_a_new_version() {
 
     let good = vec![concept("react.fx", "react", "Effects", &["react.state"])];
     assert_eq!(catalog.check_proposal(&good), Ok(()));
-    assert!(
-        catalog.get("react.fx").is_none(),
-        "check does not mutate"
-    );
+    assert!(catalog.get("react.fx").is_none(), "check does not mutate");
 
     let next = catalog.accept_proposal(&good).expect("accepted");
     assert_eq!(next.version(), 4);

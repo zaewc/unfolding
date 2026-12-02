@@ -35,12 +35,22 @@ pub struct Concept {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CatalogError {
     InvalidId(String),
-    InvalidTechnology { concept: String },
-    InvalidTitle { concept: String },
+    InvalidTechnology {
+        concept: String,
+    },
+    InvalidTitle {
+        concept: String,
+    },
     DuplicateId(String),
     /// 같은 기술 안에서 제목이 겹친다. 자동 병합하지 않고 큐레이션 입력 오류로 돌려준다.
-    DuplicateTitle { technology: String, title: String },
-    UnknownPrerequisite { concept: String, prerequisite: String },
+    DuplicateTitle {
+        technology: String,
+        title: String,
+    },
+    UnknownPrerequisite {
+        concept: String,
+        prerequisite: String,
+    },
     SelfPrerequisite(String),
     /// 순환 경로. 첫 원소와 마지막 원소가 같다.
     Cycle(Vec<String>),

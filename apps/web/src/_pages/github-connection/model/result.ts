@@ -42,7 +42,7 @@ export const NOT_INSTALLED: ResultView = {
 export const RESULT_VIEWS: Record<ConnectionResult, ResultView> = {
   connected: {
     title: "설치 결과를 받았습니다",
-    body: "GitHub 설치를 마쳤다는 결과로 돌아왔지만 이 화면은 연결을 확인하지 않습니다. 연결 여부는 저장소 선택 단계에서 서버가 확인하며, 저장소 선택은 아직 준비 중입니다.",
+    body: "GitHub 설치를 마쳤다는 결과로 돌아왔지만 이 화면은 연결을 확인하지 않습니다. 연결 여부는 저장소를 고를 때 서버가 확인합니다.",
     tone: "status",
     action: null,
   },
@@ -82,21 +82,40 @@ export function viewFor(result: ConnectionResult | null): ResultView {
   return result === null ? NOT_INSTALLED : RESULT_VIEWS[result];
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The service Integration id the setup callback may add to a connected result. It
+ * only picks the next page; the API re-checks it against the session there.
+ */
+export function readIntegration(
+  result: ConnectionResult | null,
+  value: string | string[] | undefined,
+): string | null {
+  return result === "connected" && typeof value === "string" && UUID.test(value) ? value : null;
+}
+
+/** The page URL for a result; used for redirects and for retry links. */
+export function pathFor(result: ConnectionResult | null, integration: string | null = null): string {
+  if (result === null) {
+    return "/connect/github";
+  }
+  const base = `/connect/github?result=${result}`;
+  const id = readIntegration(result, integration ?? undefined);
+  return id === null ? base : `${base}&integration=${id}`;
+}
+
 /**
  * The canonical URL for a query: null when it already is canonical. Any other key
  * (installation_id, setup_action, state...) or an unknown code is dropped so it
  * never stays in the address bar or history.
  */
-/** The page URL for a result; used for redirects and for retry links. */
-export function pathFor(result: ConnectionResult | null): string {
-  return result === null ? "/connect/github" : `/connect/github?result=${result}`;
-}
-
 export function canonicalPath(query: Record<string, string | string[] | undefined>): string | null {
   const result = readResult(query.result);
-  const canonical = pathFor(result);
-  const keys = Object.keys(query);
-  const isCanonical =
-    result === null ? keys.length === 0 : keys.length === 1 && keys[0] === "result";
-  return isCanonical ? null : canonical;
+  const integration = readIntegration(result, query.integration);
+  const canonical = pathFor(result, integration);
+  const expected = [result === null ? null : "result", integration === null ? null : "integration"];
+  const keys = Object.keys(query).sort();
+  const wanted = expected.filter((k) => k !== null).sort();
+  return keys.length === wanted.length && keys.every((k, i) => k === wanted[i]) ? null : canonical;
 }

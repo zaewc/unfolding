@@ -1,0 +1,59 @@
+import type { ProjectCreation } from "@/shared/api";
+
+// Same shape as shared/api isUuid; repeated because node --test cannot resolve "@/".
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export interface Selection {
+  integrationId: string;
+  repositoryId: number;
+  branch: string;
+}
+
+// Git ref names never contain ":" or whitespace; the API still validates the branch.
+const BRANCH = /^[^\s:~^?*[\\\u0000-\u001f\u007f]{1,255}$/;
+
+/**
+ * The repository radio carries "<id>:<default branch>". An empty branch field means
+ * the default branch. Anything malformed is rejected before calling the API.
+ */
+export function parseSelection(input: {
+  integration: unknown;
+  repository: unknown;
+  branch: unknown;
+}): Selection | null {
+  if (typeof input.integration !== "string" || !UUID.test(input.integration) || typeof input.repository !== "string") {
+    return null;
+  }
+  const split = input.repository.indexOf(":");
+  if (split <= 0) {
+    return null;
+  }
+  const idText = input.repository.slice(0, split);
+  const repositoryId = Number(idText);
+  if (!/^[1-9][0-9]{0,15}$/.test(idText) || !Number.isSafeInteger(repositoryId)) {
+    return null;
+  }
+  const typed = typeof input.branch === "string" ? input.branch.trim() : "";
+  const branch = typed === "" ? input.repository.slice(split + 1) : typed;
+  return BRANCH.test(branch) ? { integrationId: input.integration, repositoryId, branch } : null;
+}
+
+export type SelectionError = "invalid" | "forbidden" | "deleting" | "unavailable";
+
+export function selectionPath(integrationId: string, error: SelectionError | null = null): string {
+  const base = `/connect/github/${integrationId}`;
+  return error === null ? base : `${base}?error=${error}`;
+}
+
+/** Where the browser goes after a creation attempt. */
+export function afterCreation(integrationId: string, outcome: ProjectCreation): string {
+  switch (outcome.kind) {
+    case "created":
+      // The #45 entry: the project starts unanalysed; nothing here claims it is ready.
+      return `/projects/${outcome.projectId}/analysis`;
+    case "signed-out":
+      return "/connect/github";
+    default:
+      return selectionPath(integrationId, outcome.kind);
+  }
+}

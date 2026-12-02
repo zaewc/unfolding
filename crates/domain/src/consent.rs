@@ -70,6 +70,29 @@ pub struct ItemState {
     pub notice_version: i32,
     /// Opaque scope identifier or hash the user consented to.
     pub scope: String,
+    /// The user checked the third-party-information attestation with this record.
+    pub third_party_attested: bool,
+    /// The user confirmed being 14 or older with this record (assertion only).
+    pub age_14_plus_attested: bool,
+}
+
+/// The two assertions a storage grant must carry (#304). Booleans only: no birth
+/// date or age is ever recorded, and the wording is pending legal review.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Attestations {
+    pub third_party: bool,
+    pub age_14_plus: bool,
+}
+
+impl Attestations {
+    pub const BOTH: Self = Self {
+        third_party: true,
+        age_14_plus: true,
+    };
+
+    pub fn complete(self) -> bool {
+        self.third_party && self.age_14_plus
+    }
 }
 
 /// A user's current consents plus their withdrawal generation.
@@ -102,6 +125,13 @@ impl Snapshot {
     pub fn is_granted(&self, item: ConsentItem) -> bool {
         self.state(item).is_some_and(|s| s.granted)
     }
+
+    /// Whether the current storage record is granted and carries both attestations.
+    /// Records written before #304 carry neither, so they never satisfy this.
+    pub fn storage_attested(&self) -> bool {
+        self.state(ConsentItem::Storage)
+            .is_some_and(|s| s.granted && s.third_party_attested && s.age_14_plus_attested)
+    }
 }
 
 /// Server-side switch for external AI transfer. Off by default; turning it on
@@ -128,10 +158,18 @@ impl Gate {
         }
         true
     }
+
+    /// Whether a document may be stored now: storage is usable and its current
+    /// record carries both attestations (#304).
+    pub fn can_store(&self, snapshot: &Snapshot) -> bool {
+        self.can_use(snapshot, ConsentItem::Storage) && snapshot.storage_attested()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConsentError {
+    /// A storage grant without both attestations.
+    AttestationRequired,
     /// The prerequisite item is not currently granted.
     PrerequisiteMissing,
     /// The scope or notice version is not a valid identifier.
@@ -142,6 +180,7 @@ pub enum ConsentError {
 impl fmt::Display for ConsentError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            Self::AttestationRequired => "storage consent needs both attestations",
             Self::PrerequisiteMissing => "prerequisite consent is not granted",
             Self::Invalid => "invalid consent scope or notice version",
             Self::Unavailable => "consent store unavailable",
@@ -172,13 +211,30 @@ pub trait ConsentStore {
     /// scope differs from the item's previous record; a changed notice version
     /// alone keeps the revision. Granting an already granted item with the same
     /// scope and notice version appends nothing. Requires the prerequisite granted.
+    ///
+    /// A storage grant needs both attestations (`AttestationRequired` otherwise).
+    /// Re-granting storage with unchanged scope and notice version appends a
+    /// record (same revision) only when the current one lacks them. Attestations
+    /// are ignored and not stored for other items.
+    fn grant_attested(
+        &self,
+        user: Self::UserId,
+        item: ConsentItem,
+        scope: &str,
+        notice_version: i32,
+        attestations: Attestations,
+    ) -> impl Future<Output = Result<Snapshot, ConsentError>> + Send;
+
+    /// [`ConsentStore::grant_attested`] without attestations: refused for storage.
     fn grant(
         &self,
         user: Self::UserId,
         item: ConsentItem,
         scope: &str,
         notice_version: i32,
-    ) -> impl Future<Output = Result<Snapshot, ConsentError>> + Send;
+    ) -> impl Future<Output = Result<Snapshot, ConsentError>> + Send {
+        self.grant_attested(user, item, scope, notice_version, Attestations::default())
+    }
 
     /// Records a withdrawal immediately, and withdraws every dependent item that is
     /// still granted so re-granting an earlier item never silently revives a later
@@ -205,6 +261,8 @@ mod tests {
                         revision: 1,
                         notice_version: 1,
                         scope: "s".into(),
+                        third_party_attested: true,
+                        age_14_plus_attested: true,
                     },
                 )
             }),
@@ -261,6 +319,22 @@ mod tests {
         state.items[Storage.index()].as_mut().unwrap().granted = false;
         assert!(!OPEN.can_use(&state, Storage));
         assert!(!OPEN.can_use(&state, Analysis));
+    }
+
+    #[test]
+    fn storing_needs_both_attestations_on_the_current_record() {
+        let mut state = granted(&[Storage]);
+        assert!(OPEN.can_store(&state) && state.storage_attested());
+        for (third, age) in [(false, true), (true, false), (false, false)] {
+            let s = state.items[Storage.index()].as_mut().unwrap();
+            (s.third_party_attested, s.age_14_plus_attested) = (third, age);
+            assert!(OPEN.can_use(&state, Storage));
+            assert!(!OPEN.can_store(&state) && !state.storage_attested());
+        }
+        let s = state.items[Storage.index()].as_mut().unwrap();
+        (s.third_party_attested, s.age_14_plus_attested, s.granted) = (true, true, false);
+        assert!(!OPEN.can_store(&state));
+        assert!(!Attestations::default().complete() && Attestations::BOTH.complete());
     }
 
     #[test]

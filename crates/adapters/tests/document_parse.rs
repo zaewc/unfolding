@@ -13,7 +13,7 @@ use unfolding_adapters::document_parse_store::{
 use unfolding_adapters::document_store::{store, sweep_expired};
 use unfolding_adapters::jobs::{self, NewJob};
 use unfolding_adapters::pdf_parser::{LopdfParser, PARSER_VERSION};
-use unfolding_domain::consent::{ConsentItem::*, ConsentStore, Gate};
+use unfolding_domain::consent::{Attestations, ConsentItem::*, ConsentStore, Gate};
 use unfolding_domain::document::DocumentError;
 use unfolding_domain::document_parse::{
     DocumentParser, ParseConfig, ParseFailure, ParseLimits, ParseOutcome,
@@ -50,7 +50,10 @@ async fn user(pool: &PgPool) -> Uuid {
         .await
         .unwrap();
     let consent = PgConsentStore::new(pool.clone());
-    consent.grant(u, Storage, "kr.v1", 1).await.unwrap();
+    consent
+        .grant_attested(u, Storage, "kr.v1", 1, Attestations::BOTH)
+        .await
+        .unwrap();
     consent.grant(u, Analysis, "kr.v1", 1).await.unwrap();
     u
 }

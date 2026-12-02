@@ -71,7 +71,12 @@ async fn call(
 }
 
 fn grant_body() -> Value {
-    json!({ "scope": "kr.v1", "notice_version": 1 })
+    json!({
+        "scope": "kr.v1",
+        "notice_version": 1,
+        "third_party_attested": true,
+        "age_14_plus_confirmed": true
+    })
 }
 
 fn item<'a>(view: &'a Value, name: &str) -> &'a Value {
@@ -278,4 +283,114 @@ async fn one_user_cannot_read_or_change_another(pool: PgPool) {
     // A user id in the URL or body is not accepted.
     let (status, _) = call(&app, "GET", "/consents/someone-else", Some(&b), None, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn storage_grant_needs_both_attestations_with_a_stable_code(pool: PgPool) {
+    let app = app(&pool, false);
+    let cookie = signed_in(&pool).await;
+    let attempt = |extra: Value| {
+        let (app, cookie) = (app.clone(), cookie.clone());
+        async move {
+            let mut body = json!({ "scope": "kr.v1", "notice_version": 1 });
+            body.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            call(
+                &app,
+                "POST",
+                "/consents/storage/grant",
+                Some(&cookie),
+                Some(WEB),
+                Some(body),
+            )
+            .await
+        }
+    };
+    for extra in [
+        json!({}),
+        json!({ "third_party_attested": true }),
+        json!({ "age_14_plus_confirmed": true }),
+        json!({ "third_party_attested": true, "age_14_plus_confirmed": false }),
+        json!({ "third_party_attested": false, "age_14_plus_confirmed": true }),
+    ] {
+        let (status, error) = attempt(extra).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(error["error"]["code"], "attestation_required");
+    }
+    // Unknown fields are still rejected; a birth date or age is not accepted.
+    for field in ["birth_date", "age", "text"] {
+        let (status, error) = attempt(json!({
+            "third_party_attested": true,
+            "age_14_plus_confirmed": true,
+            field: "x"
+        }))
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(error["error"]["code"], "invalid_request");
+    }
+    let (_, view) = call(&app, "GET", "/consents", Some(&cookie), None, None).await;
+    assert_eq!(item(&view, "storage")["granted"], false);
+    assert_eq!(item(&view, "storage")["third_party_attested"], false);
+
+    let (status, view) = attempt(json!({
+        "third_party_attested": true,
+        "age_14_plus_confirmed": true
+    }))
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let storage = item(&view, "storage");
+    assert_eq!(storage["third_party_attested"], true);
+    assert_eq!(storage["age_14_plus_confirmed"], Value::Null);
+    assert_eq!(storage["age_14_plus_attested"], true);
+    // Booleans only: no timestamps or age data in the view.
+    let text = view.to_string();
+    assert!(!text.contains("_at\"") && !text.contains("birth"));
+    // Other items carry no attestation fields.
+    assert_eq!(item(&view, "analysis")["third_party_attested"], Value::Null);
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn old_storage_rows_show_no_attestation_and_attestations_are_per_user(pool: PgPool) {
+    let app = app(&pool, false);
+    let (a, b) = (signed_in(&pool).await, signed_in(&pool).await);
+    // Both users hold an old-style storage row; only A re-grants with attestations.
+    sqlx::query(
+        "INSERT INTO consent_records (user_id, item, action, consent_revision, notice_version, scope)
+         SELECT id, 'storage', 'granted', 1, 1, 'kr.v1' FROM users",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (_, view) = call(&app, "GET", "/consents", Some(&a), None, None).await;
+    assert_eq!(item(&view, "storage")["granted"], true);
+    assert_eq!(item(&view, "storage")["third_party_attested"], false);
+    assert_eq!(item(&view, "storage")["age_14_plus_attested"], false);
+    let (status, view) = call(
+        &app,
+        "POST",
+        "/consents/storage/grant",
+        Some(&a),
+        Some(WEB),
+        Some(grant_body()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(item(&view, "storage")["consent_revision"], 1);
+    assert_eq!(item(&view, "storage")["third_party_attested"], true);
+    let (_, view_b) = call(&app, "GET", "/consents", Some(&b), None, None).await;
+    assert_eq!(item(&view_b, "storage")["third_party_attested"], false);
+    assert_eq!(item(&view_b, "storage")["age_14_plus_attested"], false);
+    // Withdrawal clears the shown attestations for A only.
+    call(
+        &app,
+        "POST",
+        "/consents/storage/withdraw",
+        Some(&a),
+        Some(WEB),
+        None,
+    )
+    .await;
+    let (_, view) = call(&app, "GET", "/consents", Some(&a), None, None).await;
+    assert_eq!(item(&view, "storage")["third_party_attested"], false);
 }

@@ -14,6 +14,7 @@ pub mod github_integrations;
 pub mod github_oauth;
 pub mod identities;
 pub mod installation_events;
+pub mod installation_reconcile;
 pub mod jobs;
 pub mod pdf_parser;
 pub mod projects;

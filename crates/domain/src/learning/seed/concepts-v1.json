@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "concepts": [
+    { "id": "js.modules", "technology": "javascript", "title": "ES 모듈과 import/export", "prerequisites": [], "source": "curated" },
+    { "id": "js.async", "technology": "javascript", "title": "Promise와 async/await", "prerequisites": [], "source": "curated" },
+    { "id": "http.request-response", "technology": "http", "title": "HTTP 요청과 응답", "prerequisites": [], "source": "curated" },
+    { "id": "http.status-codes", "technology": "http", "title": "HTTP 상태 코드", "prerequisites": ["http.request-response"], "source": "curated" },
+    { "id": "ts.types", "technology": "typescript", "title": "기본 타입과 타입 추론", "prerequisites": ["js.modules"], "source": "curated" },
+    { "id": "ts.unions", "technology": "typescript", "title": "유니언 타입과 좁히기", "prerequisites": ["ts.types"], "source": "curated" },
+    { "id": "react.components", "technology": "react", "title": "컴포넌트와 props", "prerequisites": ["js.modules"], "source": "curated" },
+    { "id": "react.state", "technology": "react", "title": "상태와 렌더링", "prerequisites": ["react.components"], "source": "curated" },
+    { "id": "react.effects", "technology": "react", "title": "Effect와 외부 동기화", "prerequisites": ["react.state", "js.async"], "source": "curated" },
+    { "id": "next.app-router", "technology": "nextjs", "title": "App Router와 파일 기반 라우팅", "prerequisites": ["react.components"], "source": "curated" },
+    { "id": "next.server-components", "technology": "nextjs", "title": "서버 컴포넌트와 데이터 가져오기", "prerequisites": ["next.app-router", "js.async", "http.request-response"], "source": "curated" },
+    { "id": "rust.ownership", "technology": "rust", "title": "소유권과 빌림", "prerequisites": [], "source": "curated" },
+    { "id": "rust.result", "technology": "rust", "title": "Result와 오류 전파", "prerequisites": ["rust.ownership"], "source": "curated" },
+    { "id": "rust.async", "technology": "rust", "title": "async/await와 Future", "prerequisites": ["rust.result"], "source": "curated" },
+    { "id": "axum.handlers", "technology": "axum", "title": "라우터와 핸들러", "prerequisites": ["rust.async", "http.request-response"], "source": "curated" },
+    { "id": "axum.extractors", "technology": "axum", "title": "Extractor로 요청 읽기", "prerequisites": ["axum.handlers", "http.status-codes"], "source": "curated" }
+  ]
+}

@@ -23,7 +23,7 @@ use unfolding_app::document_parse::{
     ParseJob, ParseSettings, ParseState, enqueue, routes as parse_routes,
 };
 use unfolding_app::http::router_with;
-use unfolding_domain::consent::{ConsentItem::*, ConsentStore, Gate};
+use unfolding_domain::consent::{Attestations, ConsentItem::*, ConsentStore, Gate};
 use unfolding_domain::document_parse::{
     DocumentParser, ParseConfig, ParseFailure, ParseLimits, ParseOutcome,
 };
@@ -96,7 +96,10 @@ async fn user(pool: &PgPool, storage: bool, analysis: bool) -> Uuid {
         .unwrap();
     let consent = PgConsentStore::new(pool.clone());
     if storage {
-        consent.grant(u, Storage, "kr.v1", 1).await.unwrap();
+        consent
+            .grant_attested(u, Storage, "kr.v1", 1, Attestations::BOTH)
+            .await
+            .unwrap();
     }
     if analysis {
         consent.grant(u, Analysis, "kr.v1", 1).await.unwrap();

@@ -16,5 +16,6 @@ pub mod identities;
 pub mod installation_events;
 pub mod jobs;
 pub mod pdf_parser;
+pub mod projects;
 pub mod sessions;
 pub mod webhooks;

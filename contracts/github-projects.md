@@ -1,9 +1,10 @@
 # GitHub 연결 계약
 
-> **[확인]** 2026-12-01 #279의 설치·사용자 Integration 영속화 계약이다.
+> **[확인]** 2026-12-01 #279의 설치·사용자 Integration, #285의 Project 영속화와 #280 part A 설치 webhook 수신 계약이다.
 > 근거: `crates/domain/src/github_integration.rs`, `crates/adapters/src/github_integrations.rs`,
-> `crates/adapters/migrations/20261201154000_create_github_integrations.sql`.
-> 범위: 합성 메타데이터 저장소와 기존 `POST /webhooks/github`의 설치 이벤트 수신(#280 part A).
+> `crates/adapters/migrations/20261201154000_create_github_integrations.sql`, `crates/adapters/src/projects.rs`,
+> `crates/adapters/migrations/20261201170000_create_projects.sql`.
+> 범위: Integration·Project 합성 메타데이터 저장소와 기존 `POST /webhooks/github`의 설치 이벤트 수신(#280 part A).
 > 새 HTTP endpoint는 없다. webhook 응답·ApiError 매핑은 아래 '설치 webhook 수신' 절에 있다.
 
 **[확인]** 설치 내부 ID와 Integration ID는 UUID다. 설치 외부 식별자는
@@ -25,9 +26,39 @@ Integration은 서비스 `user_id`, 설치 UUID, 안정 숫자 `github_user_id`�
 만족할 때만 설치 UUID를 반환하고 나머지는 None, DB 실패는 오류다.
 이 값은 권한 증명이 아니며 실제 사용에는 현재 GitHub 접근과 ProjectMember 검사가 필요하다.
 
-**[미결정]** #31의 메타데이터 보관·연결 해제 후 삭제 및 실데이터 허용 범위는 소유자 결정 전이다.
+~~**[미결정]** #31의 메타데이터 보관·연결 해제 후 삭제 및 실데이터 허용 범위는 소유자 결정 전이다.~~
+(2026-12-01 #31 소유자 답변으로 대체됨. 아래 #285 절 참고.)
 합성 fixture만 사용한다. 사용자 삭제 시 해당 Integration은 cascade 삭제되며 공유 설치는 남는다.
-live reconciliation·현재 접근 검증·callback·Project·HTTP 계약은 후속 이슈 범위다.
+live reconciliation·현재 접근 검증·callback·HTTP 계약은 후속 이슈 범위다.
+
+## Project와 소유자 멤버십 (#285)
+
+**[확인]** 2026-12-01 근거: `crates/adapters/src/projects.rs`,
+`crates/adapters/migrations/20261201170000_create_projects.sql`, `crates/adapters/tests/projects.rs`.
+Project는 UUID·owner·Integration·안정 숫자 repository_id·selected_branch·generation을 기록한다.
+Integration의 사용자와 owner는 복합 FK로 같아야 하고 ProjectMember는 해당 owner 한 명만 허용한다.
+`create_project`는 active·검증 시각·필수 읽기 권한을 갖춘 설치/Integration을 잠근 뒤
+Project와 owner 멤버십을 한 트랜잭션으로 생성한다. 성공은 Some(UUID), 사용할 연결 없음은 None,
+중복·DB 실패는 sqlx 오류다. 현재 GitHub 저장소 접근은 호출자가 별도로 검증해야 한다.
+
+**[제안]** 유일성은 `owner_id + repository_id + selected_branch`로 정한다(#285 제안).
+설치가 달라도 같은 조합은 동시 생성 중 하나만 성공하며 다른 owner/branch는 별개다.
+deleted tombstone도 이 키를 예약한다. 재연결·키 재사용 정책은 별도 결정이 필요하다.
+
+**[확인]** `read_project(owner_id, id)`는 owner 멤버십과 양쪽 연결 상태를 검사하며
+active Project만 Some(Project), 다른 사용자·차단·대상 없음은 None, DB 실패는 오류다.
+연결 상태는 분석 진행과 독립된 active/suspended/disconnected/deleting/deleted다.
+`transition_connection`은 owner 멤버십·예상 generation과 허용 전이를 검사하고 성공 시 generation을
+1 증가시켜 true, 불일치는 false를 반환한다. active→suspended/disconnected/deleting,
+suspended→active/disconnected/deleting, disconnected→deleting, deleting→deleted만 허용한다.
+재활성화 전 현재 접근 확인은 호출자 책임이다. deleted는 되살리지 않는다.
+기존 jobs.project_id에 값이 있으면 마이그레이션은 명시적 owner 매핑을 요구하며 실패한다.
+빈/NULL 참조는 유지하고 새 FK는 이후 고아 참조를 거부한다(자동 삭제·임의 매핑 없음).
+
+**[확인]** 2026-12-01 #31 소유자 답변으로 위 #279 당시 보관 미결정은 갱신됐다.
+repo/설치/Project 메타데이터도 해제·삭제 즉시 접근 차단, 주 데이터 7일 이내 삭제 목표다(#101).
+게이트 전 합성/공개 저장소만 허용하며 실제 비공개 메타데이터도 제외한다.
+HTTP·ApiError·분석 시작·회수 이벤트 처리·물리 삭제 실행은 이 슬라이스에 없다(#286/#287 후속).
 
 ## 설치 webhook 수신 — #280 part A
 

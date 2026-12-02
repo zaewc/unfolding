@@ -37,4 +37,10 @@ D8(확장자·MIME 위조)은 intake(#257) 테스트, D10은 job 단계 범위�
 - D7: 직접 쓴 PDF 바이트. 폭탄은 0 바이트 64MiB를 deflate(약 1000:1)로 압축한 내용 스트림 하나.
 - D7 truncated: D1 바이트의 앞 절반.
 
+## 한국어 이력서 corpus (#302)
+
+**[확인]** `resume_ko_single_column.pdf`, `resume_ko_two_column.pdf`, `resume_ko_table.pdf`, `resume_ko_split_runs.pdf`(각 12–16KB). 이름·이메일(example.com)·전화(010-0000-xxxx, 02-555-xxxx)·주민번호 모양 숫자(유효한 날짜)·`계좌` 뒤 계좌 모양 숫자·카드 테스트 번호·URL·호칭(님, 팀장, 책임) 이름은 모두 지어낸 값이다. 제목은 인적사항·경력·프로젝트·기술·학력. `split_runs`는 값을 별도 text run(`Tj`)과 줄로 쪼갠다(전화 `010`/`-0000-`/`5001`, 이메일 `@` 앞뒤, URL·주민번호·계좌의 줄 바꿈). 두 단은 왼쪽 단 전체 뒤에 오른쪽 단, 표는 칸마다 별도 셀이다. 기대 결과는 `crates/adapters/tests/korean_resume_e2e.rs`가 검증한다.
+
+생성(저장소 밖 일회용 스크립트, 커밋 안 함, **[확인]** 2026-12-02 임시 venv의 `fpdf2` 2.8.4, `fonttools` 4.60.2): 위 "생성 방법"과 같은 SUIT-Regular subset(CFF→TrueType) 임베드, A5 12pt 안팎, 셀·`text()` 위치 지정으로 배치했다.
+
 **한계 [확인]:** 모두 작고 깨끗한 합성 파일이다. Word/한글/LaTeX/Google Docs 출력, 스캔 후 OCR 텍스트 레이어, 비표준 인코딩·CID 폰트 변형, 실제 이력서 레이아웃은 포함하지 않는다.

@@ -10,7 +10,7 @@
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use sqlx::types::Uuid;
-use unfolding_domain::consent::{ConsentItem, Gate};
+use unfolding_domain::consent::Gate;
 use unfolding_domain::credentials::{CredentialCipher, SealedCredential};
 use unfolding_domain::document::{DocumentError, PDF_MEDIA_TYPE};
 
@@ -74,7 +74,9 @@ pub async fn store(
     let mut tx = pool.begin().await.map_err(unavailable)?;
     lock_user(&mut tx, user).await.map_err(unavailable)?;
     let snapshot = load(&mut tx, user).await.map_err(unavailable)?;
-    if !gate.can_use(&snapshot, ConsentItem::Storage) {
+    // The current storage record must carry both attestations (#304); rows from
+    // before that change do not, so those users must grant storage again.
+    if !gate.can_store(&snapshot) {
         return Err(DocumentError::ConsentRequired);
     }
     let existing: Option<MetaRow> = sqlx::query_as(concat!(

@@ -35,8 +35,9 @@ async fn signed_in(pool: &PgPool, consent: bool) -> String {
             .unwrap();
     if consent {
         sqlx::query(
-            "INSERT INTO consent_records (user_id, item, action, consent_revision, notice_version, scope)
-             VALUES ($1, 'storage', 'granted', 1, 1, 'kr.v1')",
+            "INSERT INTO consent_records (user_id, item, action, consent_revision, notice_version, scope,
+                                          third_party_attested_at, age_14_plus_attested_at)
+             VALUES ($1, 'storage', 'granted', 1, 1, 'kr.v1', now(), now())",
         )
         .bind(user)
         .execute(pool)
@@ -195,4 +196,31 @@ async fn owner_only_metadata(pool: PgPool) {
     assert_eq!(v["documents"].as_array().unwrap().len(), 0);
     let (_, v) = call(&app, "GET", "/documents", Some(&a), None, None, b"").await;
     assert_eq!(v["documents"].as_array().unwrap().len(), 1);
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn old_storage_consent_without_attestations_cannot_upload(pool: PgPool) {
+    let app = app(&pool);
+    let attested = signed_in(&pool, true).await;
+    let old = signed_in(&pool, false).await;
+    // A storage row as written before #304 (no attestations) for the second user.
+    sqlx::query(
+        "INSERT INTO consent_records (user_id, item, action, consent_revision, notice_version, scope)
+         SELECT user_id, 'storage', 'granted', 1, 1, 'kr.v1' FROM sessions
+          WHERE user_id NOT IN (SELECT user_id FROM consent_records)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (s, v) = upload(&app, &old, "pdf", "application/pdf", PDF).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    assert_eq!(v["code"], "consent_required");
+    let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM document_versions")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, 0);
+    // The attested user is unaffected.
+    let (s, _) = upload(&app, &attested, "pdf", "application/pdf", PDF).await;
+    assert_eq!(s, StatusCode::CREATED);
 }

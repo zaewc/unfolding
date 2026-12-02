@@ -379,6 +379,14 @@ GUI 도구(VS Code의 커밋 버튼 등)에서 `pnpm`·`cargo`를 못 찾으면 
 PDF 파서의 `catch_unwind`는 페이로드를 `_`로 버리고 안정 실패 `ParserFailed`만 돌려준다(포맷·downcast 없음). 테스트: `crates/app/tests/panic_hook.rs`(`&str`·`String` 페이로드의 sentinel이 로그에 없고 코드·위치는 있음), `pdf_parser`의 `string_payload_panic_leaves_no_sentinel`.
 **[확인]** 한계: 훅은 `unfolding-app` 프로세스에만 적용된다. 이 설치 전(설정 로드 실패 등)의 패닉은 기본 훅이 메시지를 stderr에 쓴다. 로그 수준이 `error`를 막으면(`off`) 위치도 남지 않는다. 라이브러리 테스트 바이너리는 기본 훅을 쓴다. `panic=abort/unwind` 설정은 바꾸지 않았다.
 
+## 문서 처리 오류·로그에 문서 내용 남기지 않기 — #303
+
+> **[확인]** 2026-12-02 감사 기준. 업로드·파싱 job·미리보기·동의·계정 삭제 경로에서 오류 `Display`/`Debug`, 로그·tracing 필드, HTTP 오류 본문에 문서 내용(본문, 메타데이터, 이름, 식별자, 마스킹 값)이 나오지 않는다. 감사 결과 목록은 PR 본문에 있다.
+
+- **보장**: `LopdfParser`는 lopdf 오류를 `ParseFailure`의 안정 코드(`rejected_corrupt` 등)로만 바꾸고 오류 문자열은 읽지 않는다(lopdf 0.47 `Error`는 `Syntax`·`DictKey`·`InvalidStream` 등에서 입력 조각을 담을 수 있다). 앱 핸들러는 저장소·파서 오류를 `|_|`로 버리고 `ErrorKind`나 job 코드만 낸다. HTTP 로깅 계층은 메서드, 매칭된 라우트 패턴, 상태, 시간만 남기며 URI·쿼리·헤더·본문은 남기지 않는다.
+- **검증**: `crates/adapters/tests/pdf_error_output.rs`(객체 문자열·이름·필터·메타데이터·스트림·깨진 xref·암호화 핸들러에 sentinel을 넣은 PDF 22개의 결과 `Display`/`Debug`, lopdf가 입력을 담을 수 있음을 보이는 canary), `crates/app/tests/error_output.rs`(PostgreSQL 필요: 미리보기·파싱 엔드포인트·업로드·문서 조회의 응답 본문, 파싱 job과 워커의 tracing 전체 출력, `jobs.last_error`).
+- **한계**: 성공한 미리보기 응답은 의도적으로 마스킹된 본문을 담는다. sentinel 테스트는 본문 텍스트가 아닌 위치에만 sentinel을 둔다. lopdf가 내부에서 쓰는 `log` 출력은 구독자가 없어 버려진다(`tracing-log` 미사용)는 점은 코드 검토로 확인했고 테스트로 고정하지 않았다.
+
 ## 문서 마스킹 미리보기 — #292
 
 > **[확인]** 2026-12-01 구현 기준. `POST /documents/{id}/preview`(JSON 본문 `{"identifiers":["<이름>","<주소>"]}`)는 로그인한 소유자의 저장 문서를 복호화해 기존 parser(#276)로 파싱하고 `minimal_text` 후 `mask`를 적용한 결과를 돌려준다. 외부 전송 동의를 읽거나 암시하지 않으며 어떤 provider에도 아무것도 보내지 않는다.

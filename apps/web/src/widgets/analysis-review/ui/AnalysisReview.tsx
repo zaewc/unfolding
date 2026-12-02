@@ -30,7 +30,7 @@ export function AnalysisReview({ screen, retry, onCommand }: {
   if (screen.kind !== "review") {
     const copy = SCREEN_COPY[screen.kind];
     return (
-      <main className="text-[1rem]">
+      <main>
         <h1>분석 결과 확인</h1>
         <p>기능 · 기술 후보와 코드 근거</p>
         <section
@@ -62,7 +62,7 @@ export function AnalysisReview({ screen, retry, onCommand }: {
 
   const { items, orphaned } = applyOverrides(screen.snapshot, screen.overrides);
   return (
-    <main className="text-[1rem]">
+    <main>
       <h1>분석 결과 확인</h1>
       <p className="note">commit {screen.snapshot.targetSha.slice(0, 12)} 기준 · 내 수정은 코드 사실이 아닌 주석으로 저장되고 재분석 후에도 유지됩니다.</p>
       {orphaned.length > 0 && (

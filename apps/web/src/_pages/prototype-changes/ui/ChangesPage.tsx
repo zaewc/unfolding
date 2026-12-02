@@ -159,7 +159,7 @@ export async function ChangesPage({
           </Link>
         </nav>
       </ContextBar>
-      <main className="text-[1rem]">
+      <main>
         <h1>변경 기록</h1>
         <p>
           이전 게시 snapshot {previousSnapshot.snapshotId}(<code>{short(previousSnapshot.sha)}</code>)와 새 snapshot{" "}

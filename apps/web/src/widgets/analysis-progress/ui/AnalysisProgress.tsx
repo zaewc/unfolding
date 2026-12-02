@@ -28,7 +28,7 @@ export function AnalysisProgress({ screen, retry, onAction }: {
   const busy = view ? view.busy : screen.kind === "loading";
 
   return (
-    <main className="text-[1rem]">
+    <main>
       <h1>분석 진행 상태</h1>
       <p>단계 · 대기 이유 · 실패 사유</p>
       <section

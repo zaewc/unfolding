@@ -37,10 +37,6 @@ export const STATE_LABEL: Record<SystemState, { symbol: string; label: string }>
   deleting: { symbol: "⌫", label: "삭제 진행" },
 };
 
-// Uses <div> rather than <p>: globals.css styles bare p/h2 outside any @layer, so Tailwind utilities on
-// them lose (see the !important workarounds in the dashboard). Shared fix: wrap those rules in @layer base.
-// Likewise body { font-size: 16px } ignores the reader's text-size setting, so each prototype <main> sets
-// text-[1rem]; shared fix: body { font-size: 1rem }.
 export function StateNotice({ state, title, body, children }: { state: SystemState; title: string; body: string; children?: ReactNode }) {
   const { symbol, label } = STATE_LABEL[state];
   return (

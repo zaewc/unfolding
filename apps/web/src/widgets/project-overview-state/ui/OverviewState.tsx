@@ -10,7 +10,7 @@ export function OverviewState({ state, retry }: { state: State; retry?: () => vo
   const [pending, startTransition] = useTransition();
   const copy = OVERVIEW_COPY[state];
   return (
-      <main className="text-[1rem]">
+      <main>
         <h1>프로젝트 지식 지도</h1>
         <p>기능 · 기술 · 모듈 · 코드 근거</p>
         <section

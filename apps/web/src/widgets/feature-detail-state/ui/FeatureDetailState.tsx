@@ -12,7 +12,7 @@ export function FeatureDetailState({ state, back, retry }: { state: State; back?
   const copy = FEATURE_COPY[state];
   const destination = back ?? (params.projectId ? `/projects/${encodeURIComponent(params.projectId)}` : "/");
   return (
-    <main className="text-[1rem]">
+    <main>
       <h1>기능 상세 · 코드 흐름</h1>
       <p>Code Anatomy · 정적 흐름과 코드 근거</p>
       <section

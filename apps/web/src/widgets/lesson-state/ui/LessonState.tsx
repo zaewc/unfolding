@@ -12,7 +12,7 @@ export function LessonState({ state, back, retry }: { state: State; back?: strin
   const copy = LESSON_COPY[state];
   const overview = back ?? (params.projectId ? `/projects/${encodeURIComponent(params.projectId)}` : "/");
   return (
-    <main className="text-[1rem]">
+    <main>
       <h1>레슨</h1>
       <p>모듈 학습 · 코드 근거</p>
       <section

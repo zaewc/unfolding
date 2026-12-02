@@ -28,7 +28,7 @@ use unfolding_app::document_parse::{
 use unfolding_app::http::router_with;
 use unfolding_app::preview::{PreviewConfig, PreviewState, routes as preview_routes};
 use unfolding_app::worker::{self, Registry, Settings};
-use unfolding_domain::consent::{ConsentItem::*, ConsentStore, Gate};
+use unfolding_domain::consent::{Attestations, ConsentItem::*, ConsentStore, Gate};
 use unfolding_domain::document_parse::{ParseConfig, ParseLimits};
 
 const S: &str = "SENTINEL-4be81d";
@@ -234,7 +234,10 @@ async fn user(pool: &PgPool) -> (Uuid, String) {
         .await
         .unwrap();
     let consent = PgConsentStore::new(pool.clone());
-    consent.grant(u, Storage, "kr.v1", 1).await.unwrap();
+    consent
+        .grant_attested(u, Storage, "kr.v1", 1, Attestations::BOTH)
+        .await
+        .unwrap();
     consent.grant(u, Analysis, "kr.v1", 1).await.unwrap();
     let issued = sessions::issue(pool, u, Policy::default()).await.unwrap();
     (u, format!("unfolding_session={}", issued.token))

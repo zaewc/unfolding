@@ -123,6 +123,7 @@ async fn serve_api(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 unfolding_app::webhook::WebhookState {
                     pool,
                     secret: secret.expose().as_bytes().to_vec(),
+                    installation_scope: config.webhook_installation_scope,
                 },
             ));
         }

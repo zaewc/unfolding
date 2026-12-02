@@ -231,8 +231,8 @@ ID·시크릿 쌍 검증은 단위 테스트가 확인하고, 데이터베이스
 
 | 경로 | 동작 |
 | --- | --- |
-| `GET /consents` | 항목 4개(`storage`·`analysis`·`ai_text`·`ai_image`)의 현재 상태, `usable`, 철회 generation |
-| `POST /consents/{item}/grant` | 본문 `{scope, notice_version}`. 선행 항목이 없으면 400. `ai_text`·`ai_image`는 아래 플래그가 꺼져 있으면 403 |
+| `GET /consents` | 항목 4개(`storage`·`analysis`·`ai_text`·`ai_image`)의 현재 상태, `usable`, 철회 generation. `storage`에는 두 확인의 존재 여부(`third_party_attested`·`age_14_plus_attested`, 불리언만) |
+| `POST /consents/{item}/grant` | 본문 `{scope, notice_version}`. 선행 항목이 없으면 400. `ai_text`·`ai_image`는 아래 플래그가 꺼져 있으면 403. `storage`는 `third_party_attested: true`와 `age_14_plus_confirmed: true`도 필요하고 하나라도 없거나 거짓이면 400 `attestation_required`(#304; 알 수 없는 필드는 거절, 생년월일·나이는 받지 않음) |
 | `POST /consents/{item}/withdraw` | 즉시 철회(뒤따르는 항목도 함께), generation 증가 |
 
 `UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED`(`true`/`false`, 기본 `false`)가 꺼져 있으면 기록이 있어도 C3·C4는 항상 사용 불가다. #99 서면 근거와 법률 검토가 끝나기 전에는 켜지 않는다.

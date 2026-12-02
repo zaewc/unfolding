@@ -3,7 +3,9 @@
 //! records.
 //!
 //! - `GET /consents` current state of the four items and the withdrawal generation.
-//! - `POST /consents/{item}/grant` body `{"scope": "<opaque id>", "notice_version": n}`.
+//! - `POST /consents/{item}/grant` body `{"scope": "<opaque id>", "notice_version": n}`;
+//!   for `storage` also `"third_party_attested": true, "age_14_plus_confirmed": true`
+//!   (either missing or false: 400 `attestation_required`) (#304).
 //! - `POST /consents/{item}/withdraw` takes effect immediately.
 //!
 //! Items: `storage`, `analysis`, `ai_text`, `ai_image`. Writes require `Origin` equal
@@ -22,7 +24,7 @@ use unfolding_adapters::consent_store::PgConsentStore;
 use unfolding_adapters::db::PgPool;
 use unfolding_adapters::sessions;
 pub use unfolding_domain::consent::Gate;
-use unfolding_domain::consent::{ConsentError, ConsentItem, ConsentStore, Snapshot};
+use unfolding_domain::consent::{Attestations, ConsentError, ConsentItem, ConsentStore, Snapshot};
 
 use crate::auth::{require_web_origin, signed_in_user};
 use crate::error::{ApiError, ErrorKind, RequestId};
@@ -53,6 +55,11 @@ struct ItemView {
     scope: Option<String>,
     /// Whether the item may be used right now (chain and gate flag included).
     usable: bool,
+    /// Storage only: the current record carries the third-party attestation.
+    /// Presence only, never a timestamp. `None` for other items.
+    third_party_attested: Option<bool>,
+    /// Storage only: the current record carries the 14-or-older confirmation.
+    age_14_plus_attested: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -73,6 +80,10 @@ fn view(snapshot: &Snapshot, gate: Gate) -> Response {
                 notice_version: state.map(|s| s.notice_version),
                 scope: state.map(|s| s.scope.clone()),
                 usable: gate.can_use(snapshot, item),
+                third_party_attested: (item == ConsentItem::Storage)
+                    .then(|| state.is_some_and(|s| s.granted && s.third_party_attested)),
+                age_14_plus_attested: (item == ConsentItem::Storage)
+                    .then(|| state.is_some_and(|s| s.granted && s.age_14_plus_attested)),
             }
         })
         .collect();
@@ -98,6 +109,7 @@ fn parse_item(raw: &str, id: &RequestId) -> Result<ConsentItem, ApiError> {
 fn map_error(error: ConsentError, id: &RequestId) -> ApiError {
     api(
         match error {
+            ConsentError::AttestationRequired => ErrorKind::AttestationRequired,
             ConsentError::PrerequisiteMissing | ConsentError::Invalid => ErrorKind::InvalidRequest,
             ConsentError::Unavailable => ErrorKind::Internal,
         },
@@ -123,6 +135,12 @@ async fn read(
 struct GrantBody {
     scope: String,
     notice_version: i32,
+    /// Storage only: the user checked the third-party-information attestation.
+    #[serde(default)]
+    third_party_attested: bool,
+    /// Storage only: the user confirms being 14 or older (assertion, not a birth date).
+    #[serde(default)]
+    age_14_plus_confirmed: bool,
 }
 
 async fn grant(
@@ -140,7 +158,16 @@ async fn grant(
         return Err(api(ErrorKind::Forbidden, &id));
     }
     let snapshot = PgConsentStore::new(state.pool.clone())
-        .grant(user, item, &body.scope, body.notice_version)
+        .grant_attested(
+            user,
+            item,
+            &body.scope,
+            body.notice_version,
+            Attestations {
+                third_party: body.third_party_attested,
+                age_14_plus: body.age_14_plus_confirmed,
+            },
+        )
         .await
         .map_err(|e| map_error(e, &id))?;
     Ok(view(&snapshot, state.gate))

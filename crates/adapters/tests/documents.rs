@@ -5,7 +5,7 @@ use sqlx::types::Uuid;
 use unfolding_adapters::consent_store::PgConsentStore;
 use unfolding_adapters::credential_cipher::EnvelopeCipher;
 use unfolding_adapters::document_store::{get, list, open, store, sweep_expired};
-use unfolding_domain::consent::{ConsentItem::*, ConsentStore, Gate};
+use unfolding_domain::consent::{Attestations, ConsentItem::*, ConsentStore, Gate};
 use unfolding_domain::document::DocumentError;
 
 const BYTES: &[u8] = b"%PDF-1.7 synthetic-marker-bytes";
@@ -21,7 +21,7 @@ async fn user(pool: &PgPool, consented: bool) -> Uuid {
         .unwrap();
     if consented {
         PgConsentStore::new(pool.clone())
-            .grant(u, Storage, "kr.v1", 1)
+            .grant_attested(u, Storage, "kr.v1", 1, Attestations::BOTH)
             .await
             .unwrap();
     }
@@ -185,4 +185,57 @@ async fn account_deletion_removes_documents(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(left, 1);
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn upload_needs_both_attestations_on_the_current_storage_consent(pool: PgPool) {
+    let c = cipher();
+    let u: Uuid = sqlx::query_scalar("INSERT INTO users DEFAULT VALUES RETURNING id")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let other: Uuid = sqlx::query_scalar("INSERT INTO users DEFAULT VALUES RETURNING id")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    // Storage consent as written before #304 does not allow upload.
+    for who in [u, other] {
+        sqlx::query(
+            "INSERT INTO consent_records (user_id, item, action, consent_revision, notice_version, scope)
+             VALUES ($1, 'storage', 'granted', 1, 1, 'kr.v1')",
+        )
+        .bind(who)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let consent = PgConsentStore::new(pool.clone());
+    assert_eq!(
+        store(&pool, &c, Gate::default(), u, BYTES, 14)
+            .await
+            .unwrap_err(),
+        DocumentError::ConsentRequired
+    );
+    // Re-granting with the same scope records the attestations; only this user.
+    consent
+        .grant_attested(u, Storage, "kr.v1", 1, Attestations::BOTH)
+        .await
+        .unwrap();
+    store(&pool, &c, Gate::default(), u, BYTES, 14)
+        .await
+        .unwrap();
+    assert_eq!(
+        store(&pool, &c, Gate::default(), other, BYTES, 14)
+            .await
+            .unwrap_err(),
+        DocumentError::ConsentRequired
+    );
+    // Withdrawal removes the ability, and a plain re-grant is refused.
+    consent.withdraw(u, Storage).await.unwrap();
+    assert_eq!(
+        store(&pool, &c, Gate::default(), u, b"%PDF-1.7 other", 14)
+            .await
+            .unwrap_err(),
+        DocumentError::ConsentRequired
+    );
 }

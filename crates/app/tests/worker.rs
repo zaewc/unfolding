@@ -165,7 +165,7 @@ async fn worker_sweeps_expired_documents_and_keeps_fresh_ones(pool: PgPool) {
     use unfolding_adapters::consent_store::PgConsentStore;
     use unfolding_adapters::credential_cipher::EnvelopeCipher;
     use unfolding_adapters::document_store::store;
-    use unfolding_domain::consent::{ConsentItem::Storage, ConsentStore, Gate};
+    use unfolding_domain::consent::{Attestations, ConsentItem::Storage, ConsentStore, Gate};
 
     let user: sqlx::types::Uuid =
         sqlx::query_scalar("INSERT INTO users DEFAULT VALUES RETURNING id")
@@ -173,7 +173,7 @@ async fn worker_sweeps_expired_documents_and_keeps_fresh_ones(pool: PgPool) {
             .await
             .unwrap();
     PgConsentStore::new(pool.clone())
-        .grant(user, Storage, "kr.v1", 1)
+        .grant_attested(user, Storage, "kr.v1", 1, Attestations::BOTH)
         .await
         .unwrap();
     let cipher = EnvelopeCipher::new("k1", vec![("k1".to_owned(), [7; 32])]).unwrap();

@@ -9,7 +9,7 @@ use unfolding_adapters::consent_store::PgConsentStore;
 use unfolding_adapters::credential_cipher::EnvelopeCipher;
 use unfolding_adapters::jobs::{self, Lease, NewJob};
 use unfolding_adapters::sessions::{self, Policy};
-use unfolding_domain::consent::{ConsentItem, ConsentStore};
+use unfolding_domain::consent::{Attestations, ConsentItem, ConsentStore};
 
 async fn user(pool: &PgPool) -> Uuid {
     sqlx::query_scalar("INSERT INTO users DEFAULT VALUES RETURNING id")
@@ -41,7 +41,7 @@ async fn populated(pool: &PgPool, github_id: i64) -> (Uuid, String) {
     .await
     .unwrap();
     PgConsentStore::new(pool.clone())
-        .grant(u, ConsentItem::Storage, "kr", 1)
+        .grant_attested(u, ConsentItem::Storage, "kr", 1, Attestations::BOTH)
         .await
         .unwrap();
     let cipher = EnvelopeCipher::new("k1", [("k1".to_owned(), [1u8; 32])].into()).unwrap();

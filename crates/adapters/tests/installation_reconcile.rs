@@ -25,8 +25,12 @@ impl InstallationTokenProvider for Tokens {
 }
 
 async fn repositories(
-    State(mode): State<&'static str>,
+    State((mode, pool)): State<(&'static str, PgPool)>,
 ) -> (StatusCode, [(&'static str, &'static str); 1], Json<Value>) {
+    if mode == "race" {
+        // A suspend webhook commits while the live check is in flight.
+        intake(&pool, "racing-suspend", "suspend").await;
+    }
     let limited = [(
         "x-ratelimit-remaining",
         if mode == "rate" { "0" } else { "1" },
@@ -49,7 +53,9 @@ async fn reconciler(
 ) -> Reconciler<Tokens> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let api_base = format!("http://{}", listener.local_addr().unwrap());
-    let app = Router::new().fallback(get(repositories)).with_state(mode);
+    let app = Router::new()
+        .fallback(get(repositories))
+        .with_state((mode, pool.clone()));
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     Reconciler {
         pool: pool.clone(),
@@ -114,20 +120,18 @@ async fn live_state_clears_only_the_event_scope_and_never_undoes_newer_denials(p
         .collect::<Vec<_>>();
     assert_eq!(other_scopes.len(), 3);
 
-    // A newer delivery arrived after the live check began: nothing is cleared.
-    sqlx::query("INSERT INTO development_events (provider,delivery_id,event_type,installation_id,received_at)
-        VALUES ('github','later','installation',20,now() + interval '1 hour')").execute(&pool).await.unwrap();
-    let active = reconciler(&pool, Ok(()), "active").await;
+    // A delivery committed during the live check: its denial is not cleared.
+    sqlx::query("DELETE FROM github_installation_denials WHERE repository_id = 0 AND app_id = 10 AND environment = 'development' AND installation_id = 20")
+        .execute(&pool).await.unwrap();
+    let racing = reconciler(&pool, Ok(()), "race").await;
     let job = claim(&pool).await;
-    assert_eq!(active.run(&job).await, Ok(()));
+    assert_eq!(racing.run(&job).await, Ok(()));
     assert!(denials(&pool).await.contains(&mine(0)));
+    assert!(denials(&pool).await.contains(&mine(78)));
     assert!(jobs::complete(&pool, job.id, job.fence).await.unwrap());
 
     // Unsuspended and re-added live: only this installation's denials go.
-    sqlx::query("DELETE FROM development_events WHERE delivery_id='later'")
-        .execute(&pool)
-        .await
-        .unwrap();
+    let active = reconciler(&pool, Ok(()), "active").await;
     let job = claim(&pool).await;
     assert_eq!(active.run(&job).await, Ok(()));
     assert_eq!(denials(&pool).await, other_scopes);

@@ -112,8 +112,8 @@ rate limit 표시 없는 403/404를 돌려주면 거부다. 거부는 설치 차
 `live_state_clears_only_the_event_scope_and_never_undoes_newer_denials`,
 `stale_fences_and_provider_failures_publish_nothing`, 로컬 Postgres 통과): 같은 설치는 트랜잭션 advisory lock으로 live 확인과 반영을 직렬화한다.
 반영 전에 같은 트랜잭션에서 job fence·running·미취소를 `FOR UPDATE`로 확인하며 낡은 fence는 아무것도 쓰지 않는다.
-차단 해제는 이 트랜잭션 시작 이후 같은 설치의 설치 이벤트가 하나도 수신되지 않았을 때만 한다.
-그 이벤트는 자기 작업이 더 새 상태로 다시 확인한다. 따라서 중복·재시도·순서 뒤바뀜·callback 선행·
+live 확인 전에 같은 설치의 설치 이벤트 수(삭제되지 않아 단조 증가)를 세고, 차단 해제 DELETE는 같은
+스냅샷에서 그 수가 그대로일 때만 지운다. 확인 중 커밋된 이벤트와 그 차단은 남고, 그 이벤트의 작업이 다시 확인한다. 따라서 중복·재시도·순서 뒤바뀜·callback 선행·
 삭제 뒤 늦은 added가 오래된 접근을 다시 열지 않는다. 테스트는 합성 토큰 포트와 로컬 HTTP fixture만 쓴다.
 
 **[추론]** GitHub가 이미 폐기한 캐시 토큰은 401이 되어 재시도 후 실패로 끝날 수 있다. 접근을 열지는 않는다.

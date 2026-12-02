@@ -4,7 +4,7 @@
 //! for the current state before converging `github_installation_denials`.
 //! Restrictive denials are written at intake and may be added here at any time.
 //! Clearing only happens under a per-installation lock, with the job fence still
-//! held, and when no installation event arrived after this transaction began:
+//! held, and when no installation event committed after the live check began:
 //! an older live snapshot never undoes a newer denial. Codes only; no token,
 //! payload or repository name is stored or logged.
 use reqwest::Client;
@@ -16,6 +16,17 @@ use unfolding_domain::installation_token::{InstallationTokenProvider, TokenError
 use crate::jobs::Claimed;
 
 pub const JOB_KIND: &str = "development_event.process";
+
+/// Installation deliveries recorded so far; the argument is the installation id placeholder.
+macro_rules! events {
+    ($id:literal) => {
+        concat!(
+            "(SELECT count(*) FROM development_events WHERE installation_id = ",
+            $id,
+            " AND event_type IN ('installation', 'installation_repositories'))"
+        )
+    };
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Failure {
@@ -147,6 +158,12 @@ impl<P: InstallationTokenProvider + Sync> Reconciler<P> {
         .execute(&mut *tx)
         .await
         .map_err(store)?;
+        // development_events rows are never deleted, so this count only grows.
+        let seen: i64 = sqlx::query_scalar(concat!("SELECT ", events!("$1")))
+            .bind(installation_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(store)?;
         let live = self.live(installation_id).await?;
         let held: Option<i32> = sqlx::query_scalar(
             "SELECT 1 FROM jobs WHERE id = $1 AND fence = $2 AND state = 'running'
@@ -160,7 +177,7 @@ impl<P: InstallationTokenProvider + Sync> Reconciler<P> {
         if held.is_none() {
             return Ok(()); // the worker's `complete` fails on the stale fence
         }
-        let scope = |sql| {
+        let scope = |sql: &'static str| {
             sqlx::query(sql)
                 .bind(app_id)
                 .bind(environment.clone())
@@ -178,28 +195,20 @@ impl<P: InstallationTokenProvider + Sync> Reconciler<P> {
                 .map_err(store)?;
             }
             Live::Active(ids) => {
-                // now() is this transaction's start, before the live check: any
-                // event received since then has its own job with a fresher view.
-                let newer: bool = sqlx::query_scalar(
-                    "SELECT EXISTS (SELECT 1 FROM development_events
-                     WHERE installation_id = $1 AND received_at >= now()
-                       AND event_type IN ('installation', 'installation_repositories'))",
-                )
-                .bind(installation_id)
-                .fetch_one(&mut *tx)
+                // One statement, one snapshot: an event committed after `seen` was
+                // counted (and its denials) blocks the clear; its job re-checks later.
+                scope(concat!(
+                    "DELETE FROM github_installation_denials
+                     WHERE app_id = $1 AND environment = $2 AND installation_id = $3
+                       AND (repository_id = 0 OR repository_id = ANY($4)) AND ",
+                    events!("$3"),
+                    " = $5"
+                ))
+                .bind(ids)
+                .bind(seen)
+                .execute(&mut *tx)
                 .await
                 .map_err(store)?;
-                if !newer {
-                    scope(
-                        "DELETE FROM github_installation_denials
-                         WHERE app_id = $1 AND environment = $2 AND installation_id = $3
-                           AND (repository_id = 0 OR repository_id = ANY($4))",
-                    )
-                    .bind(ids)
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(store)?;
-                }
             }
         }
         tx.commit().await.map_err(store)

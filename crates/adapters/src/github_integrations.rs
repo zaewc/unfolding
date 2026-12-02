@@ -1,0 +1,98 @@
+//! Trusted internal persistence only; no webhook or HTTP caller is wired yet.
+use sqlx::{PgPool, types::Uuid};
+use unfolding_domain::github_integration::Installation;
+
+/// Inserts an unverified observation; duplicate scoped external IDs are errors.
+pub async fn record_installation(
+    pool: &PgPool,
+    record: &Installation,
+) -> Result<Uuid, sqlx::Error> {
+    sqlx::query_scalar(
+        "INSERT INTO github_installations
+         (app_id, environment, installation_id, account_id, account_type,
+          repository_selection, contents_read, metadata_read)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id",
+    )
+    .bind(record.app_id)
+    .bind(record.environment.as_str())
+    .bind(record.installation_id)
+    .bind(record.account_id)
+    .bind(record.account_type.as_str())
+    .bind(record.repository_selection.as_str())
+    .bind(record.contents_read)
+    .bind(record.metadata_read)
+    .fetch_one(pool)
+    .await
+}
+
+pub struct UserIntegration {
+    pub user_id: Uuid,
+    pub installation_id: Uuid,
+    pub github_user_id: i64,
+}
+
+/// Records a pending link, never service membership or current GitHub access.
+pub async fn record_integration(
+    pool: &PgPool,
+    link: &UserIntegration,
+) -> Result<Uuid, sqlx::Error> {
+    sqlx::query_scalar(
+        "INSERT INTO github_integrations (user_id, installation_id, github_user_id)
+         VALUES ($1,$2,$3) RETURNING id",
+    )
+    .bind(link.user_id)
+    .bind(link.installation_id)
+    .bind(link.github_user_id)
+    .fetch_one(pool)
+    .await
+}
+
+/// Only call after independently verifying the installation and its permissions.
+pub async fn verify_installation(pool: &PgPool, id: Uuid) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query(
+        "UPDATE github_installations SET status = 'active', verified_at = now()
+         WHERE id = $1 AND status = 'pending' AND contents_read AND metadata_read",
+    )
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+/// Only call after verifying this user's current access, never from a webhook.
+pub async fn verify_integration(
+    pool: &PgPool,
+    user_id: Uuid,
+    id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query(
+        "UPDATE github_integrations SET status = 'active', verified_at = now()
+         WHERE id = $1 AND user_id = $2 AND status = 'pending'",
+    )
+    .bind(id)
+    .bind(user_id)
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+/// Verified installation reference, NOT authorization: callers must still check
+/// current GitHub repository access and ProjectMember at every use (#281/#285).
+pub async fn verified_installation(
+    pool: &PgPool,
+    user_id: Uuid,
+    integration_id: Uuid,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT i.id FROM github_integrations g
+         JOIN github_installations i ON i.id = g.installation_id
+         WHERE g.id = $1 AND g.user_id = $2
+           AND g.status = 'active' AND g.verified_at IS NOT NULL
+           AND i.status = 'active' AND i.verified_at IS NOT NULL
+           AND i.contents_read AND i.metadata_read",
+    )
+    .bind(integration_id)
+    .bind(user_id)
+    .fetch_optional(pool)
+    .await
+}

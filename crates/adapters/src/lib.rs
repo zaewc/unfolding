@@ -10,6 +10,7 @@ pub mod db;
 pub mod document_parse_store;
 pub mod document_store;
 pub mod github_installation_token;
+pub mod github_integrations;
 pub mod github_oauth;
 pub mod identities;
 pub mod jobs;

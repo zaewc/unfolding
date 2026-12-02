@@ -47,7 +47,7 @@ export function CodeAnatomy({ view, state, snapshot, atlas }: { view: FlowView; 
   const related = selected.moduleId ? nodeById.get(selected.moduleId) : undefined;
   const lessonId = selected.moduleId ? lessonByModule[selected.moduleId] : undefined;
   return (
-    <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(18rem,26rem)] lg:gap-8">
+    <div className="[overflow-wrap:anywhere] lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(18rem,26rem)] lg:gap-8">
       <ol aria-label="흐름 단계" className="m-0 list-none p-0">
         {steps.map((step, i) => {
           const isSelected = step.id === selected.id;

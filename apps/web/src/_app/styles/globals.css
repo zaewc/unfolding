@@ -1,54 +1,57 @@
+@layer theme, base, utilities;
 @import "./tokens.css";
 
-body {
-  margin: 0;
-  background: var(--color-background);
-  color: var(--color-text);
-  font-family: var(--font-sans);
-  font-size: 16px;
-  line-height: 1.7;
-  font-synthesis: none;
-}
+@layer base {
+  body {
+    margin: 0;
+    background: var(--color-background);
+    color: var(--color-text);
+    font-family: var(--font-sans);
+    font-size: 1rem;
+    line-height: 1.7;
+    font-synthesis: none;
+  }
 
-main {
-  box-sizing: border-box;
-  max-inline-size: 48rem;
-  margin-inline: auto;
-  padding: 3rem 1.5rem;
-}
+  main {
+    box-sizing: border-box;
+    max-inline-size: 48rem;
+    margin-inline: auto;
+    padding: 3rem 1.5rem;
+  }
 
-p {
-  margin: 0 0 1rem;
-  color: var(--color-muted);
-  word-break: keep-all;
-  overflow-wrap: anywhere;
-}
+  p {
+    margin: 0 0 1rem;
+    color: var(--color-muted);
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
 
-h1 {
-  margin: 0 0 1rem;
-  font-size: 1.5rem;
-  font-weight: 600;
-  line-height: 1.4;
-  word-break: keep-all;
-  overflow-wrap: anywhere;
-}
+  h1 {
+    margin: 0 0 1rem;
+    font-size: 1.5rem;
+    font-weight: 600;
+    line-height: 1.4;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
 
-code,
-pre {
-  font-family: var(--font-mono);
-}
+  code,
+  pre {
+    font-family: var(--font-mono);
+  }
 
-h2 {
-  margin: 0 0 0.75rem;
-  font-size: 1.125rem;
-  font-weight: 600;
-  line-height: 1.5;
-  word-break: keep-all;
-  overflow-wrap: anywhere;
-}
+  h2 {
+    margin: 0 0 0.75rem;
+    font-size: 1.125rem;
+    font-weight: 600;
+    line-height: 1.5;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
 
-strong {
-  font-weight: 600;
+  strong {
+    font-weight: 600;
+  }
 }
 
 .note {
@@ -113,9 +116,11 @@ strong {
   background: var(--color-primary-hover);
 }
 
-:focus-visible {
-  outline: 2px solid var(--color-focus);
-  outline-offset: 2px;
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+  }
 }
 
 .problem {

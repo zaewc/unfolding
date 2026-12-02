@@ -116,7 +116,7 @@ export async function LessonPage(props: {
         <ProjectContext sha={snapshotSha[snapshot] ?? project.targetSha} />
         <span>레슨 {lesson.minutes}분</span>
       </ContextBar>
-      <main className="text-[1rem]">
+      <main>
         <p className="action">
           <Link className="button" href={back}>
             ← 돌아가기

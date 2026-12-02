@@ -39,7 +39,9 @@ export async function RepositorySelectionPage({
   const page = await listRepositories(token, integrationId, cursor);
   if (page.kind !== "ok") {
     const problem = listProblem(page);
-    return <Problem title={problem.title} body={problem.body} next={problem.next} here={here} />;
+    // Retry the page that failed, not the first page.
+    const retry = cursor === null ? here : `${here}?cursor=${encodeURIComponent(cursor)}`;
+    return <Problem title={problem.title} body={problem.body} next={problem.next} here={retry} />;
   }
 
   const createError = readCreateError(query.error);
@@ -66,7 +68,10 @@ export async function RepositorySelectionPage({
             GitHub에서 저장소 일부만 불러왔습니다. 찾는 저장소가 없으면 잠시 뒤 다시 확인해 주세요.
           </p>
         )}
-        {page.repositories.length === 0 ? (
+        {page.repositories.length === 0 && page.next !== null ? (
+          <p>이 페이지에는 고를 수 있는 저장소가 없습니다. 다음 저장소를 확인해 주세요.</p>
+        ) : null}
+        {page.repositories.length === 0 && page.next === null ? (
           <>
             <p>
               이 연결로 고를 수 있는 저장소가 없습니다. GitHub 설치에서 저장소를 고르지 않았거나
@@ -76,7 +81,8 @@ export async function RepositorySelectionPage({
               <Link href="/connect/github">GitHub 연결 화면으로</Link>
             </p>
           </>
-        ) : (
+        ) : null}
+        {page.repositories.length === 0 ? null : (
           <form action={createProjectAction} className="choices">
             <input type="hidden" name="integration" value={integrationId} />
             <fieldset>
@@ -101,13 +107,6 @@ export async function RepositorySelectionPage({
                 </label>
               ))}
             </fieldset>
-            {page.next === null ? null : (
-              <p>
-                <Link href={`${here}?cursor=${encodeURIComponent(page.next)}`}>
-                  다음 저장소 보기
-                </Link>
-              </p>
-            )}
             <label className="field">
               <span>다른 브랜치 (비워 두면 기본 브랜치)</span>
               <input name="branch" type="text" maxLength={255} autoComplete="off" spellCheck={false} />
@@ -120,6 +119,12 @@ export async function RepositorySelectionPage({
               </div>
             )}
           </form>
+        )}
+        {page.next === null ? null : (
+          // Outside the form so an empty page with a continuation still offers it.
+          <p>
+            <Link href={`${here}?cursor=${encodeURIComponent(page.next)}`}>다음 저장소 보기</Link>
+          </p>
         )}
         <p className="note">
           비공개 저장소는 데이터 보관·전송 승인 전이라 아직 연결할 수 없습니다. 프로젝트를 만들어도

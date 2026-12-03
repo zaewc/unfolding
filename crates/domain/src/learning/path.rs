@@ -1,4 +1,4 @@
-//! #49 기능 경로: 기능 근거로 고른 개념을 선수 먼저 순서의 경로로 만든다.
+//! #49 기능 경로·#50 기술 경로: 개념을 선수 먼저 순서의 경로로 만든다.
 //!
 //! 순수 함수만 둔다. 개념 선택(AI 또는 큐레이션)은 호출자가 하고, 여기서는
 //! 근거 없는 개념·카탈로그에 없는 개념을 거부하고 선수 개념을 채워 결정적으로 정렬한다.
@@ -30,6 +30,8 @@ pub enum ModuleRole {
     Evidenced,
     /// 근거 개념을 배우기 전에 필요해 채운 선수 개념. 근거가 없다.
     Prerequisite,
+    /// 기술 경로에서 그 기술이 소유한 개념. 근거는 경로의 기술 근거가 대신한다.
+    Owned,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -61,6 +63,20 @@ pub enum PathError {
     InvalidEvidence {
         concept: String,
     },
+    /// 카탈로그에 이 기술이 소유한 개념이 없다.
+    UnknownTechnology(String),
+    /// 프로젝트에서 실사용 근거가 없는 기술. 기술 경로도 코드 근거에서만 시작한다.
+    MissingTechnologyEvidence(String),
+}
+
+/// 기술 하나의 학습 경로. 모듈은 기능 경로와 같은 개념 키를 쓴다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TechnologyPath {
+    pub technology: String,
+    pub catalog_version: u32,
+    /// 프로젝트에서 이 기술을 실제로 쓰는 근거(ProjectTechnology 근거).
+    pub evidence: Vec<String>,
+    pub modules: Vec<PathModule>,
 }
 
 fn valid_feature_id(id: &str) -> bool {
@@ -144,6 +160,65 @@ pub fn feature_path(
     Ok(FeaturePath {
         feature_id: feature_id.to_owned(),
         catalog_version: catalog.version(),
+        modules,
+    })
+}
+
+/// 기술 하나의 학습 경로를 만든다.
+///
+/// 그 기술이 소유한 개념 전부를 `Owned`로, 다른 기술의 선수 개념을 `Prerequisite`로 넣는다.
+/// 근거가 없는 기술(manifest에만 있는 의존성 등)은 경로를 만들지 않는다.
+pub fn technology_path(
+    catalog: &Catalog,
+    technology: &str,
+    evidence: &[String],
+) -> Result<TechnologyPath, PathError> {
+    let owned: Vec<&str> = catalog
+        .concepts()
+        .filter(|c| c.technology == technology)
+        .map(|c| c.id.as_str())
+        .collect();
+    if owned.is_empty() {
+        return Err(PathError::UnknownTechnology(technology.to_owned()));
+    }
+    if evidence.is_empty() {
+        return Err(PathError::MissingTechnologyEvidence(technology.to_owned()));
+    }
+    if evidence.len() > MAX_EVIDENCE_PER_CONCEPT || !evidence.iter().all(|r| valid_evidence(r)) {
+        return Err(PathError::InvalidEvidence {
+            concept: technology.to_owned(),
+        });
+    }
+    let mut evidence = evidence.to_vec();
+    evidence.sort();
+    evidence.dedup();
+
+    let order = catalog.learning_order(&owned);
+    let modules = order
+        .order
+        .into_iter()
+        .map(|concept| {
+            let found = catalog.get(&concept);
+            let mut prerequisites = found.map(|c| c.prerequisites.clone()).unwrap_or_default();
+            prerequisites.sort();
+            let role = if found.is_some_and(|c| c.technology == technology) {
+                ModuleRole::Owned
+            } else {
+                ModuleRole::Prerequisite
+            };
+            PathModule {
+                concept,
+                role,
+                evidence: Vec::new(),
+                prerequisites,
+            }
+        })
+        .collect();
+
+    Ok(TechnologyPath {
+        technology: technology.to_owned(),
+        catalog_version: catalog.version(),
+        evidence,
         modules,
     })
 }

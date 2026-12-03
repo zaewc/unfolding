@@ -125,12 +125,15 @@ fn modules_link_to_every_path_that_contains_them() {
     let comments = feature_path(
         &c,
         "comments",
-        &[need("react.components", "src/components/Article/CommentInput.js:22-28")],
+        &[need(
+            "react.components",
+            "src/components/Article/CommentInput.js:22-28",
+        )],
     )
     .expect("comments path");
     let features = [login(&c), comments];
-    let javascript = technology_path(&c, "javascript", &evidence("package.json:2"))
-        .expect("javascript path");
+    let javascript =
+        technology_path(&c, "javascript", &evidence("package.json:2")).expect("javascript path");
     let technologies = [react(&c), javascript];
 
     let components = module_links("react.components", &features, &technologies);

@@ -203,7 +203,7 @@ webhook 범위(`UNFOLDING_GITHUB_APP_ID`·`UNFOLDING_GITHUB_ENVIRONMENT`)도 있
 사용자 토큰은 메모리에서만 쓰고 저장·로그하지 않는다. 만료는 코드상 #281 `Authorization::new`의 5분 상한이며 GitHub가 준 만료값은 읽지 않는다(설계 값).
 
 **[확인]** 설치 행이 없으면 같은 App·환경·설치의 가장 최근 webhook 관찰값(#280, HMAC 검증)으로 pending 행을 만들고
-`verify_installation`으로 활성화한다(필수 읽기 권한·차단 없음 조건). 기존 행은 바꾸지 않는다. 관찰값이 없으면
+`verify_installation`으로 활성화한다(필수 읽기 권한·차단 없음 조건). 기존 행은 최신 관찰값의 두 읽기 권한만 갱신하므로 나중에 권한을 허용하면 연결할 수 있다. 상태는 여기서 낮추지 않는다. active 행에서 권한이 줄어든 관찰값은 반영하지 않고 #287이 처리할 때까지 active로 남는다. 그동안에도 GitHub가 설치 토큰의 읽기를 거부하므로 저장소 내용을 읽을 수 없다(#279 CHECK 제약상 active 행은 두 읽기 권한이 필요하다). 관찰값이 없으면
 (callback이 webhook보다 먼저) 아무것도 만들지 않고 `pending`이다. 이후 사용자는 다시 연결해야 한다.
 그다음 로그인 GitHub ID로 pending Integration을 만들거나 기존 것을 재사용하고 #281 Verifier로 활성화한다.
 성공은 `connected&integration=<uuid>`다. 이미 active인 같은 사용자의 Integration은 다시 검증하지 않고 `connected`다.

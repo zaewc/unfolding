@@ -280,8 +280,8 @@ async fn github() -> String {
 }
 
 /// A signed-webhook observation as #280 stores it.
-async fn webhook(pool: &PgPool, installation: i64, account: (i64, &str)) {
-    let delivery = format!("d-{installation}");
+async fn webhook(pool: &PgPool, installation: i64, account: (i64, &str), read: bool) {
+    let delivery = format!("d-{installation}-{}", uuid_suffix());
     sqlx::query(
         "INSERT INTO development_events (provider, delivery_id, event_type, installation_id)
                  VALUES ('github', $1, 'installation', $2)",
@@ -295,7 +295,7 @@ async fn webhook(pool: &PgPool, installation: i64, account: (i64, &str)) {
                  VALUES ($1, 10, 'development', $2, $3)")
         .bind(&delivery).bind(installation)
         .bind(serde_json::json!({"action": "created", "account_id": account.0, "account_type": account.1,
-            "repository_selection": "all", "contents_read": true, "metadata_read": true,
+            "repository_selection": "all", "contents_read": read, "metadata_read": read,
             "repositories_added": [], "repositories_removed": [], "repositories": []}))
         .execute(pool).await.unwrap();
 }
@@ -349,9 +349,9 @@ async fn reauthorize_binds_only_verified_installations_of_the_signed_in_user(poo
         0
     );
 
-    webhook(&pool, 20, (40, "User")).await;
-    webhook(&pool, 21, (41, "User")).await;
-    webhook(&pool, 22, (30, "Organization")).await;
+    webhook(&pool, 20, (40, "User"), true).await;
+    webhook(&pool, 21, (41, "User"), true).await;
+    webhook(&pool, 22, (30, "Organization"), true).await;
     // Spoofed: installation 21 exists but is not one the user can access on GitHub.
     let state = reauthorize_state(&app, &cookie, 21).await;
     assert_eq!(
@@ -414,4 +414,49 @@ async fn reauthorize_binds_only_verified_installations_of_the_signed_in_user(poo
         assert!(!location.contains("user-token") && !location.contains("good"));
     }
     assert_eq!(active_links(&pool).await, 2);
+}
+
+fn uuid_suffix() -> String {
+    sqlx::types::Uuid::new_v4().simple().to_string()
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn later_grants_connect_and_reductions_never_break_an_active_row(pool: PgPool) {
+    use unfolding_adapters::github_integrations::{
+        installation_from_webhook, verified_installation,
+    };
+    let app = app_at(&pool, &github().await);
+    let user = unfolding_adapters::identities::user_for_github(&pool, 40, "octo")
+        .await
+        .unwrap();
+    let cookie = session(&pool, Some(user)).await;
+    let connect = async |app: &axum::Router| {
+        let state = reauthorize_state(app, &cookie, 20).await;
+        let uri = format!("/integrations/github/reauthorize?code=good&state={state}");
+        call(app, "GET", &uri, Some(&cookie), None).await.1
+    };
+    webhook(&pool, 20, (40, "User"), false).await;
+    assert_eq!(connect(&app).await, result("invalid"), "no read access yet");
+    webhook(&pool, 20, (40, "User"), true).await;
+    let location = connect(&app).await;
+    let id = location
+        .rsplit_once("integration=")
+        .expect("connected")
+        .1
+        .parse()
+        .unwrap();
+    webhook(&pool, 20, (40, "User"), false).await;
+    assert!(
+        installation_from_webhook(&pool, (10, "development"), 20)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    // Kept active until #287; the installation token still cannot read without the grant.
+    assert!(
+        verified_installation(&pool, user, id)
+            .await
+            .unwrap()
+            .is_some()
+    );
 }

@@ -121,7 +121,8 @@ pub async fn verified_installation(
 
 /// Creates the installation row from the newest HMAC-verified webhook observation
 /// (#280) and activates it when permissions allow and no denial exists. An existing
-/// row is kept as it is. `None`: no webhook has arrived yet (callback first).
+/// row takes the newest read flags unless that would reduce an active row (#287);
+/// status is never lowered here. `None`: no webhook has arrived yet (callback first).
 pub async fn installation_from_webhook(
     pool: &PgPool,
     scope: (i64, &str),
@@ -140,7 +141,11 @@ pub async fn installation_from_webhook(
          JOIN development_events d ON d.provider = e.provider AND d.delivery_id = e.delivery_id
          WHERE e.app_id = $1 AND e.environment = $2 AND e.installation_id = $3
          ORDER BY d.received_at DESC, e.delivery_id DESC LIMIT 1
-         ON CONFLICT (app_id, environment, installation_id) DO NOTHING",
+         ON CONFLICT (app_id, environment, installation_id) DO UPDATE
+           SET contents_read = EXCLUDED.contents_read, metadata_read = EXCLUDED.metadata_read
+           -- A later grant can activate; a reduction on an active row is left to #287.
+           WHERE github_installations.status <> 'active'
+              OR (EXCLUDED.contents_read AND EXCLUDED.metadata_read)",
     )
     .bind(scope.0)
     .bind(scope.1)

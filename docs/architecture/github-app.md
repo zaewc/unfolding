@@ -15,7 +15,7 @@
 | 구독 이벤트 | `push` | 변경 감지 |
 | 기본 수신 이벤트 | `installation`, `installation_repositories` | 설치·선택 저장소 변경, 권한 회수 |
 | 설치 대상 | 선택한 저장소만(Only select repositories) 안내 | 최소 노출 |
-| 사용자 인증(OAuth) | App의 user authorization은 서비스 로그인 용도로만 사용 | 로그인과 설치 권한 분리 |
+| 사용자 인증(OAuth) | 로그인과 연결 시 짧은 재인증에 사용, 사용자 토큰 저장 없음 | **[확인]** 2026-12-01 [#31 소유자 승인](https://github.com/zaewc/unfolding/issues/31#issuecomment-7306057708)으로 로그인 전용 범위를 확장 |
 
 **[확인]** 2026-11-30 [REST 권한 표](https://docs.github.com/en/rest/overview/permissions-required-for-github-apps)는
 Contents: read가 파일/디렉터리 내용, git blobs·trees·commits·refs, 커밋·브랜치·compare, 아카이브 조회를 허용한다고 나열한다.

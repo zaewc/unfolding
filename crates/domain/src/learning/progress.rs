@@ -27,8 +27,7 @@ pub fn path_progress(modules: &[PathModule], completed: &BTreeSet<String>) -> Pa
     let next = modules
         .iter()
         .find(|m| {
-            !completed.contains(&m.concept)
-                && m.prerequisites.iter().all(|p| completed.contains(p))
+            !completed.contains(&m.concept) && m.prerequisites.iter().all(|p| completed.contains(p))
         })
         .map(|m| m.concept.clone());
     PathProgress {

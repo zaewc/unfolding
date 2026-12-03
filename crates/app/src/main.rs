@@ -123,6 +123,7 @@ async fn serve_api(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 unfolding_app::webhook::WebhookState {
                     pool,
                     secret: secret.expose().as_bytes().to_vec(),
+                    installation_scope: config.webhook_installation_scope,
                 },
             ));
         }
@@ -167,6 +168,33 @@ async fn run_worker(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 parser: unfolding_adapters::pdf_parser::LopdfParser,
             },
         );
+    }
+    // Installation webhook jobs stay queued until App credentials and the webhook scope exist.
+    if let (Some(scope), Some(credentials)) = (
+        config.webhook_installation_scope,
+        unfolding_adapters::github_installation_token::GithubAppCredentials::from_env()?,
+    ) {
+        use unfolding_adapters::installation_reconcile::{JOB_KIND, Reconciler};
+        tracing::info!("installation_reconcile_job_enabled");
+        let job = std::sync::Arc::new(Reconciler {
+            pool: pool.clone(),
+            tokens: unfolding_adapters::github_installation_token::GithubAppTokenProvider::new(
+                credentials,
+            ),
+            http: unfolding_adapters::github_oauth::http_client()?,
+            api_base: "https://api.github.com".into(),
+            scope,
+        });
+        registry.register(JOB_KIND, move |claimed| {
+            let job = job.clone();
+            async move {
+                job.run(&claimed).await.map_err(|f| worker::JobError {
+                    code: f.code,
+                    retryable: f.retryable,
+                    wait: None,
+                })
+            }
+        });
     }
     worker::run(pool, registry, worker::Settings::default(), stopped).await;
     Ok(())

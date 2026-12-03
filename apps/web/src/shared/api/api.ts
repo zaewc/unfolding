@@ -84,3 +84,55 @@ export async function endSession(token: string): Promise<LogoutOutcome> {
     return "unavailable";
   }
 }
+
+/**
+ * Where the API sends the browser to install the GitHub App. Only a GitHub https
+ * URL is followed; anything else counts as unavailable.
+ * signed-out: 401. refused: 403 (Origin mismatch, retrying cannot fix it).
+ * unavailable: the route is missing (#282 not merged), the provider is down, or the
+ * answer is not a usable redirect.
+ */
+export type InstallStart =
+  | { kind: "redirect"; location: string }
+  | { kind: "signed-out" }
+  | { kind: "refused" }
+  | { kind: "unavailable" };
+
+const INSTALL_HOSTS = new Set(["github.com"]);
+
+export function isInstallLocation(value: string | null): value is string {
+  if (value === null) {
+    return false;
+  }
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && INSTALL_HOSTS.has(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
+export async function startInstall(token: string): Promise<InstallStart> {
+  try {
+    const response = await fetch(`${apiOrigin()}/integrations/github/install`, {
+      method: "POST",
+      headers: { cookie: cookieHeader(token), origin: webOrigin() },
+      cache: "no-store",
+      redirect: "manual",
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (response.status === 401) {
+      return { kind: "signed-out" };
+    }
+    if (response.status === 403) {
+      return { kind: "refused" };
+    }
+    const location = response.headers.get("location");
+    if (response.status >= 300 && response.status < 400 && isInstallLocation(location)) {
+      return { kind: "redirect", location };
+    }
+    return { kind: "unavailable" };
+  } catch {
+    return { kind: "unavailable" };
+  }
+}

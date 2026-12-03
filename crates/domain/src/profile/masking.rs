@@ -342,7 +342,10 @@ fn protect_placeholders(orig: &[char], claimed: &mut [bool]) -> HashMap<Kind, us
 }
 
 fn key_of(norm: &[char], s: usize, e: usize) -> String {
-    lower(&norm[s..e]).into_iter().collect()
+    lower(&norm[s..e])
+        .into_iter()
+        .filter(|c| *c != '\n')
+        .collect()
 }
 
 fn scan_emails(sc: &mut Scan) {
@@ -353,14 +356,35 @@ fn scan_emails(sc: &mut Scan) {
         }
         let local = |c: char| c.is_ascii_alphanumeric() || "._%+-".contains(c);
         let mut s = i;
-        while s > 0 && local(sc.norm[s - 1]) {
-            s -= 1;
+        loop {
+            if s > 0 && local(sc.norm[s - 1]) {
+                s -= 1;
+            } else if s > 1
+                && sc.norm[s - 1] == '\n'
+                && local(sc.norm[s - 2])
+                && "@._+-".contains(sc.norm[s])
+            {
+                // Run split by a line break right at a separator: `name\n@host`.
+                s -= 1;
+            } else {
+                break;
+            }
         }
+        let dom = |c: char| c.is_ascii_alphanumeric() || c == '.' || c == '-';
         let mut e = i + 1;
-        while e < n
-            && (sc.norm[e].is_ascii_alphanumeric() || sc.norm[e] == '.' || sc.norm[e] == '-')
-        {
-            e += 1;
+        while e < n {
+            if dom(sc.norm[e]) {
+                e += 1;
+            } else if sc.norm[e] == '\n'
+                && e + 1 < n
+                && dom(sc.norm[e + 1])
+                && (sc.norm[e - 1] == '@' || sc.norm[e + 1] == '.')
+            {
+                // `@\nhost` or `host\n.com`.
+                e += 1;
+            } else {
+                break;
+            }
         }
         while e > i + 1 && matches!(sc.norm[e - 1], '.' | '-') {
             e -= 1;
@@ -388,6 +412,30 @@ const URL_PREFIXES: [&str; 9] = [
     "notion.so/",
 ];
 
+fn url_char(c: char) -> bool {
+    c.is_ascii_graphic() && !"<>\"'`[]{}|\\".contains(c)
+}
+
+/// True when the line break at `e` looks like a hard wrap inside a URL: the link
+/// continues on the next line with a separator, or the previous line ended in one
+/// and the next token looks like a host or path (contains `.` or `/`).
+fn wrapped_url_break(norm: &[char], e: usize) -> bool {
+    if norm[e] != '\n' || e == 0 || e + 1 >= norm.len() || !url_char(norm[e + 1]) {
+        return false;
+    }
+    let (prev, next) = (norm[e - 1], norm[e + 1]);
+    if "-_./?&=#%".contains(next) {
+        return e + 2 < norm.len() && url_char(norm[e + 2]);
+    }
+    if "./-_=&?#".contains(prev) {
+        return norm[e + 1..]
+            .iter()
+            .take_while(|&&c| url_char(c))
+            .any(|&c| c == '.' || c == '/');
+    }
+    false
+}
+
 fn scan_urls(sc: &mut Scan) {
     let n = sc.norm.len();
     for i in 0..n {
@@ -401,7 +449,7 @@ fn scan_urls(sc: &mut Scan) {
             continue;
         };
         let mut e = i + plen;
-        while e < n && sc.norm[e].is_ascii_graphic() && !"<>\"'`[]{}|\\".contains(sc.norm[e]) {
+        while e < n && (url_char(sc.norm[e]) || wrapped_url_break(&sc.norm, e)) {
             e += 1;
         }
         while e > i + plen && ".,:;!?()".contains(sc.norm[e - 1]) {

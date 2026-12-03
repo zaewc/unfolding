@@ -68,8 +68,8 @@ function ProjectPlace({ state }: { state: State }) {
         : "분석 게시됨";
   return (
     <Section id="place" title="프로젝트">
-      <p className="!mb-1 !text-lg !font-semibold !text-text">{project.name}</p>
-      <p className="!mb-3 !text-sm">
+      <p className="mb-1 text-lg font-semibold text-text">{project.name}</p>
+      <p className="mb-3 text-sm">
         branch <code className="text-text">{project.branch}</code> · target SHA{" "}
         <code className="text-text">{shortSha}</code>
         <br />
@@ -85,15 +85,15 @@ function ProjectPlace({ state }: { state: State }) {
 function Continue({ state }: { state: State }) {
   return (
     <Section id="continue" title="이어 배우기" wide>
-      <p className="!mb-1 !text-xl !font-semibold !text-text">
+      <p className="mb-1 text-xl font-semibold text-text">
         {nodeName(currentLesson.moduleId)}
       </p>
-      <p className="!mb-3">
+      <p className="mb-3">
         {currentLesson.status} · {currentLesson.step} · 남은 분량 약{" "}
         {currentLesson.minutes}분
       </p>
       {state === "stale" ? (
-        <p className="!mb-3 !text-text">
+        <p className="mb-3 text-text">
           <strong>갱신 확인 필요</strong> 이 레슨은 {shortSha} 기준입니다. 이후
           커밋에서 관련 코드가 바뀌었을 수 있습니다.
         </p>
@@ -124,10 +124,10 @@ function Recommendation({ state }: { state: State }) {
   }
   return (
     <Section id="today" title="오늘 추천 1개">
-      <p className="!mb-1 !font-semibold !text-text">
+      <p className="mb-1 font-semibold text-text">
         {nodeName(recommendation.moduleId)}
       </p>
-      <p className="!mb-3">
+      <p className="mb-3">
         {recommendation.reason} 약 {recommendation.minutes}분.
       </p>
       <Link
@@ -147,8 +147,8 @@ function Discoveries({ partial }: { partial: boolean }) {
       <ul className="m-0 list-none space-y-3 p-0">
         {shown.map((d) => (
           <li key={d.nodeId}>
-            <p className="!mb-0 !text-text">{d.text}</p>
-            <p className="!mb-0 !text-sm">
+            <p className="mb-0 text-text">{d.text}</p>
+            <p className="mb-0 text-sm">
               <span className="font-semibold">[{evidenceLabel({ relation: "uses", evidence: d.evidence })}]</span>{" "}
               <code>{d.path}</code> @ {shortSha}
             </p>
@@ -156,7 +156,7 @@ function Discoveries({ partial }: { partial: boolean }) {
         ))}
       </ul>
       {partial ? (
-        <p className="!mt-3 !mb-0 !text-sm !text-text">
+        <p className="mt-3 mb-0 text-sm text-text">
           <span aria-hidden="true">◐ </span>나머지 {discoveries.length - shown.length}개 발견은 불러오지 못했습니다.
         </p>
       ) : null}
@@ -167,8 +167,8 @@ function Discoveries({ partial }: { partial: boolean }) {
 function Changes() {
   return (
     <Section id="changes" title="변경·복습">
-      <p className="!mb-2 !text-text">{changeNotice.text}</p>
-      <p className="!mb-3">
+      <p className="mb-2 text-text">{changeNotice.text}</p>
+      <p className="mb-3">
         {reviewDue ? reviewDue.text : "복습 시점이 된 모듈은 없습니다."}
       </p>
       <Link className={link} href={`/prototype/projects/${project.id}/changes?snapshot=${project.snapshotId}`}>
@@ -195,7 +195,7 @@ function Body({ state }: { state: State }) {
         >
           새 프로젝트 연결
         </button>
-        <p id="connect-note" className="!mt-2 !mb-0 !text-sm">
+        <p id="connect-note" className="mt-2 mb-0 text-sm">
           프로토타입에는 연결 단계가 없어 버튼이 동작하지 않습니다.
         </p>
       </Section>
@@ -263,12 +263,12 @@ export async function DashboardPage({
         <strong>Personal Knowledge Space</strong>
         {hasProject ? <ProjectContext /> : null}
       </ContextBar>
-      <main className="!max-w-6xl !px-4 !py-6 text-[1rem]">
+      <main className="max-w-6xl px-4 py-6">
         <h1>오늘의 학습</h1>
         {state === "stale" ? (
           <p
             role="status"
-            className="!rounded !border !border-muted !p-3 !text-text"
+            className="rounded border border-muted p-3 text-text"
           >
             <strong>stale</strong> 게시된 분석은 {shortSha} 기준이며 branch{" "}
             {project.branch}의 최신 커밋을 아직 반영하지 않았습니다. 레슨은 열

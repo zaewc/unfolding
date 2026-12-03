@@ -1,9 +1,11 @@
 # GitHub 연결 계약
 
-> **[확인]** 2026-12-01 #279의 설치·Integration 영속화와 #281의 연결 시 사용자 접근 검증 계약이다.
+> **[확인]** 2026-12-02 #279의 설치·사용자 Integration, #285의 Project 영속화(설치·저장소 차단 반영)와 #280 설치 webhook 수신·live reconciliation, #281 연결 시 사용자 접근 검증 계약이다.
 > 근거: `crates/domain/src/github_integration.rs`, `crates/adapters/src/github_integrations.rs`,
-> `crates/adapters/migrations/20261201154000_create_github_integrations.sql`.
-> 범위: 합성 메타데이터 저장소. HTTP endpoint·ApiError 추가는 없다.
+> `crates/adapters/migrations/20261201154000_create_github_integrations.sql`, `crates/adapters/src/projects.rs`,
+> `crates/adapters/migrations/20261201170000_create_projects.sql`, `crates/adapters/src/github_user_access.rs`.
+> 범위: Integration·Project 합성 메타데이터 저장소와 기존 `POST /webhooks/github`의 설치 이벤트 수신과 `development_event.process` worker(#280), 연결 시 접근 검증 adapter(#281).
+> 새 HTTP endpoint는 없다. webhook 응답·ApiError 매핑은 아래 '설치 webhook 수신' 절에 있다.
 
 **[확인]** 설치 내부 ID와 Integration ID는 UUID다. 설치 외부 식별자는
 `app_id + environment(development/production) + installation_id`로 유일하다.
@@ -26,9 +28,104 @@ Integration은 서비스 `user_id`, 설치 UUID, 안정 숫자 `github_user_id`�
 만족할 때만 설치 UUID를 반환하고 나머지는 None, DB 실패는 오류다.
 이 값은 권한 증명이 아니며 실제 사용에는 현재 GitHub 접근과 ProjectMember 검사가 필요하다.
 
-**[미결정]** #31의 메타데이터 보관·연결 해제 후 삭제 및 실데이터 허용 범위는 소유자 결정 전이다.
+~~**[미결정]** #31의 메타데이터 보관·연결 해제 후 삭제 및 실데이터 허용 범위는 소유자 결정 전이다.~~
+(2026-12-01 #31 소유자 답변으로 대체됨. 아래 #285 절 참고.)
 합성 fixture만 사용한다. 사용자 삭제 시 해당 Integration은 cascade 삭제되며 공유 설치는 남는다.
-webhook·callback·Project·HTTP 계약은 후속 이슈 범위다. 현재 접근 검증은 아래 #281 절이 다룬다.
+callback·HTTP 계약은 후속 이슈 범위다. 연결 시 접근 검증은 아래 #281 절, live reconciliation은 #280 part B 절이 다룬다.
+
+## Project와 소유자 멤버십 (#285)
+
+**[확인]** 2026-12-01 근거: `crates/adapters/src/projects.rs`,
+`crates/adapters/migrations/20261201170000_create_projects.sql`, `crates/adapters/tests/projects.rs`.
+Project는 UUID·owner·Integration·안정 숫자 repository_id·selected_branch·generation을 기록한다.
+Integration의 사용자와 owner는 복합 FK로 같아야 하고 ProjectMember는 해당 owner 한 명만 허용한다.
+`create_project`는 active·검증 시각·필수 읽기 권한을 갖춘 설치/Integration을 잠근 뒤
+Project와 owner 멤버십을 한 트랜잭션으로 생성한다. 성공은 Some(UUID), 사용할 연결 없음은 None,
+중복·DB 실패는 sqlx 오류다. 현재 GitHub 저장소 접근은 호출자가 별도로 검증해야 한다.
+
+**[제안]** 유일성은 `owner_id + repository_id + selected_branch`로 정한다(#285 제안).
+설치가 달라도 같은 조합은 동시 생성 중 하나만 성공하며 다른 owner/branch는 별개다.
+deleted tombstone도 이 키를 예약한다. 재연결·키 재사용 정책은 별도 결정이 필요하다.
+
+**[확인]** `read_project(owner_id, id)`는 owner 멤버십과 양쪽 연결 상태를 검사하며
+active Project만 Some(Project), 다른 사용자·차단·대상 없음은 None, DB 실패는 오류다.
+연결 상태는 분석 진행과 독립된 active/suspended/disconnected/deleting/deleted다.
+`transition_connection`은 owner 멤버십·예상 generation과 허용 전이를 검사하고 성공 시 generation을
+1 증가시켜 true, 불일치는 false를 반환한다. active→suspended/disconnected/deleting,
+suspended→active/disconnected/deleting, disconnected→deleting, deleting→deleted만 허용한다.
+재활성화 전 현재 접근 확인은 호출자 책임이다. deleted는 되살리지 않는다.
+기존 jobs.project_id에 값이 있으면 마이그레이션은 명시적 owner 매핑을 요구하며 실패한다.
+빈/NULL 참조는 유지하고 새 FK는 이후 고아 참조를 거부한다(자동 삭제·임의 매핑 없음).
+
+**[확인]** 2026-12-02 근거: `crates/adapters/src/projects.rs`, `crates/adapters/tests/projects.rs`(로컬 Postgres 통과).
+같은 App·환경·설치에 설치 차단(repository_id=0) 또는 Project의 repository_id 차단이 있으면
+`read_project`는 None, `create_project`는 None을 반환하고 `transition_connection`의 active 복귀는 false다.
+다른 저장소 차단은 이 Project를 숨기지 않는다. 해제·삭제 즉시 접근 차단(#31 소유자 답변, #101)에 따라
+연결 상태를 바꾸지 않고 차단 기록만으로 즉시 막는다.
+
+**[확인]** 2026-12-01 #31 소유자 답변으로 위 #279 당시 보관 미결정은 갱신됐다.
+repo/설치/Project 메타데이터도 해제·삭제 즉시 접근 차단, 주 데이터 7일 이내 삭제 목표다(#101).
+게이트 전 합성/공개 저장소만 허용하며 실제 비공개 메타데이터도 제외한다.
+HTTP·ApiError·분석 시작·회수 이벤트 처리·물리 삭제 실행은 이 슬라이스에 없다(#286/#287 후속).
+
+## 설치 webhook 수신 — #280 part A
+
+**[확인]** 2026-12-01 근거: `crates/app/src/webhook.rs`, `crates/adapters/src/installation_events.rs`,
+`crates/app/tests/webhook.rs`. 기존 `POST /webhooks/github`는 원문 HMAC-SHA-256
+`X-Hub-Signature-256`, 1–128 ASCII graphic 문자 `X-GitHub-Delivery`,
+1–64 영숫자/밑줄 `X-GitHub-Event`와 JSON을 요구한다. 새 전달은 빈 202,
+중복·ping은 빈 200이다. 잘못된 입력은 invalid_request/400, 서명은 unauthorized/401,
+DB 실패는 internal_error/500이다. 본문 1 MiB 초과는 413이며 ApiError 본문이 아니다
+(`crates/app/tests/webhook.rs`의 본문 크기 테스트로 확인).
+
+**[확인]** `UNFOLDING_GITHUB_APP_ID`(양의 i64)와 `UNFOLDING_GITHUB_ENVIRONMENT`
+(development/production)를 함께 설정해야 설치 이벤트를 받는다. 미설정 시 설치 입력은 400,
+부분/잘못된 설정은 기동 오류다. push 처리는 그대로다. installation은 created/suspend/unsuspend/
+deleted/new_permissions_accepted, installation_repositories는 added/removed만 허용한다.
+설치·App·계정·저장소 ID는 양의 i64, 계정은 User/Organization, 선택은 all/selected다.
+Contents·Metadata는 미지정/none/read/write만 허용하며 읽기 가능 여부만 저장한다.
+repositories/repositories_added/repositories_removed는 각각 최대 1000개이며 후자 이벤트는 added/removed 배열 모두 필수다.
+
+**[확인]** 전달·정규화 관찰값·차단·delivery_id만 담은 작업을 한 트랜잭션으로 등록한다.
+정규화 값은 action·계정 ID/type·선택 모드·읽기 권한·저장소 ID 배열뿐이다. 원문·이름·토큰은 저장하지 않는다.
+suspend/deleted는 설치 차단(repository_id=0), removed는 저장소별 차단을 즉시 영속화한다.
+차단은 callback보다 먼저 와도 유지되며 현재 검증 참조/설치 활성화는 해당 App·환경·설치에
+차단이 하나라도 있으면 보수적으로 설치 전체를 거부한다. 중복은 관찰/차단을 변경하지 않고 작업만 복구한다.
+늦은 added/unsuspend는 차단을 지우거나 접근을 허용하지 않는다.
+
+~~**[미결정]** live reconciliation·fence 검증 worker 등록·차단 해제는 별도 PR에서 구현한다.~~
+(#280 part B로 대체됨. 아래 절 참고.)
+실제 비공개 메타데이터는 #31 소유자 답변과 #99/#101 게이트에 따라 계속 금지한다.
+
+## 설치 live reconciliation — #280 part B
+
+**[확인]** 2026-12-02 근거: `crates/adapters/src/installation_reconcile.rs`,
+`crates/adapters/tests/installation_reconcile.rs`, `crates/app/src/main.rs`.
+worker는 `UNFOLDING_GITHUB_APP_ID`·`UNFOLDING_GITHUB_ENVIRONMENT`·`UNFOLDING_GITHUB_APP_PRIVATE_KEY_PATH`가
+모두 있을 때만 `development_event.process`를 등록한다. 없으면 작업은 대기열에 남는다.
+작업은 delivery_id로 정규화 관찰값의 App·환경·설치만 읽고, 설정 범위와 다르거나 관찰값이 없으면
+재시도 없이 실패한다. 웹훅 본문은 다시 읽지 않는다.
+
+**[확인]** 코드의 live 판정 매핑: 설치 토큰 provider가 Forbidden/InstallationNotFound/InvalidRequest
+(`github_installation_token.rs`의 403/404/400·422 매핑)를 돌려주거나 `GET /installation/repositories`가
+rate limit 표시 없는 403/404를 돌려주면 거부다. 거부는 설치 차단(repository_id=0)을 추가한다.
+401·rate limit 표시가 있는 403·그 밖의 상태·네트워크 오류는 재시도하며 아무것도 바꾸지 않는다.
+코드 상한은 요청당 100개, 최대 10쪽이며 넘으면 재시도 없이 실패하고 차단은 그대로다.
+활성이면 같은 App·환경·설치의 설치 차단과 현재 목록에 있는 저장소의 차단만 지운다.
+설치 행의 status·권한 열은 바꾸지 않는다(#287 범위).
+**[추론]** 이 상태 코드가 GitHub의 정지·삭제·권한 부족을 뜻한다는 해석은 GitHub 문서로 다시 확인하지 않았다.
+어긋나도 거부 쪽으로만 틀리거나 재시도하므로 접근을 넓히지 않는다.
+
+**[확인]** 2026-12-02 수렴(`installation_reconcile.rs` 테스트
+`live_state_clears_only_the_event_scope_and_never_undoes_newer_denials`,
+`stale_fences_and_provider_failures_publish_nothing`, 로컬 Postgres 통과): 같은 설치는 트랜잭션 advisory lock으로 live 확인과 반영을 직렬화한다.
+반영 전에 같은 트랜잭션에서 job fence·running·미취소를 `FOR UPDATE`로 확인하며 낡은 fence는 아무것도 쓰지 않는다.
+live 확인 전에 같은 설치의 설치 이벤트 수(삭제되지 않아 단조 증가)를 세고, 차단 해제 DELETE는 같은
+스냅샷에서 그 수가 그대로일 때만 지운다. 확인 중 커밋된 이벤트와 그 차단은 남고, 그 이벤트의 작업이 다시 확인한다. 따라서 중복·재시도·순서 뒤바뀜·callback 선행·
+삭제 뒤 늦은 added가 오래된 접근을 다시 열지 않는다. 테스트는 합성 토큰 포트와 로컬 HTTP fixture만 쓴다.
+
+**[추론]** GitHub가 이미 폐기한 캐시 토큰은 401이 되어 재시도 후 실패로 끝날 수 있다. 접근을 열지는 않는다.
+토큰 캐시 무효화가 필요하면 후속 이슈로 다룬다.
 
 ## #281 연결 시 사용자 접근 검증
 

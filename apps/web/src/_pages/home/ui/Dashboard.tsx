@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { LogoutForm } from "@/features/logout";
 import { BrandBar } from "@/widgets/brand-bar";
 
@@ -26,7 +27,12 @@ export function Dashboard({ login, notice }: { login: string | null; notice: Not
           </p>
         ) : null}
         <h1>연결된 프로젝트가 없습니다</h1>
-        <p>저장소 연결은 준비 중입니다.</p>
+        <p>GitHub 저장소 연결은 준비 중이며, 서버가 준비되지 않았다면 시작하지 못했다는 안내가 나옵니다.</p>
+        <p className="action">
+          <Link className="button primary" href="/connect/github">
+            GitHub 연결
+          </Link>
+        </p>
       </main>
     </>
   );

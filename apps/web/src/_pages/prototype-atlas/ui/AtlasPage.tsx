@@ -39,7 +39,7 @@ export async function AtlasPage({
     </section>
   );
   return (
-    <main style={{ maxInlineSize: "none", padding: 0 }}>
+    <main className="max-w-none p-0">
       <h1 className="sr-only">{project.name} Knowledge Atlas</h1>
       {state === "revoked" && <ClearView />}
       {status && !status.keepsMap ? (

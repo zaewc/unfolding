@@ -53,7 +53,10 @@ pub async fn record_integration(
 pub async fn verify_installation(pool: &PgPool, id: Uuid) -> Result<bool, sqlx::Error> {
     let done = sqlx::query(
         "UPDATE github_installations SET status = 'active', verified_at = now()
-         WHERE id = $1 AND status = 'pending' AND contents_read AND metadata_read",
+         WHERE id = $1 AND status = 'pending' AND contents_read AND metadata_read
+           AND NOT EXISTS (SELECT 1 FROM github_installation_denials d
+             WHERE d.app_id = github_installations.app_id AND d.environment = github_installations.environment
+               AND d.installation_id = github_installations.installation_id)",
     )
     .bind(id)
     .execute(pool)
@@ -100,7 +103,10 @@ pub async fn verified_installation(
          WHERE g.id = $1 AND g.user_id = $2
            AND g.status = 'active' AND g.verified_at IS NOT NULL
            AND i.status = 'active' AND i.verified_at IS NOT NULL
-           AND i.contents_read AND i.metadata_read",
+           AND i.contents_read AND i.metadata_read
+           AND NOT EXISTS (SELECT 1 FROM github_installation_denials d
+             WHERE d.app_id = i.app_id AND d.environment = i.environment
+               AND d.installation_id = i.installation_id)",
     )
     .bind(integration_id)
     .bind(user_id)

@@ -6,7 +6,7 @@
 use sqlx::PgPool;
 use sqlx::types::Uuid;
 use unfolding_domain::consent::{
-    ConsentError, ConsentItem, ConsentStore, ItemState, Snapshot, valid_scope,
+    Attestations, ConsentError, ConsentItem, ConsentStore, ItemState, Snapshot, valid_scope,
 };
 
 #[derive(Clone)]
@@ -34,8 +34,9 @@ pub(crate) async fn load(
     conn: &mut sqlx::PgConnection,
     user: Uuid,
 ) -> Result<Snapshot, ConsentError> {
-    let rows: Vec<(String, String, i32, i32, String)> = sqlx::query_as(
-        "SELECT DISTINCT ON (item) item, action, consent_revision, notice_version, scope
+    let rows: Vec<(String, String, i32, i32, String, bool, bool)> = sqlx::query_as(
+        "SELECT DISTINCT ON (item) item, action, consent_revision, notice_version, scope,
+                third_party_attested_at IS NOT NULL, age_14_plus_attested_at IS NOT NULL
          FROM consent_records WHERE user_id = $1 ORDER BY item, seq DESC",
     )
     .bind(user)
@@ -49,9 +50,8 @@ pub(crate) async fn load(
     .fetch_one(&mut *conn)
     .await
     .map_err(unavailable)?;
-    let states = rows
-        .into_iter()
-        .filter_map(|(item, action, revision, notice, scope)| {
+    let states = rows.into_iter().filter_map(
+        |(item, action, revision, notice, scope, third_party, age)| {
             Some((
                 ConsentItem::parse(&item)?,
                 ItemState {
@@ -59,9 +59,12 @@ pub(crate) async fn load(
                     revision,
                     notice_version: notice,
                     scope,
+                    third_party_attested: third_party,
+                    age_14_plus_attested: age,
                 },
             ))
-        });
+        },
+    );
     Ok(Snapshot::new(states, generation))
 }
 
@@ -88,8 +91,10 @@ async fn append(
 ) -> Result<(), ConsentError> {
     sqlx::query(
         "INSERT INTO consent_records
-             (user_id, item, action, consent_revision, notice_version, scope)
-         VALUES ($1, $2, $3, $4, $5, $6)",
+             (user_id, item, action, consent_revision, notice_version, scope,
+              third_party_attested_at, age_14_plus_attested_at)
+         VALUES ($1, $2, $3, $4, $5, $6,
+                 CASE WHEN $7 THEN now() END, CASE WHEN $8 THEN now() END)",
     )
     .bind(user)
     .bind(item.as_str())
@@ -97,6 +102,9 @@ async fn append(
     .bind(state.revision)
     .bind(state.notice_version)
     .bind(&state.scope)
+    // Only a storage grant carries attestations; a withdrawal never does.
+    .bind(action == "granted" && state.third_party_attested)
+    .bind(action == "granted" && state.age_14_plus_attested)
     .execute(&mut *conn)
     .await
     .map(|_| ())
@@ -111,15 +119,20 @@ impl ConsentStore for PgConsentStore {
         load(&mut conn, user).await
     }
 
-    async fn grant(
+    async fn grant_attested(
         &self,
         user: Uuid,
         item: ConsentItem,
         scope: &str,
         notice_version: i32,
+        attestations: Attestations,
     ) -> Result<Snapshot, ConsentError> {
         if !valid_scope(scope) || notice_version < 1 {
             return Err(ConsentError::Invalid);
+        }
+        let attested = item == ConsentItem::Storage;
+        if attested && !attestations.complete() {
+            return Err(ConsentError::AttestationRequired);
         }
         let mut tx = self.pool.begin().await.map_err(unavailable)?;
         lock_user(&mut tx, user).await?;
@@ -133,8 +146,14 @@ impl ConsentStore for PgConsentStore {
             Some(p) if p.scope == scope => p.revision,
             Some(p) => p.revision + 1,
         };
+        // A storage record without attestations (written before #304) is not
+        // "unchanged": the same-scope re-grant appends a row with the same
+        // revision that carries them.
         let unchanged = previous.is_some_and(|p| {
-            p.granted && p.revision == revision && p.notice_version == notice_version
+            p.granted
+                && p.revision == revision
+                && p.notice_version == notice_version
+                && (!attested || (p.third_party_attested && p.age_14_plus_attested))
         });
         if !unchanged {
             let state = ItemState {
@@ -142,6 +161,8 @@ impl ConsentStore for PgConsentStore {
                 revision,
                 notice_version,
                 scope: scope.to_owned(),
+                third_party_attested: attested,
+                age_14_plus_attested: attested,
             };
             append(&mut tx, user, item, "granted", &state).await?;
         }

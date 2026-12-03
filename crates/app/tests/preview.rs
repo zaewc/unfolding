@@ -121,8 +121,11 @@ async fn user(pool: &PgPool, items: &[&str]) -> (sqlx::types::Uuid, String) {
             .unwrap();
     for item in items {
         sqlx::query(
-            "INSERT INTO consent_records (user_id, item, action, consent_revision, notice_version, scope)
-             VALUES ($1, $2, 'granted', 1, 1, 'kr.v1')",
+            "INSERT INTO consent_records (user_id, item, action, consent_revision, notice_version, scope,
+                                          third_party_attested_at, age_14_plus_attested_at)
+             VALUES ($1, $2, 'granted', 1, 1, 'kr.v1',
+                     CASE WHEN $2 = 'storage' THEN now() END,
+                     CASE WHEN $2 = 'storage' THEN now() END)",
         )
         .bind(user)
         .bind(item)
@@ -147,8 +150,9 @@ async fn stored(pool: &PgPool, owner: sqlx::types::Uuid, bytes: &[u8]) -> String
     .unwrap();
     if have == 0 {
         sqlx::query(
-            "INSERT INTO consent_records (user_id, item, action, consent_revision, notice_version, scope)
-             VALUES ($1, 'storage', 'granted', 1, 1, 'kr.v1')",
+            "INSERT INTO consent_records (user_id, item, action, consent_revision, notice_version, scope,
+                                          third_party_attested_at, age_14_plus_attested_at)
+             VALUES ($1, 'storage', 'granted', 1, 1, 'kr.v1', now(), now())",
         )
         .bind(owner)
         .execute(pool)

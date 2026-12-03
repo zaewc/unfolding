@@ -39,7 +39,7 @@ export async function FeaturePage(props: {
         <Sha sha={project.targetSha} />
         <span>분석 범위: 정적 분석, app/·lib/ (테스트 제외)</span>
       </ContextBar>
-      <main className="text-[1rem]" style={{ maxInlineSize: "80rem" }}>
+      <main className="max-w-7xl">
         {fromLesson ? (
           <div className="mb-4">
             <Link className="button" href={back}>

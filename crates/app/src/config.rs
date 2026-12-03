@@ -11,6 +11,7 @@ pub struct Config {
     pub github: Option<GithubApp>,
     /// GitHub webhook secret; `None` leaves the webhook route unmounted.
     pub webhook_secret: Option<Secret>,
+    pub webhook_installation_scope: Option<(i64, &'static str)>,
     /// The browser origin of the web app (CSRF check and post-login redirect).
     pub web_origin: String,
     /// Opens consent for external AI transfer (C3/C4). Default off; stays off
@@ -91,6 +92,28 @@ impl Config {
                 Err(_) => return Err("UNFOLDING_DATABASE_URL must be valid Unicode".into()),
             },
             github: Self::github(&lookup)?,
+            webhook_installation_scope: match (
+                lookup("UNFOLDING_GITHUB_APP_ID"),
+                lookup("UNFOLDING_GITHUB_ENVIRONMENT"),
+            ) {
+                (Err(VarError::NotPresent), Err(VarError::NotPresent)) => None,
+                (Ok(app), Ok(environment)) => {
+                    let app = app
+                        .parse::<i64>()
+                        .ok()
+                        .filter(|id| *id > 0)
+                        .ok_or("invalid GitHub webhook App ID")?;
+                    let environment = match environment.as_str() {
+                        "development" => "development",
+                        "production" => "production",
+                        _ => return Err("invalid GitHub webhook environment".into()),
+                    };
+                    Some((app, environment))
+                }
+                _ => {
+                    return Err("GitHub webhook App ID and environment must be set together".into());
+                }
+            },
             webhook_secret: match lookup("UNFOLDING_GITHUB_WEBHOOK_SECRET") {
                 Ok(secret) if !secret.is_empty() => Some(Secret(secret)),
                 Ok(_) | Err(VarError::NotPresent) => None,
@@ -294,6 +317,24 @@ mod tests {
             Config::from_lookup(env(&[("UNFOLDING_GITHUB_WEBHOOK_SECRET", "hunter2")])).unwrap();
         assert_eq!(config.webhook_secret.as_ref().unwrap().expose(), "hunter2");
         assert!(!format!("{config:?}").contains("hunter2"));
+    }
+
+    #[test]
+    fn webhook_installation_scope_requires_valid_paired_configuration() {
+        for (app, environment) in [
+            ("10", "development"),
+            ("11", "production"),
+            ("0", "development"),
+            ("10", "unknown"),
+        ] {
+            let values = [
+                ("UNFOLDING_GITHUB_APP_ID", app),
+                ("UNFOLDING_GITHUB_ENVIRONMENT", environment),
+            ];
+            let result = Config::from_lookup(env(&values));
+            assert_eq!(result.is_ok(), app != "0" && environment != "unknown");
+        }
+        assert!(Config::from_lookup(env(&[("UNFOLDING_GITHUB_APP_ID", "10")])).is_err());
     }
 
     #[test]

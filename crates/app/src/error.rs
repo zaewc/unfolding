@@ -11,6 +11,7 @@ pub struct RequestId(pub String);
 #[derive(Clone, Copy)]
 pub enum ErrorKind {
     InvalidRequest,
+    AttestationRequired,
     Unauthorized,
     Forbidden,
     BudgetExceeded,
@@ -31,6 +32,13 @@ impl ErrorKind {
                 "invalid_request",
                 "요청을 처리할 수 없습니다.",
                 "입력과 지원 범위를 확인해 주세요.",
+                false,
+            ),
+            Self::AttestationRequired => (
+                S::BAD_REQUEST,
+                "attestation_required",
+                "업로드 전 확인 항목이 필요합니다.",
+                "필요한 확인 항목을 모두 확인해 주세요.",
                 false,
             ),
             Self::Unauthorized => (

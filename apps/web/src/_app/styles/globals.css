@@ -1,54 +1,57 @@
+@layer theme, base, utilities;
 @import "./tokens.css";
 
-body {
-  margin: 0;
-  background: var(--color-background);
-  color: var(--color-text);
-  font-family: var(--font-sans);
-  font-size: 16px;
-  line-height: 1.7;
-  font-synthesis: none;
-}
+@layer base {
+  body {
+    margin: 0;
+    background: var(--color-background);
+    color: var(--color-text);
+    font-family: var(--font-sans);
+    font-size: 1rem;
+    line-height: 1.7;
+    font-synthesis: none;
+  }
 
-main {
-  box-sizing: border-box;
-  max-inline-size: 48rem;
-  margin-inline: auto;
-  padding: 3rem 1.5rem;
-}
+  main {
+    box-sizing: border-box;
+    max-inline-size: 48rem;
+    margin-inline: auto;
+    padding: 3rem 1.5rem;
+  }
 
-p {
-  margin: 0 0 1rem;
-  color: var(--color-muted);
-  word-break: keep-all;
-  overflow-wrap: anywhere;
-}
+  p {
+    margin: 0 0 1rem;
+    color: var(--color-muted);
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
 
-h1 {
-  margin: 0 0 1rem;
-  font-size: 1.5rem;
-  font-weight: 600;
-  line-height: 1.4;
-  word-break: keep-all;
-  overflow-wrap: anywhere;
-}
+  h1 {
+    margin: 0 0 1rem;
+    font-size: 1.5rem;
+    font-weight: 600;
+    line-height: 1.4;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
 
-code,
-pre {
-  font-family: var(--font-mono);
-}
+  code,
+  pre {
+    font-family: var(--font-mono);
+  }
 
-h2 {
-  margin: 0 0 0.75rem;
-  font-size: 1.125rem;
-  font-weight: 600;
-  line-height: 1.5;
-  word-break: keep-all;
-  overflow-wrap: anywhere;
-}
+  h2 {
+    margin: 0 0 0.75rem;
+    font-size: 1.125rem;
+    font-weight: 600;
+    line-height: 1.5;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
 
-strong {
-  font-weight: 600;
+  strong {
+    font-weight: 600;
+  }
 }
 
 .note {
@@ -113,9 +116,11 @@ strong {
   background: var(--color-primary-hover);
 }
 
-:focus-visible {
-  outline: 2px solid var(--color-focus);
-  outline-offset: 2px;
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+  }
 }
 
 .problem {
@@ -155,4 +160,76 @@ strong {
   display: block;
   block-size: auto;
   max-inline-size: 100%;
+}
+
+.choices fieldset {
+  margin: 0 0 1rem;
+  padding: 0;
+  border: 0;
+}
+
+.choices legend {
+  margin-block-end: 0.5rem;
+  font-weight: 600;
+}
+
+.choice {
+  display: flex;
+  gap: 0.75rem;
+  align-items: flex-start;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--color-border);
+  border-block-end-width: 0;
+  background: var(--color-elevated);
+}
+
+.choice:last-of-type {
+  border-block-end-width: 1px;
+}
+
+.choice:has(input:checked) {
+  background: var(--color-selected);
+}
+
+.choice:has(input:disabled) {
+  color: var(--color-muted);
+}
+
+.choice input {
+  margin-block-start: 0.4rem;
+}
+
+.choice-name {
+  display: block;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.choice-meta {
+  display: block;
+  color: var(--color-muted);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.field {
+  display: grid;
+  gap: 0.375rem;
+  max-inline-size: 24rem;
+  font-size: 0.9375rem;
+}
+
+.field input {
+  min-block-size: 2.75rem;
+  padding: 0 0.75rem;
+  border: 1px solid var(--color-muted);
+  border-radius: 4px;
+  background: var(--color-elevated);
+  color: var(--color-text);
+  font: inherit;
+}
+
+.button:disabled {
+  cursor: progress;
+  opacity: 0.7;
 }

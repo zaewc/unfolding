@@ -44,6 +44,8 @@ struct Identity {
 struct Installation {
     id: i64,
     app_id: i64,
+    // deserialize_with makes a missing field an error (fail closed); explicit null = not suspended.
+    #[serde(deserialize_with = "Option::deserialize")]
     suspended_at: Option<String>,
 }
 
@@ -174,10 +176,16 @@ impl Verifier {
         if SystemTime::now() >= auth.expires_at {
             return Err(Error::Unauthorized);
         }
-        if !super::github_integrations::verify_integration(pool, user_id, integration_id)
-            .await
-            .map_err(|_| Error::Store)?
+        if !super::github_integrations::verify_integration(
+            pool,
+            user_id,
+            integration_id,
+            auth.expires_at,
+        )
+        .await
+        .map_err(|_| Error::Store)?
         {
+            // Not distinguishable here: lost authorization race or link no longer pending.
             return Err(Error::Forbidden);
         }
         repository_ids.sort_unstable();

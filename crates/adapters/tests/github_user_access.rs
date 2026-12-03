@@ -43,7 +43,14 @@ async fn provider(
                 "app_id": if mode == "app" { 11 } else { 10 }, "account":{"id":30},
                 "suspended_at": if mode == "suspended" { Some("now") } else { None }})]
             };
-            json!({"installations":entries})
+            let mut reply = json!({"installations":entries});
+            if mode == "unstated" {
+                reply["installations"][0]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("suspended_at");
+            }
+            reply
         }
         "/user/installations/20/repositories" => {
             if mode == "malformed" {
@@ -130,6 +137,7 @@ async fn denied_and_incomplete_checks_never_activate_integration(pool: PgPool) {
         ("forged", Error::Forbidden),
         ("app", Error::Forbidden),
         ("suspended", Error::Forbidden),
+        ("unstated", Error::ProviderUnavailable),
         ("expired", Error::Unauthorized),
         ("revoked", Error::Forbidden),
         ("rate", Error::ProviderUnavailable),

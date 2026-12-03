@@ -1,6 +1,11 @@
 use sqlx::{PgPool, types::Uuid};
+use std::time::{Duration, SystemTime};
 use unfolding_adapters::github_integrations::*;
 use unfolding_domain::github_integration::*;
+
+fn live() -> SystemTime {
+    SystemTime::now() + Duration::from_secs(60)
+}
 
 fn installation() -> Installation {
     Installation {
@@ -66,7 +71,11 @@ async fn shared_organization_links_require_independent_verification(pool: PgPool
         verified_installation(&pool, a.user_id, a_id).await.unwrap(),
         None
     );
-    assert!(verify_integration(&pool, a.user_id, a_id).await.unwrap());
+    assert!(
+        verify_integration(&pool, a.user_id, a_id, live())
+            .await
+            .unwrap()
+    );
     assert_eq!(
         verified_installation(&pool, a.user_id, a_id).await.unwrap(),
         None
@@ -80,8 +89,16 @@ async fn shared_organization_links_require_independent_verification(pool: PgPool
         verified_installation(&pool, b.user_id, b_id).await.unwrap(),
         None
     );
-    assert!(!verify_integration(&pool, a.user_id, b_id).await.unwrap());
-    assert!(verify_integration(&pool, b.user_id, b_id).await.unwrap());
+    assert!(
+        !verify_integration(&pool, a.user_id, b_id, live())
+            .await
+            .unwrap()
+    );
+    assert!(
+        verify_integration(&pool, b.user_id, b_id, live())
+            .await
+            .unwrap()
+    );
     assert_eq!(
         verified_installation(&pool, b.user_id, b_id).await.unwrap(),
         Some(id)
@@ -130,4 +147,32 @@ async fn missing_permissions_and_unverified_active_rows_are_rejected(pool: PgPoo
             .unwrap_err();
         assert!(error.as_database_error().unwrap().is_check_violation());
     }
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn expired_authorization_never_persists_activation(pool: PgPool) {
+    let id = record_installation(&pool, &installation()).await.unwrap();
+    assert!(verify_installation(&pool, id).await.unwrap());
+    let a = link(&pool, id, 40).await;
+    let a_id = record_integration(&pool, &a).await.unwrap();
+    let past = SystemTime::now() - Duration::from_secs(1);
+    assert!(
+        !verify_integration(&pool, a.user_id, a_id, past)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        verified_installation(&pool, a.user_id, a_id).await.unwrap(),
+        None
+    );
+    // Still pending, so a live authorization can activate it afterwards.
+    assert!(
+        verify_integration(&pool, a.user_id, a_id, live())
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        verified_installation(&pool, a.user_id, a_id).await.unwrap(),
+        Some(id)
+    );
 }

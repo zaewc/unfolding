@@ -1,6 +1,6 @@
 # GitHub 연결 계약
 
-> **[확인]** 2026-12-01 #279의 설치·사용자 Integration, #285의 Project 영속화와 #280 설치 webhook 수신·live reconciliation 계약이다.
+> **[확인]** 2026-12-02 #279의 설치·사용자 Integration, #285의 Project 영속화(설치·저장소 차단 반영)와 #280 설치 webhook 수신·live reconciliation 계약이다.
 > 근거: `crates/domain/src/github_integration.rs`, `crates/adapters/src/github_integrations.rs`,
 > `crates/adapters/migrations/20261201154000_create_github_integrations.sql`, `crates/adapters/src/projects.rs`,
 > `crates/adapters/migrations/20261201170000_create_projects.sql`.
@@ -54,6 +54,12 @@ suspended→active/disconnected/deleting, disconnected→deleting, deleting→de
 재활성화 전 현재 접근 확인은 호출자 책임이다. deleted는 되살리지 않는다.
 기존 jobs.project_id에 값이 있으면 마이그레이션은 명시적 owner 매핑을 요구하며 실패한다.
 빈/NULL 참조는 유지하고 새 FK는 이후 고아 참조를 거부한다(자동 삭제·임의 매핑 없음).
+
+**[확인]** 2026-12-02 근거: `crates/adapters/src/projects.rs`, `crates/adapters/tests/projects.rs`(로컬 Postgres 통과).
+같은 App·환경·설치에 설치 차단(repository_id=0) 또는 Project의 repository_id 차단이 있으면
+`read_project`는 None, `create_project`는 None을 반환하고 `transition_connection`의 active 복귀는 false다.
+다른 저장소 차단은 이 Project를 숨기지 않는다. 해제·삭제 즉시 접근 차단(#31 소유자 답변, #101)에 따라
+연결 상태를 바꾸지 않고 차단 기록만으로 즉시 막는다.
 
 **[확인]** 2026-12-01 #31 소유자 답변으로 위 #279 당시 보관 미결정은 갱신됐다.
 repo/설치/Project 메타데이터도 해제·삭제 즉시 접근 차단, 주 데이터 7일 이내 삭제 목표다(#101).

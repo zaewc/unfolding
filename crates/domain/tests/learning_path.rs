@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use serde_json::Value;
-use unfolding_domain::learning::catalog::{seed, Catalog};
+use unfolding_domain::learning::catalog::{Catalog, seed};
 use unfolding_domain::learning::path::*;
 
 fn need(concept: &str, evidence: &[&str]) -> ConceptNeed {
@@ -30,7 +30,11 @@ fn assert_prerequisites_first(path: &FeaturePath) {
                 module.concept
             );
         }
-        assert!(seen.insert(module.concept.as_str()), "duplicate {}", module.concept);
+        assert!(
+            seen.insert(module.concept.as_str()),
+            "duplicate {}",
+            module.concept
+        );
     }
 }
 
@@ -44,15 +48,23 @@ fn fills_prerequisites_before_evidenced_concepts() {
     .expect("path");
     assert_eq!(
         concepts(&path),
-        ["js.async", "js.modules", "react.components", "react.state", "react.effects"]
+        [
+            "js.async",
+            "js.modules",
+            "react.components",
+            "react.state",
+            "react.effects"
+        ]
     );
     assert_eq!(path.catalog_version, 1);
     let last = path.modules.last().expect("module");
     assert_eq!(last.role, ModuleRole::Evidenced);
     assert_eq!(last.evidence, ["src/App.js:42-48"]);
-    assert!(path.modules[..4]
-        .iter()
-        .all(|m| m.role == ModuleRole::Prerequisite && m.evidence.is_empty()));
+    assert!(
+        path.modules[..4]
+            .iter()
+            .all(|m| m.role == ModuleRole::Prerequisite && m.evidence.is_empty())
+    );
     assert_prerequisites_first(&path);
 }
 
@@ -79,14 +91,22 @@ fn merges_repeated_concepts_and_is_order_independent() {
     let with_prereq = feature_path(
         &catalog(),
         "f",
-        &[need("http.status-codes", &["x:1"]), need("http.request-response", &["y:2"])],
+        &[
+            need("http.status-codes", &["x:1"]),
+            need("http.request-response", &["y:2"]),
+        ],
     )
     .expect("path");
-    assert_eq!(concepts(&with_prereq), ["http.request-response", "http.status-codes"]);
-    assert!(with_prereq
-        .modules
-        .iter()
-        .all(|m| m.role == ModuleRole::Evidenced));
+    assert_eq!(
+        concepts(&with_prereq),
+        ["http.request-response", "http.status-codes"]
+    );
+    assert!(
+        with_prereq
+            .modules
+            .iter()
+            .all(|m| m.role == ModuleRole::Evidenced)
+    );
 }
 
 #[test]

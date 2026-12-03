@@ -10,11 +10,13 @@
 //!   query), `pending` (`setup_action=request`), `cancelled` (no installation ID)
 //!   or `app-unavailable` (store failure). An install or update goes on to GitHub
 //!   user authorization with a separate reauthorize state that carries the
-//!   unverified installation ID; that callback, the installation record and the
-//!   #281 verification follow in part B. Nothing is bound here.
+//!   unverified installation ID. The callback consumes it, requires a signed
+//!   installation observation and verifies current user access before activation.
 //!
 //! Targets are fixed: no return path is accepted. Request logs carry the route,
 //! never the query.
+
+use std::time::{Duration, SystemTime};
 
 use axum::{
     Extension, Router,
@@ -26,7 +28,9 @@ use axum::{
 use serde::Deserialize;
 use unfolding_adapters::connection_states::{self, Purpose};
 use unfolding_adapters::db::PgPool;
-use unfolding_adapters::github_oauth::{self, Endpoints, OAuthApp};
+use unfolding_adapters::github_integrations;
+use unfolding_adapters::github_oauth::{self, Endpoints, HttpClient, OAuthApp};
+use unfolding_adapters::github_user_access::{self, Authorization, Verifier};
 use unfolding_adapters::sessions;
 
 use crate::auth::{SESSION_COOKIE, cookie_value, require_web_origin, with_cookies};
@@ -42,12 +46,16 @@ pub struct ConnectState {
     /// User authorization whose `redirect_uri` is the reauthorize callback.
     pub reauthorize: OAuthApp,
     pub endpoints: Endpoints,
+    pub http: HttpClient,
+    pub verifier: Verifier,
+    pub installation_scope: Option<(i64, &'static str)>,
 }
 
 pub fn routes(state: ConnectState) -> Router {
     Router::new()
         .route("/integrations/github/install", post(install))
         .route("/integrations/github/setup", get(setup))
+        .route("/integrations/github/reauthorize", get(reauthorize))
         .with_state(state)
 }
 
@@ -99,6 +107,121 @@ async fn setup(
         Err(result) => format!("{}/connect/github?result={result}", state.web_origin),
     };
     with_cookies(Redirect::to(&target).into_response(), vec![])
+}
+
+#[derive(Deserialize)]
+struct ReauthorizeQuery {
+    state: Option<String>,
+    code: Option<String>,
+    error: Option<String>,
+}
+
+async fn reauthorize(
+    State(state): State<ConnectState>,
+    headers: HeaderMap,
+    query: Result<Query<ReauthorizeQuery>, QueryRejection>,
+) -> Response {
+    let target = match finish_reauthorization(&state, &headers, query).await {
+        Ok(url) => url,
+        Err(result) => format!("{}/connect/github?result={result}", state.web_origin),
+    };
+    with_cookies(Redirect::to(&target).into_response(), vec![])
+}
+
+async fn finish_reauthorization(
+    state: &ConnectState,
+    headers: &HeaderMap,
+    query: Result<Query<ReauthorizeQuery>, QueryRejection>,
+) -> Result<String, &'static str> {
+    let unavailable = |step: &'static str| {
+        tracing::error!(step, "github_reauthorize_store_failed");
+        "app-unavailable"
+    };
+    let Ok(Query(query)) = query else {
+        return Err("invalid");
+    };
+    let active = session(state, headers)
+        .await
+        .map_err(|_| unavailable("session"))?
+        .ok_or("invalid")?;
+    let supplied = query.state.as_deref().ok_or("invalid")?;
+    let installation_id = connection_states::consume(&state.pool, active, "reauthorize", supplied)
+        .await
+        .map_err(|_| unavailable("consume"))?
+        .flatten()
+        .filter(|id| *id > 0)
+        .ok_or("invalid")?;
+    match query.error.as_deref() {
+        Some("access_denied") => return Err("cancelled"),
+        Some(_) => return Err("invalid"),
+        None => {}
+    }
+    let code = query
+        .code
+        .as_deref()
+        .filter(|code| !code.is_empty() && code.len() <= 4096)
+        .ok_or("invalid")?;
+    let scope = state.installation_scope.ok_or("app-unavailable")?;
+    let installation =
+        github_integrations::record_observed_installation(&state.pool, scope, installation_id)
+            .await
+            .map_err(|_| unavailable("installation"))?
+            .ok_or("pending")?;
+
+    let token =
+        github_oauth::exchange_code(&state.http, &state.reauthorize, &state.endpoints, code)
+            .await
+            .map_err(|error| match error {
+                github_oauth::Error::Rejected(_) => "invalid",
+                github_oauth::Error::Transport | github_oauth::Error::Unexpected(_) => {
+                    "app-unavailable"
+                }
+            })?;
+    let user = github_oauth::fetch_user(&state.http, &state.endpoints, &token)
+        .await
+        .map_err(|error| match error {
+            github_oauth::Error::Unexpected(401 | 403) => "invalid",
+            _ => "app-unavailable",
+        })?;
+    let Some(integration) = github_integrations::record_or_get_integration(
+        &state.pool,
+        &github_integrations::UserIntegration {
+            user_id: active.user_id,
+            installation_id: installation,
+            github_user_id: user.id,
+        },
+    )
+    .await
+    .map_err(|_| unavailable("integration"))?
+    else {
+        return Err("refused");
+    };
+    let verification = state
+        .verifier
+        .verify(
+            &state.pool,
+            (active.user_id, integration),
+            Authorization::new(token, SystemTime::now() + Duration::from_secs(300)),
+        )
+        .await;
+    if verification.is_err() {
+        github_integrations::discard_pending_integration(&state.pool, active.user_id, integration)
+            .await
+            .map_err(|_| unavailable("discard_integration"))?;
+    }
+    verification.map_err(|error| match error {
+        github_user_access::Error::InvalidRequest | github_user_access::Error::Unauthorized => {
+            "invalid"
+        }
+        github_user_access::Error::Forbidden => "refused",
+        github_user_access::Error::ProviderUnavailable | github_user_access::Error::Store => {
+            "app-unavailable"
+        }
+    })?;
+    Ok(format!(
+        "{}/connect/github?result=connected&integration={integration}",
+        state.web_origin
+    ))
 }
 
 /// The GitHub authorize URL, or the fixed result code to show.

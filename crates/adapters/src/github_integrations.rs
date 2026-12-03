@@ -1,4 +1,5 @@
-//! Trusted internal persistence only; no webhook or HTTP caller is wired yet.
+//! Installation metadata and user links derived from trusted webhook observations
+//! and connect-time GitHub access verification.
 use std::time::SystemTime;
 
 use sqlx::{PgPool, types::Uuid};
@@ -27,6 +28,92 @@ pub async fn record_installation(
     .await
 }
 
+/// Materializes the latest trusted webhook observation for a scoped installation.
+/// Missing observations and denied installations stay unbound.
+pub async fn record_observed_installation(
+    pool: &PgPool,
+    scope: (i64, &str),
+    installation_id: i64,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    let observation: Option<(i64, String, String, bool, bool)> = sqlx::query_as(
+        "SELECT (e.observation->>'account_id')::bigint,
+                e.observation->>'account_type',
+                e.observation->>'repository_selection',
+                (e.observation->>'contents_read')::boolean,
+                (e.observation->>'metadata_read')::boolean
+         FROM github_installation_events e
+         JOIN development_events d
+           ON d.provider = e.provider AND d.delivery_id = e.delivery_id
+         WHERE e.app_id = $1 AND e.environment = $2 AND e.installation_id = $3
+           AND NOT EXISTS (
+             SELECT 1 FROM github_installation_denials x
+             WHERE x.app_id = e.app_id AND x.environment = e.environment
+               AND x.installation_id = e.installation_id
+           )
+         ORDER BY d.received_at DESC, d.delivery_id DESC
+         LIMIT 1",
+    )
+    .bind(scope.0)
+    .bind(scope.1)
+    .bind(installation_id)
+    .fetch_optional(pool)
+    .await?;
+    let Some((account_id, account_type, repository_selection, contents_read, metadata_read)) =
+        observation
+    else {
+        return Ok(None);
+    };
+    if account_id <= 0 {
+        return Ok(None);
+    }
+    let (Some(account_type), Some(repository_selection)) = (
+        matches!(account_type.as_str(), "User" | "Organization").then_some(account_type),
+        matches!(repository_selection.as_str(), "all" | "selected").then_some(repository_selection),
+    ) else {
+        return Ok(None);
+    };
+    sqlx::query_scalar(
+        "INSERT INTO github_installations
+         (app_id, environment, installation_id, account_id, account_type,
+          repository_selection, contents_read, metadata_read)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+         ON CONFLICT (app_id, environment, installation_id) DO UPDATE SET
+           account_id = EXCLUDED.account_id,
+           account_type = EXCLUDED.account_type,
+           repository_selection = EXCLUDED.repository_selection,
+           contents_read = EXCLUDED.contents_read,
+           metadata_read = EXCLUDED.metadata_read,
+           status = CASE WHEN ROW(
+             github_installations.account_id, github_installations.account_type,
+             github_installations.repository_selection, github_installations.contents_read,
+             github_installations.metadata_read
+           ) IS DISTINCT FROM ROW(
+             EXCLUDED.account_id, EXCLUDED.account_type, EXCLUDED.repository_selection,
+             EXCLUDED.contents_read, EXCLUDED.metadata_read
+           ) THEN 'pending' ELSE github_installations.status END,
+           verified_at = CASE WHEN ROW(
+             github_installations.account_id, github_installations.account_type,
+             github_installations.repository_selection, github_installations.contents_read,
+             github_installations.metadata_read
+           ) IS DISTINCT FROM ROW(
+             EXCLUDED.account_id, EXCLUDED.account_type, EXCLUDED.repository_selection,
+             EXCLUDED.contents_read, EXCLUDED.metadata_read
+           ) THEN NULL ELSE github_installations.verified_at END
+         WHERE github_installations.status IN ('pending', 'active')
+         RETURNING id",
+    )
+    .bind(scope.0)
+    .bind(scope.1)
+    .bind(installation_id)
+    .bind(account_id)
+    .bind(account_type)
+    .bind(repository_selection)
+    .bind(contents_read)
+    .bind(metadata_read)
+    .fetch_optional(pool)
+    .await
+}
+
 pub struct UserIntegration {
     pub user_id: Uuid,
     pub installation_id: Uuid,
@@ -49,11 +136,53 @@ pub async fn record_integration(
     .await
 }
 
+/// Reuses a pending or active link only for the already-linked GitHub identity.
+pub async fn record_or_get_integration(
+    pool: &PgPool,
+    link: &UserIntegration,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "INSERT INTO github_integrations (user_id, installation_id, github_user_id)
+         SELECT $1, $2, $3
+         WHERE EXISTS (
+           SELECT 1 FROM github_identities
+           WHERE user_id = $1 AND github_user_id = $3
+         )
+         ON CONFLICT (user_id, installation_id) DO UPDATE
+           SET github_user_id = EXCLUDED.github_user_id
+           WHERE github_integrations.github_user_id = EXCLUDED.github_user_id
+             AND github_integrations.status IN ('pending', 'active')
+         RETURNING id",
+    )
+    .bind(link.user_id)
+    .bind(link.installation_id)
+    .bind(link.github_user_id)
+    .fetch_optional(pool)
+    .await
+}
+
+/// Removes a failed callback's unverified link without touching active links.
+pub async fn discard_pending_integration(
+    pool: &PgPool,
+    user_id: Uuid,
+    id: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "DELETE FROM github_integrations
+         WHERE id = $1 AND user_id = $2 AND status = 'pending'",
+    )
+    .bind(id)
+    .bind(user_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 /// Only call after independently verifying the installation and its permissions.
 pub async fn verify_installation(pool: &PgPool, id: Uuid) -> Result<bool, sqlx::Error> {
     let done = sqlx::query(
         "UPDATE github_installations SET status = 'active', verified_at = now()
-         WHERE id = $1 AND status = 'pending' AND contents_read AND metadata_read
+         WHERE id = $1 AND status IN ('pending', 'active') AND contents_read AND metadata_read
            AND NOT EXISTS (SELECT 1 FROM github_installation_denials d
              WHERE d.app_id = github_installations.app_id AND d.environment = github_installations.environment
                AND d.installation_id = github_installations.installation_id)",
@@ -78,7 +207,7 @@ pub async fn verify_integration(
         .map_or(0.0, |d| d.as_secs_f64());
     let done = sqlx::query(
         "UPDATE github_integrations SET status = 'active', verified_at = now()
-         WHERE id = $1 AND user_id = $2 AND status = 'pending'
+         WHERE id = $1 AND user_id = $2 AND status IN ('pending', 'active')
            AND to_timestamp($3) > clock_timestamp()
            AND EXISTS (SELECT 1 FROM github_installations i
                        WHERE i.id = github_integrations.installation_id

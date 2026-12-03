@@ -1,17 +1,39 @@
 //! GitHub install start and setup callback with the real router and database (#282 A).
 
-use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
+use axum::{
+    Json, Router,
+    body::Body,
+    extract::Path,
+    routing::{get, post},
+};
+use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
-use unfolding_adapters::github_oauth::{Endpoints, OAuthApp};
 use unfolding_adapters::sessions::{self, Policy};
+use unfolding_adapters::{
+    github_oauth::{self, Endpoints, OAuthApp},
+    github_user_access::Verifier,
+    identities,
+    installation_events::InstallationEvent,
+};
 use unfolding_app::github_connect::{ConnectState, routes};
 use unfolding_app::http::router_with;
 
 const WEB: &str = "http://127.0.0.1:3000";
 
 fn app(pool: &PgPool) -> axum::Router {
+    let http = github_oauth::http_client().unwrap();
+    let verifier = Verifier::new(http.clone(), "http://127.0.0.1:9".into());
+    app_with(pool, http, Endpoints::default(), verifier)
+}
+
+fn app_with(
+    pool: &PgPool,
+    http: github_oauth::HttpClient,
+    endpoints: Endpoints,
+    verifier: Verifier,
+) -> axum::Router {
     router_with(routes(ConnectState {
         pool: pool.clone(),
         policy: Policy::default(),
@@ -22,7 +44,10 @@ fn app(pool: &PgPool) -> axum::Router {
             "hunter2",
             "http://api/integrations/github/reauthorize",
         ),
-        endpoints: Endpoints::default(),
+        endpoints,
+        http,
+        verifier,
+        installation_scope: Some((10, "development")),
     }))
 }
 
@@ -85,6 +110,73 @@ async fn start(app: &axum::Router, cookie: &str) -> String {
         .expect("fixed install URL");
     assert_eq!(state.len(), 43);
     state.to_owned()
+}
+
+async fn reauthorize_state(app: &axum::Router, cookie: &str, installation_id: i64) -> String {
+    let install_state = start(app, cookie).await;
+    let uri = format!(
+        "/integrations/github/setup?installation_id={installation_id}&setup_action=install&state={install_state}"
+    );
+    let (status, location) = call(app, "GET", &uri, Some(cookie), None).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let state = location.rsplit_once("state=").expect("reauthorize URL").1;
+    assert_eq!(state.len(), 43);
+    state.to_owned()
+}
+
+async fn installation_event(pool: &PgPool, id: i64, account_type: &str) {
+    let body = json!({
+        "action": "created",
+        "installation": {
+            "id": id,
+            "app_id": 10,
+            "account": {"id": 30, "type": account_type},
+            "repository_selection": "selected",
+            "permissions": {"contents": "read", "metadata": "read"}
+        },
+        "repositories": []
+    });
+    InstallationEvent::parse("installation", &body, (10, "development"))
+        .unwrap()
+        .record(pool, &format!("delivery-{id}"), "installation")
+        .await
+        .unwrap();
+}
+
+async fn provider_token() -> Json<Value> {
+    Json(json!({"access_token": "synthetic-user-token"}))
+}
+
+async fn provider_user() -> Json<Value> {
+    Json(json!({"id": 40, "login": "synthetic"}))
+}
+
+async fn provider_installations() -> Json<Value> {
+    Json(json!({"installations": [
+        {"id": 7, "app_id": 10, "suspended_at": null},
+        {"id": 8, "app_id": 10, "suspended_at": null}
+    ]}))
+}
+
+async fn provider_repositories(Path(_id): Path<i64>) -> Json<Value> {
+    Json(json!({"repositories": [{"id": 100}]}))
+}
+
+async fn fake_provider() -> (String, tokio::task::JoinHandle<()>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let provider = Router::new()
+        .route("/token", post(provider_token))
+        .route("/user", get(provider_user))
+        .route("/user/installations", get(provider_installations))
+        .route(
+            "/user/installations/{id}/repositories",
+            get(provider_repositories),
+        );
+    let task = tokio::spawn(async move {
+        axum::serve(listener, provider).await.unwrap();
+    });
+    (base, task)
 }
 
 fn result(code: &str) -> String {
@@ -228,4 +320,100 @@ async fn setup_maps_expired_pending_and_cancelled_to_fixed_results(pool: PgPool)
             "{query}"
         );
     }
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn reauthorize_waits_for_webhook_then_verifies_personal_and_organization_installs(
+    pool: PgPool,
+) {
+    let base = "http://127.0.0.1:9".to_owned();
+    let http = github_oauth::http_client().unwrap();
+    let app = app_with(
+        &pool,
+        http.clone(),
+        Endpoints {
+            authorize: format!("{base}/authorize"),
+            token: format!("{base}/token"),
+            user: format!("{base}/user"),
+        },
+        Verifier::new(http, base),
+    );
+    let user = identities::user_for_github(&pool, 40, "synthetic")
+        .await
+        .unwrap();
+    let cookie = session(&pool, Some(user)).await;
+    let state = reauthorize_state(&app, &cookie, 7).await;
+    let callback = format!("/integrations/github/reauthorize?code=synthetic&state={state}");
+    assert_eq!(
+        call(&app, "GET", &callback, Some(&cookie), None).await,
+        (StatusCode::SEE_OTHER, result("pending")),
+        "missing webhook observation stays unbound"
+    );
+    let counts: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM github_installations),
+                (SELECT count(*) FROM github_integrations)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(counts, (0, 0));
+
+    let (base, provider) = fake_provider().await;
+    let http = github_oauth::http_client().unwrap();
+    let app = app_with(
+        &pool,
+        http.clone(),
+        Endpoints {
+            authorize: format!("{base}/authorize"),
+            token: format!("{base}/token"),
+            user: format!("{base}/user"),
+        },
+        Verifier::new(http, base),
+    );
+    installation_event(&pool, 9, "Organization").await;
+    let state = reauthorize_state(&app, &cookie, 9).await;
+    let callback = format!("/integrations/github/reauthorize?code=synthetic&state={state}");
+    assert_eq!(
+        call(&app, "GET", &callback, Some(&cookie), None).await,
+        (StatusCode::SEE_OTHER, result("refused")),
+        "an installation absent from the user's current access is not bound"
+    );
+    let integrations: i64 = sqlx::query_scalar("SELECT count(*) FROM github_integrations")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(integrations, 0);
+
+    for (installation_id, account_type) in [(7, "Organization"), (8, "User")] {
+        installation_event(&pool, installation_id, account_type).await;
+        let state = reauthorize_state(&app, &cookie, installation_id).await;
+        let callback = format!("/integrations/github/reauthorize?code=synthetic&state={state}");
+        let (status, location) = call(&app, "GET", &callback, Some(&cookie), None).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        assert!(
+            location.starts_with(&format!(
+                "{WEB}/connect/github?result=connected&integration="
+            )),
+            "{location}"
+        );
+        let status: (String, String, String) = sqlx::query_as(
+            "SELECT i.status, g.status, i.account_type
+             FROM github_installations i JOIN github_integrations g ON g.installation_id = i.id
+             WHERE i.installation_id = $1",
+        )
+        .bind(installation_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            status,
+            ("active".into(), "active".into(), account_type.into())
+        );
+        assert_eq!(
+            call(&app, "GET", &callback, Some(&cookie), None).await,
+            (StatusCode::SEE_OTHER, result("invalid")),
+            "a callback state can be consumed only once"
+        );
+    }
+    provider.abort();
 }

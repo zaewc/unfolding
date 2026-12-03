@@ -1,10 +1,9 @@
 //! GitHub App user authorization: build the authorize URL, exchange the
 //! callback code for a user token, and read the user's numeric id and login.
 //!
-//! The token is used for the single `/user` call and then dropped; login does not
-//! store any GitHub credential. Repository access uses installation tokens
-//! (separate issue), never this token. Secrets never appear in `Debug`, errors
-//! or logs.
+//! The short-lived token is used in memory for the user and installation-access
+//! checks, then dropped. Login never stores a GitHub credential. Secrets never
+//! appear in `Debug`, errors or logs.
 
 use std::fmt;
 use std::time::Duration;

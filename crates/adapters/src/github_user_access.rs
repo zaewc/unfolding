@@ -1,4 +1,4 @@
-//! Connect-time verification only; never wired to product routes or token storage.
+//! Connect-time verification for the secure reauthorization callback; tokens are never stored.
 use std::time::{Duration, SystemTime};
 
 use reqwest::Client;
@@ -60,6 +60,7 @@ struct Repositories {
 }
 
 /// Injectable HTTP client/base, following github_oauth; callers use http_client().
+#[derive(Clone)]
 pub struct Verifier {
     http: Client,
     api_base: String,
@@ -119,12 +120,12 @@ impl Verifier {
         if user_id.is_nil() || integration_id.is_nil() {
             return Err(Error::InvalidRequest);
         }
-        let (github_id, installation_id, app_id): (i64, i64, i64) = sqlx::query_as(
-            "SELECT g.github_user_id, i.installation_id, i.app_id
+        let (installation_row, github_id, installation_id, app_id): (Uuid, i64, i64, i64) = sqlx::query_as(
+            "SELECT i.id, g.github_user_id, i.installation_id, i.app_id
              FROM github_integrations g JOIN github_installations i ON i.id = g.installation_id
              JOIN github_identities u ON u.user_id = g.user_id AND u.github_user_id = g.github_user_id
-             WHERE g.id = $1 AND g.user_id = $2 AND g.status = 'pending'
-               AND i.status = 'active' AND i.contents_read AND i.metadata_read
+             WHERE g.id = $1 AND g.user_id = $2 AND g.status IN ('pending', 'active')
+               AND i.status IN ('pending', 'active') AND i.contents_read AND i.metadata_read
                AND NOT EXISTS (SELECT 1 FROM github_installation_denials d
                  WHERE d.app_id = i.app_id AND d.environment = i.environment
                    AND d.installation_id = i.installation_id)",
@@ -178,6 +179,12 @@ impl Verifier {
         }
         if SystemTime::now() >= auth.expires_at {
             return Err(Error::Unauthorized);
+        }
+        if !super::github_integrations::verify_installation(pool, installation_row)
+            .await
+            .map_err(|_| Error::Store)?
+        {
+            return Err(Error::Forbidden);
         }
         if !super::github_integrations::verify_integration(
             pool,

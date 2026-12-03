@@ -86,7 +86,8 @@ pub async fn delete(pool: &PgPool, user_id: Uuid) -> Result<bool, sqlx::Error> {
 }
 
 /// Key rotation: re-wraps every row not yet under the primary key, up to `limit`
-/// rows per call. Returns how many were moved; call until it returns 0.
+/// rows per call. During a rolling deploy, old-key writers can add rows after a
+/// zero result; drain those writers, then call until a run returns zero.
 pub async fn rewrap_all(
     pool: &PgPool,
     cipher: &dyn CredentialCipher,
@@ -104,17 +105,19 @@ pub async fn rewrap_all(
     for (user_id, key_id, wrapped_key, ciphertext) in rows {
         let sealed = SealedCredential {
             key_id: key_id.clone(),
-            wrapped_key,
-            ciphertext,
+            wrapped_key: wrapped_key.clone(),
+            ciphertext: ciphertext.clone(),
         };
         let next = cipher.rewrap(&sealed, user_id.as_bytes())?;
-        // Compare-and-set on the old key id so a concurrent save is not overwritten.
+        // Compare the full snapshot so a concurrent save using the same key is not overwritten.
         let done = sqlx::query(
-            "UPDATE github_credentials SET key_id = $3, wrapped_key = $4, rewrapped_at = now()
-             WHERE user_id = $1 AND key_id = $2",
+            "UPDATE github_credentials SET key_id = $5, wrapped_key = $6, rewrapped_at = now()
+             WHERE user_id = $1 AND key_id = $2 AND wrapped_key = $3 AND ciphertext = $4",
         )
         .bind(user_id)
         .bind(&key_id)
+        .bind(&wrapped_key)
+        .bind(&ciphertext)
         .bind(&next.key_id)
         .bind(&next.wrapped_key)
         .execute(pool)

@@ -5,6 +5,7 @@ pub mod consent;
 pub mod document;
 pub mod document_parse;
 pub mod error;
+pub mod github_connect;
 pub mod http;
 pub mod panic_hook;
 pub mod preview;

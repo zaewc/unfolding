@@ -180,3 +180,28 @@ async fn denied_and_incomplete_checks_never_activate_integration(pool: PgPool) {
     );
     server.abort();
 }
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn denied_installation_is_rejected_before_provider_calls(pool: PgPool) {
+    let link = fixture(&pool).await;
+    sqlx::query("INSERT INTO github_installation_denials VALUES (10, 'development', 20, 0)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    // "failure" would surface ProviderUnavailable if any provider call were made.
+    let (client, server) = verifier("failure").await;
+    assert_eq!(
+        client
+            .verify(&pool, link, authorization())
+            .await
+            .unwrap_err(),
+        Error::Forbidden
+    );
+    let status: String = sqlx::query_scalar("SELECT status FROM github_integrations WHERE id = $1")
+        .bind(link.1)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "pending");
+    server.abort();
+}

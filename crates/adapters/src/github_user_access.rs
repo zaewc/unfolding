@@ -124,7 +124,10 @@ impl Verifier {
              FROM github_integrations g JOIN github_installations i ON i.id = g.installation_id
              JOIN github_identities u ON u.user_id = g.user_id AND u.github_user_id = g.github_user_id
              WHERE g.id = $1 AND g.user_id = $2 AND g.status = 'pending'
-               AND i.status = 'active' AND i.contents_read AND i.metadata_read",
+               AND i.status = 'active' AND i.contents_read AND i.metadata_read
+               AND NOT EXISTS (SELECT 1 FROM github_installation_denials d
+                 WHERE d.app_id = i.app_id AND d.environment = i.environment
+                   AND d.installation_id = i.installation_id)",
         ).bind(integration_id).bind(user_id).fetch_optional(pool).await
             .map_err(|_| Error::Store)?.ok_or(Error::Forbidden)?;
         let who: Identity = self.get("/user", &auth).await?;

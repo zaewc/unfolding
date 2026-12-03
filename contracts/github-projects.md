@@ -21,8 +21,9 @@ Integration은 서비스 `user_id`, 설치 UUID, 안정 숫자 `github_user_id`�
 **[확인]** `record_installation`·`record_integration`은 UUID 또는 DB 오류를 반환한다.
 중복은 유일성 오류다. `verify_installation`·`verify_integration`은 pending 행을 active로
 바꾼 경우 true, 대상 없음·다른 사용자·조건 불충족은 false, DB 실패는 오류다.
-`verify_integration`은 재인증 만료 시각도 받아 같은 UPDATE 조건(`만료 > now()`, DB 시계)으로
-검사하므로 만료 뒤에는 활성화가 저장되지 않고 false다. 활성화 완료 후의 만료는 영향이 없다.
+`verify_integration`은 재인증 만료 시각도 받아 같은 UPDATE 조건(`만료 > clock_timestamp()`, DB 시계)으로
+검사하므로 만료 뒤에는 활성화가 저장되지 않고 false다. 이 조건은 행 잠금 대기 뒤에 읽는 `clock_timestamp()`로 평가한다.
+같은 App·환경·설치에 차단이 하나라도 있으면 `verified_installation`과 같은 조건으로 활성화하지 않는다. 활성화 완료 후의 만료는 영향이 없다.
 검증 함수는 독립적인 GitHub 검증을 끝낸 내부 호출자용이며 현재 호출자는 아래 #281 Verifier뿐이다.
 `verified_installation(user_id, integration_id)`은 양쪽 active·검증 시각·필수 읽기 권한을
 만족할 때만 설치 UUID를 반환하고 나머지는 None, DB 실패는 오류다.
@@ -131,7 +132,8 @@ live 확인 전에 같은 설치의 설치 이벤트 수(삭제되지 않아 단
 
 **[확인]** 2026-12-01 `github_user_access::Verifier::verify`는 서비스 사용자 UUID와
 Integration UUID, 짧은 재인증의 `Authorization`을 받는다. 저장소에서 사용자 소유권,
-로그인 GitHub 숫자 ID와 Integration의 일치, active 설치와 필수 읽기 권한을 확인한다.
+로그인 GitHub 숫자 ID와 Integration의 일치, active 설치와 필수 읽기 권한, 설치 차단 없음을 확인한다.
+차단이 있으면 provider 호출 없이 `Forbidden`이다.
 `GET /user`의 ID가 일치하고 `GET /user/installations`에 같은 App·설치 ID가 있으며
 중지 상태가 아닐 때만 `GET /user/installations/{installation_id}/repositories`를 조회한다.
 설치 항목에 `suspended_at` 필드가 없으면 잘못된 응답(`ProviderUnavailable`)이고 명시적 null만 중지 아님이다.

@@ -176,3 +176,29 @@ async fn expired_authorization_never_persists_activation(pool: PgPool) {
         Some(id)
     );
 }
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn denied_installation_never_activates_integration(pool: PgPool) {
+    let id = record_installation(&pool, &installation()).await.unwrap();
+    assert!(verify_installation(&pool, id).await.unwrap());
+    let a = link(&pool, id, 40).await;
+    let a_id = record_integration(&pool, &a).await.unwrap();
+    sqlx::query("INSERT INTO github_installation_denials VALUES (10, 'development', 20, 7)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(
+        !verify_integration(&pool, a.user_id, a_id, live())
+            .await
+            .unwrap()
+    );
+    sqlx::query("DELETE FROM github_installation_denials")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(
+        verify_integration(&pool, a.user_id, a_id, live())
+            .await
+            .unwrap()
+    );
+}

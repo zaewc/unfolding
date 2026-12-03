@@ -71,16 +71,21 @@ pub async fn verify_integration(
     id: Uuid,
     authorization_expires_at: SystemTime,
 ) -> Result<bool, sqlx::Error> {
-    // Cutoff is checked by the write itself, so activation never persists after expiry.
+    // Cutoff is checked by the write itself with clock_timestamp() (read after any row-lock
+    // wait, unlike transaction-stable now()), so activation never persists after expiry.
     let cutoff = authorization_expires_at
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64());
     let done = sqlx::query(
         "UPDATE github_integrations SET status = 'active', verified_at = now()
-         WHERE id = $1 AND user_id = $2 AND status = 'pending' AND to_timestamp($3) > now()
+         WHERE id = $1 AND user_id = $2 AND status = 'pending'
+           AND to_timestamp($3) > clock_timestamp()
            AND EXISTS (SELECT 1 FROM github_installations i
                        WHERE i.id = github_integrations.installation_id
-                         AND i.status IN ('pending', 'active'))",
+                         AND i.status IN ('pending', 'active')
+                         AND NOT EXISTS (SELECT 1 FROM github_installation_denials d
+                           WHERE d.app_id = i.app_id AND d.environment = i.environment
+                             AND d.installation_id = i.installation_id))",
     )
     .bind(id)
     .bind(user_id)

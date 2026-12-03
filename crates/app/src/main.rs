@@ -104,7 +104,9 @@ async fn serve_api(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                     web_origin: config.web_origin.clone(),
                 },
             ));
-            if let Some(slug) = &github.app_slug {
+            // Installation rows come from the webhook scope, so both must be configured.
+            if let (Some(slug), Some(scope)) = (&github.app_slug, config.webhook_installation_scope)
+            {
                 tracing::info!("github_connect_routes_enabled");
                 extra = extra.merge(unfolding_app::github_connect::routes(
                     unfolding_app::github_connect::ConnectState {
@@ -118,6 +120,9 @@ async fn serve_api(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                             github.reauthorize_uri.clone(),
                         ),
                         endpoints: Default::default(),
+                        http: unfolding_adapters::github_oauth::http_client()?,
+                        api_base: "https://api.github.com".into(),
+                        scope,
                     },
                 ));
             }

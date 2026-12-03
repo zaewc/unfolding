@@ -1,12 +1,12 @@
 # GitHub 연결 계약
 
-> **[확인]** 2026-12-03 #279의 설치·사용자 Integration, #285의 Project 영속화(설치·저장소 차단 반영)와 #280 설치 webhook 수신·live reconciliation, #281 연결 시 사용자 접근 검증, #282 part A 설치 시작·setup callback 계약이다.
+> **[확인]** 2026-12-04 #279의 설치·사용자 Integration, #285의 Project 영속화(설치·저장소 차단 반영)와 #280 설치 webhook 수신·live reconciliation, #281 연결 시 사용자 접근 검증, #282 설치 시작·setup·재인증 callback 계약이다.
 > 근거: `crates/domain/src/github_integration.rs`, `crates/adapters/src/github_integrations.rs`,
 > `crates/adapters/migrations/20261201154000_create_github_integrations.sql`, `crates/adapters/src/projects.rs`,
 > `crates/adapters/migrations/20261201170000_create_projects.sql`, `crates/adapters/src/github_user_access.rs`, `crates/app/src/github_connect.rs`,
 > `crates/adapters/src/connection_states.rs`.
 > 범위: Integration·Project 합성 메타데이터 저장소와 기존 `POST /webhooks/github`의 설치 이벤트 수신과 `development_event.process` worker(#280), 연결 시 접근 검증 adapter(#281).
-> HTTP endpoint는 `POST /integrations/github/install`·`GET /integrations/github/setup`(#282 A 절)과 webhook('설치 webhook 수신' 절)이다.
+> HTTP endpoint는 `POST /integrations/github/install`·`GET /integrations/github/setup`·`GET /integrations/github/reauthorize`(#282 절)와 webhook('설치 webhook 수신' 절)이다.
 
 **[확인]** 설치 내부 ID와 Integration ID는 UUID다. 설치 외부 식별자는
 `app_id + environment(development/production) + installation_id`로 유일하다.
@@ -25,7 +25,7 @@ Integration은 서비스 `user_id`, 설치 UUID, 안정 숫자 `github_user_id`�
 `verify_integration`은 재인증 만료 시각도 받아 같은 UPDATE 조건(`만료 > clock_timestamp()`, DB 시계)으로
 검사하므로 만료 뒤에는 활성화가 저장되지 않고 false다. 이 조건은 행 잠금 대기 뒤에 읽는 `clock_timestamp()`로 평가한다.
 같은 App·환경·설치에 차단이 하나라도 있으면 `verified_installation`과 같은 조건으로 활성화하지 않는다. 활성화 완료 후의 만료는 영향이 없다.
-검증 함수는 독립적인 GitHub 검증을 끝낸 내부 호출자용이며 현재 호출자는 아래 #281 Verifier뿐이다.
+검증 함수는 독립적인 GitHub 검증을 끝낸 내부 호출자용이다. `verify_integration`의 호출자는 #281 Verifier뿐이고 `verify_installation`은 #282 part B가 서명된 webhook 관찰값으로 만든 설치에만 호출한다.
 `verified_installation(user_id, integration_id)`은 양쪽 active·검증 시각·필수 읽기 권한을
 만족할 때만 설치 UUID를 반환하고 나머지는 None, DB 실패는 오류다.
 이 값은 권한 증명이 아니며 실제 사용에는 현재 GitHub 접근과 ProjectMember 검사가 필요하다.
@@ -33,7 +33,7 @@ Integration은 서비스 `user_id`, 설치 UUID, 안정 숫자 `github_user_id`�
 ~~**[미결정]** #31의 메타데이터 보관·연결 해제 후 삭제 및 실데이터 허용 범위는 소유자 결정 전이다.~~
 (2026-12-01 #31 소유자 답변으로 대체됨. 아래 #285 절 참고.)
 합성 fixture만 사용한다. 사용자 삭제 시 해당 Integration은 cascade 삭제되며 공유 설치는 남는다.
-callback·HTTP 계약은 후속 이슈 범위다. 연결 시 접근 검증은 아래 #281 절, live reconciliation은 #280 part B 절이 다룬다.
+callback·HTTP 계약은 아래 #282 절이다. 연결 시 접근 검증은 아래 #281 절, live reconciliation은 #280 part B 절이 다룬다.
 
 ## Project와 소유자 멤버십 (#285)
 
@@ -191,8 +191,29 @@ reauthorize state를 새로 발급해 GitHub 사용자 인가 URL(`UNFOLDING_GIT
 "설치 후 상태로 돌려보낸다"고만 적어 명시 확인하지 못했다. `setup_action` 값도 문서로 확인하지 못했다. 돌아오지 않으면 `invalid`로 닫히며 접근을 열지 않는다.
 part B 로컬 QA에서 `unfolding-dev`로 확인한다. setup URL 값 자체는 배포 도메인이 정해지면 소유자가 알린다(#31).
 
-**[제안]** part B(별도 PR, #282 유지): `GET /integrations/github/reauthorize`가 reauthorize state를 소비하고 code를 교환한 뒤,
-서명된 최신 webhook 관찰값으로 설치 행을 만들거나(webhook이 아직 없으면 `pending`, 결합 없음) pending Integration을 기록하고
-#281 Verifier로 검증해 `connected&integration=<uuid>`로 보낸다. 토큰은 저장하지 않는다. 오류는 위 #281 [제안] 매핑을 결과 코드로 바꾼다.
+## #282 part B 재인증 callback과 Integration 결합
+
+**[확인]** 2026-12-04 근거: `crates/app/src/github_connect.rs`, `crates/adapters/src/github_integrations.rs`,
+`crates/app/tests/github_connect.rs`(`cargo test -p unfolding-app --test github_connect`, 로컬 Postgres·합성 GitHub fixture, 작성자 로컬 실행 2026-12-04 통과). 두 route와 함께 열리며
+webhook 범위(`UNFOLDING_GITHUB_APP_ID`·`UNFOLDING_GITHUB_ENVIRONMENT`)도 있어야 세 route를 모두 연다.
+
+**[확인]** `GET /integrations/github/reauthorize`(`state`, `code`, `error`)는 항상 `<웹 origin>/connect/github?result=`로 303이다.
+같은 사용자·세션의 reauthorize state를 먼저 소비한다. 세션·state 문제는 `invalid`, state가 맞은 뒤 `error=access_denied`는
+`cancelled`, 그 밖의 error·code 거부는 `invalid`다. code는 `UNFOLDING_GITHUB_REAUTHORIZE_URI`를 redirect_uri로 교환한다.
+사용자 토큰은 메모리에서만 쓰고 저장·로그하지 않는다. 만료는 코드상 #281 `Authorization::new`의 5분 상한이며 GitHub가 준 만료값은 읽지 않는다(설계 값).
+
+**[확인]** 설치 행이 없으면 같은 App·환경·설치의 가장 최근 webhook 관찰값(#280, HMAC 검증)으로 pending 행을 만들고
+`verify_installation`으로 활성화한다(필수 읽기 권한·차단 없음 조건). 기존 행은 바꾸지 않는다. 관찰값이 없으면
+(callback이 webhook보다 먼저) 아무것도 만들지 않고 `pending`이다. 이후 사용자는 다시 연결해야 한다.
+그다음 로그인 GitHub ID로 pending Integration을 만들거나 기존 것을 재사용하고 #281 Verifier로 활성화한다.
+성공은 `connected&integration=<uuid>`다. 이미 active인 같은 사용자의 Integration은 다시 검증하지 않고 `connected`다.
+Verifier의 `InvalidRequest`·`Unauthorized`·`Forbidden`(위조 설치 ID, 다른 사용자, 중지, 차단)은 `invalid`,
+`ProviderUnavailable`·`Store`·저장 실패는 `app-unavailable`이다. 쿼리의 설치 ID를 그대로 결합하지 않는다.
+
+**[추론]** 웹(#313)에는 '권한 없음' 전용 결과 코드가 없어 접근 거부도 `invalid`(처음부터 다시 연결)로 보낸다.
+전용 문구가 필요하면 웹·계약을 함께 바꾼다.
+
+**[미결정]** `unfolding-dev`로 수동 QA가 남았다. setup redirect에 `state`·`setup_action`이 실제로 돌아오는지(위 [추론]),
+App에 setup URL과 재인증 callback URL 등록, 개인·조직 설치와 조직 승인 대기 흐름을 확인해야 한다.
 만료·소비된 state 행 정리는 아직 없다(행이 작고 사용자 삭제 시 cascade). 필요해지면 worker sweeper에 붙인다.
 

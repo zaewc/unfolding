@@ -1,4 +1,4 @@
-//! Trusted internal persistence only; no webhook or HTTP caller is wired yet.
+//! Trusted internal persistence; the HTTP caller is the #282 reauthorize callback.
 use std::time::SystemTime;
 
 use sqlx::{PgPool, types::Uuid};
@@ -115,6 +115,69 @@ pub async fn verified_installation(
     )
     .bind(integration_id)
     .bind(user_id)
+    .fetch_optional(pool)
+    .await
+}
+
+/// Creates the installation row from the newest HMAC-verified webhook observation
+/// (#280) and activates it when permissions allow and no denial exists. An existing
+/// row is kept as it is. `None`: no webhook has arrived yet (callback first).
+pub async fn installation_from_webhook(
+    pool: &PgPool,
+    scope: (i64, &str),
+    installation_id: i64,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO github_installations
+         (app_id, environment, installation_id, account_id, account_type,
+          repository_selection, contents_read, metadata_read)
+         SELECT e.app_id, e.environment, e.installation_id,
+                (e.observation->>'account_id')::bigint, e.observation->>'account_type',
+                e.observation->>'repository_selection',
+                (e.observation->>'contents_read')::boolean,
+                (e.observation->>'metadata_read')::boolean
+         FROM github_installation_events e
+         JOIN development_events d ON d.provider = e.provider AND d.delivery_id = e.delivery_id
+         WHERE e.app_id = $1 AND e.environment = $2 AND e.installation_id = $3
+         ORDER BY d.received_at DESC, e.delivery_id DESC LIMIT 1
+         ON CONFLICT (app_id, environment, installation_id) DO NOTHING",
+    )
+    .bind(scope.0)
+    .bind(scope.1)
+    .bind(installation_id)
+    .execute(pool)
+    .await?;
+    let id: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM github_installations
+         WHERE app_id = $1 AND environment = $2 AND installation_id = $3",
+    )
+    .bind(scope.0)
+    .bind(scope.1)
+    .bind(installation_id)
+    .fetch_optional(pool)
+    .await?;
+    if let Some(id) = id {
+        verify_installation(pool, id).await?;
+    }
+    Ok(id)
+}
+
+/// The user's link to an installation, created pending with the login GitHub ID
+/// or reused as it is. Returns (id, status); `None` without a GitHub identity.
+pub async fn link_integration(
+    pool: &PgPool,
+    user_id: Uuid,
+    installation_id: Uuid,
+) -> Result<Option<(Uuid, String)>, sqlx::Error> {
+    sqlx::query_as(
+        "INSERT INTO github_integrations (user_id, installation_id, github_user_id)
+         SELECT user_id, $2, github_user_id FROM github_identities WHERE user_id = $1
+         ON CONFLICT (user_id, installation_id)
+           DO UPDATE SET github_user_id = github_integrations.github_user_id
+         RETURNING id, status",
+    )
+    .bind(user_id)
+    .bind(installation_id)
     .fetch_optional(pool)
     .await
 }

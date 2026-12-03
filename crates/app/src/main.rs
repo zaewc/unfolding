@@ -104,6 +104,23 @@ async fn serve_api(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                     web_origin: config.web_origin.clone(),
                 },
             ));
+            if let Some(slug) = &github.app_slug {
+                tracing::info!("github_connect_routes_enabled");
+                extra = extra.merge(unfolding_app::github_connect::routes(
+                    unfolding_app::github_connect::ConnectState {
+                        pool: pool.clone(),
+                        policy: Default::default(),
+                        web_origin: config.web_origin.clone(),
+                        app_slug: slug.clone(),
+                        reauthorize: unfolding_adapters::github_oauth::OAuthApp::new(
+                            github.client_id.clone(),
+                            github.client_secret.expose(),
+                            github.reauthorize_uri.clone(),
+                        ),
+                        endpoints: Default::default(),
+                    },
+                ));
+            }
             extra = extra.merge(unfolding_app::auth::routes(AuthState {
                 pool: pool.clone(),
                 app: unfolding_adapters::github_oauth::OAuthApp::new(

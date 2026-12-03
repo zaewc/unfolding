@@ -1,11 +1,12 @@
 # GitHub 연결 계약
 
-> **[확인]** 2026-12-02 #279의 설치·사용자 Integration, #285의 Project 영속화(설치·저장소 차단 반영)와 #280 설치 webhook 수신·live reconciliation, #281 연결 시 사용자 접근 검증 계약이다.
+> **[확인]** 2026-12-03 #279의 설치·사용자 Integration, #285의 Project 영속화(설치·저장소 차단 반영)와 #280 설치 webhook 수신·live reconciliation, #281 연결 시 사용자 접근 검증, #282 part A 설치 시작·setup callback 계약이다.
 > 근거: `crates/domain/src/github_integration.rs`, `crates/adapters/src/github_integrations.rs`,
 > `crates/adapters/migrations/20261201154000_create_github_integrations.sql`, `crates/adapters/src/projects.rs`,
-> `crates/adapters/migrations/20261201170000_create_projects.sql`, `crates/adapters/src/github_user_access.rs`.
+> `crates/adapters/migrations/20261201170000_create_projects.sql`, `crates/adapters/src/github_user_access.rs`, `crates/app/src/github_connect.rs`,
+> `crates/adapters/src/connection_states.rs`.
 > 범위: Integration·Project 합성 메타데이터 저장소와 기존 `POST /webhooks/github`의 설치 이벤트 수신과 `development_event.process` worker(#280), 연결 시 접근 검증 adapter(#281).
-> 새 HTTP endpoint는 없다. webhook 응답·ApiError 매핑은 아래 '설치 webhook 수신' 절에 있다.
+> HTTP endpoint는 `POST /integrations/github/install`·`GET /integrations/github/setup`(#282 A 절)과 webhook('설치 webhook 수신' 절)이다.
 
 **[확인]** 설치 내부 ID와 Integration ID는 UUID다. 설치 외부 식별자는
 `app_id + environment(development/production) + installation_id`로 유일하다.
@@ -159,3 +160,39 @@ Integration UUID, 짧은 재인증의 `Authorization`을 받는다. 저장소에
 `Unauthorized`→unauthorized/401, `Forbidden`→forbidden/403,
 `ProviderUnavailable`(네트워크·잘못된 응답·페이지 상한·429·rate-limit 403·5xx)→provider_unavailable/503.
 DB 오류 `Store`는 내부 오류로 처리한다. 현재 endpoint·ApiError 변경은 없다.
+
+## #282 part A 설치 시작과 setup callback
+
+**[확인]** 2026-12-03 근거: `crates/app/src/github_connect.rs`, `crates/adapters/src/connection_states.rs`,
+`crates/adapters/migrations/20261203120000_create_github_connection_states.sql`, `crates/app/tests/github_connect.rs`(로컬 Postgres 통과).
+`UNFOLDING_GITHUB_APP_SLUG`(개발 `unfolding-dev`, 영숫자·`-`만)와 GitHub 로그인 설정이 있을 때만 두 route를 연다.
+
+**[확인]** 연결 state는 32바이트 난수(base64url 43자)이고 SHA-256만 저장한다. 목적(install/reauthorize)·서비스 사용자·세션에
+묶이며 DB 시계로 10분 뒤 만료된다. 같은 사용자·같은 세션·같은 목적의 미사용·미만료 state만 한 번 소비한다.
+틀린 값·다른 세션·다른 사용자·만료·재사용은 행을 바꾸지 않고 거부한다. state는 CSRF·상관관계 용도이며 권한이 아니다.
+웹(#313)이 서버 액션에서 install을 호출하므로 브라우저 쿠키가 아닌 서버 저장 state를 쓴다.
+
+**[확인]** `POST /integrations/github/install`: `Origin`이 웹 origin과 다르거나 없으면 forbidden/403,
+세션 없음·무효는 unauthorized/401, 저장 실패는 internal_error/500(JSON ApiError).
+성공은 303과 `Location: https://github.com/apps/<slug>/installations/new?state=<state>`, `Cache-Control: no-store`다.
+요청 본문·return path는 받지 않는다. 결과 이동 위치는 아래 고정 경로뿐이라 외부로 보낼 수 없다.
+
+**[확인]** `GET /integrations/github/setup`(`state`, `installation_id`, `setup_action`)은 브라우저용이라 JSON 오류 없이 항상 303이다.
+결과는 `<웹 origin>/connect/github?result=<code>`이고 #313 웹 코드와 같다. 세션 없음·state 없음(GitHub에서 직접 설치)·
+틀림·만료·재사용·다른 세션·잘못된 query는 `invalid`이며 우리 화면에서 다시 시작해야 한다.
+**[추론]** 아래 `setup_action` 매핑은 코드(`github_connect.rs`)와 그 테스트로 확인했지만 GitHub 값 자체는 문서로 확인하지 못했다. 유효 state 뒤 `setup_action=request`는 `pending`(조직 승인 대기), 설치 ID 없음은 `cancelled`, 그 밖의 action은 `invalid`,
+저장 실패는 `app-unavailable`이다. install/update와 양의 설치 ID면 install state를 소비하고 그 설치 ID를 담은
+reauthorize state를 새로 발급해 GitHub 사용자 인가 URL(`UNFOLDING_GITHUB_REAUTHORIZE_URI`)로 보낸다.
+**[확인]** 이 route는 Integration을 만들거나 활성화하지 않는다. 설치 ID는 검증 전 힌트다. 요청 로그는 route만 남기고 query는 남기지 않는다.
+
+**[확인]** GitHub setup URL 문서는 `installation_id`가 위조될 수 있으니 사용자 토큰으로 사용자와 설치의 연관을 확인하라고 한다
+([About the setup URL](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/about-the-setup-url), 2026-12-03 확인).
+**[추론]** 설치 링크의 `state`가 setup URL redirect에 그대로 돌아온다는 점은 [공유 문서](https://docs.github.com/en/apps/sharing-github-apps/sharing-your-github-app)가
+"설치 후 상태로 돌려보낸다"고만 적어 명시 확인하지 못했다. `setup_action` 값도 문서로 확인하지 못했다. 돌아오지 않으면 `invalid`로 닫히며 접근을 열지 않는다.
+part B 로컬 QA에서 `unfolding-dev`로 확인한다. setup URL 값 자체는 배포 도메인이 정해지면 소유자가 알린다(#31).
+
+**[제안]** part B(별도 PR, #282 유지): `GET /integrations/github/reauthorize`가 reauthorize state를 소비하고 code를 교환한 뒤,
+서명된 최신 webhook 관찰값으로 설치 행을 만들거나(webhook이 아직 없으면 `pending`, 결합 없음) pending Integration을 기록하고
+#281 Verifier로 검증해 `connected&integration=<uuid>`로 보낸다. 토큰은 저장하지 않는다. 오류는 위 #281 [제안] 매핑을 결과 코드로 바꾼다.
+만료·소비된 state 행 정리는 아직 없다(행이 작고 사용자 삭제 시 cascade). 필요해지면 worker sweeper에 붙인다.
+

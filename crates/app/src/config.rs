@@ -30,6 +30,10 @@ pub struct GithubApp {
     pub client_id: String,
     pub client_secret: Secret,
     pub redirect_uri: String,
+    /// App install/setup routes (#282) mount only when the slug is set.
+    pub app_slug: Option<String>,
+    /// User-authorization callback for connect-time re-authentication.
+    pub reauthorize_uri: String,
 }
 
 /// A credential; `Debug` never prints it.
@@ -205,12 +209,29 @@ impl Config {
         let secret = get("UNFOLDING_GITHUB_CLIENT_SECRET")?;
         let redirect = get("UNFOLDING_GITHUB_REDIRECT_URI")?
             .unwrap_or_else(|| "http://127.0.0.1:3001/auth/github/callback".into());
+        let reauthorize_uri = get("UNFOLDING_GITHUB_REAUTHORIZE_URI")?
+            .unwrap_or_else(|| "http://127.0.0.1:3001/integrations/github/reauthorize".into());
+        // The slug is placed in a URL path: GitHub slugs are letters, digits and '-'.
+        let app_slug = match get("UNFOLDING_GITHUB_APP_SLUG")? {
+            Some(slug)
+                if slug.len() <= 100
+                    && slug.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-') =>
+            {
+                Some(slug)
+            }
+            Some(_) => {
+                return Err("UNFOLDING_GITHUB_APP_SLUG must be letters, digits and '-'".into());
+            }
+            None => None,
+        };
         match (id, secret) {
             (None, None) => Ok(None),
             (Some(client_id), Some(secret)) => Ok(Some(GithubApp {
                 client_id,
                 client_secret: Secret(secret),
                 redirect_uri: redirect,
+                app_slug,
+                reauthorize_uri,
             })),
             _ => Err(
                 "UNFOLDING_GITHUB_CLIENT_ID and UNFOLDING_GITHUB_CLIENT_SECRET must be set together"
@@ -300,6 +321,17 @@ mod tests {
             "http://127.0.0.1:3001/auth/github/callback"
         );
         assert!(!format!("{config:?}").contains("hunter2"));
+        assert_eq!(github.app_slug, None);
+        let slugged = |slug| {
+            Config::from_lookup(env(&[
+                ("UNFOLDING_GITHUB_CLIENT_ID", "Iv1.x"),
+                ("UNFOLDING_GITHUB_CLIENT_SECRET", "hunter2"),
+                ("UNFOLDING_GITHUB_APP_SLUG", slug),
+            ]))
+        };
+        let dev = slugged("unfolding-dev").unwrap().github.unwrap();
+        assert_eq!(dev.app_slug.as_deref(), Some("unfolding-dev"));
+        assert!(slugged("x/../y").is_err());
         let half =
             Config::from_lookup(env(&[("UNFOLDING_GITHUB_CLIENT_ID", "Iv1.x")])).unwrap_err();
         assert!(half.contains("UNFOLDING_GITHUB_CLIENT_SECRET") && !half.contains("Iv1.x"));

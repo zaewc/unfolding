@@ -5,7 +5,7 @@
 > `crates/adapters/migrations/20261201154000_create_github_integrations.sql`, `crates/adapters/src/projects.rs`,
 > `crates/adapters/migrations/20261201170000_create_projects.sql`, `crates/adapters/src/github_user_access.rs`, `crates/app/src/github_connect.rs`,
 > `crates/adapters/src/connection_states.rs`, `crates/adapters/src/github_repositories.rs`, `crates/app/src/github_repositories.rs`,
-> `crates/adapters/migrations/20261204130000_add_integration_repository_access.sql`.
+> `crates/adapters/migrations/20261204140000_add_integration_repository_access.sql`.
 > 범위: Integration·Project 합성 메타데이터 저장소와 기존 `POST /webhooks/github`의 설치 이벤트 수신과 `development_event.process` worker(#280), 연결 시 접근 검증 adapter(#281), 선택 가능 저장소 목록 endpoint(#284).
 > HTTP endpoint는 `POST /integrations/github/install`·`GET /integrations/github/setup`·`GET /integrations/github/reauthorize`(#282 절), `GET /integrations/github/{integration_id}/repositories`(#284 절)와 webhook('설치 webhook 수신' 절)이다.
 
@@ -224,7 +224,7 @@ App에 setup URL과 재인증 callback URL 등록, 개인·조직 설치와 조�
 ## #284 선택 가능 저장소 목록
 
 **[확인]** 2026-12-04 근거: `crates/adapters/src/github_repositories.rs`, `crates/app/src/github_repositories.rs`,
-`crates/adapters/migrations/20261204130000_add_integration_repository_access.sql`, `crates/app/tests/github_repositories.rs`
+`crates/adapters/migrations/20261204140000_add_integration_repository_access.sql`, `crates/app/tests/github_repositories.rs`
 (`cargo test -p unfolding-app --test github_repositories`, 로컬 Postgres·합성 토큰 포트·로컬 HTTP fixture, 작성자 로컬 실행 2026-12-04 통과).
 GitHub 로그인과 App 자격 증명(`UNFOLDING_GITHUB_APP_ID`·`UNFOLDING_GITHUB_APP_PRIVATE_KEY_PATH`)이 모두 있을 때만 route를 연다.
 설치 토큰은 #203 `GithubAppTokenProvider`(캐시 포함)로 받고 저장하지 않는다.

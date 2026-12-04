@@ -507,3 +507,44 @@ fn rust_path_attribute_is_found_among_stacked_attributes() {
         ]
     );
 }
+
+/// PR #354 리뷰 재현 사례: 스코프가 다른 같은 이름 바인딩, 매개변수 수신 객체,
+/// Router가 아닌 객체의 `.route`, `axum::routing`에서 오지 않은 `get`.
+#[test]
+fn route_receivers_resolve_by_scope_and_router_evidence() {
+    let rules = RuleSet::builtin().expect("rules");
+    let js = "const express = require(\"express\");\nconst app = express();\napp.get(\"/real\", handler);\nfunction helper() {\n  const app = new Map();\n  app.get(\"k\", 1);\n}\nfunction register(app) {\n  app.post(\"/param\", handler);\n}\n";
+    let rs = "use axum::Router;\nfn fake(fake: Fake) {\n    fake.route(\"/fake\", get(1));\n}\nfn real() -> Router {\n    let app = Router::new();\n    app.route(\"/ok\", axum::routing::get(h))\n}\nfn other() -> Router {\n    Router::new().route(\"/local\", get(h))\n}\n";
+    let files: Vec<_> = [("server.js", js), ("src/main.rs", rs)]
+        .iter()
+        .filter_map(|(path, content)| extract_all(path, content, Limits::default()))
+        .collect();
+    let d = detect_routes(&rules, &files, &[]);
+    let routes: Vec<_> = d
+        .routes
+        .iter()
+        .map(|r| (r.file.as_str(), r.method.as_str(), r.path.as_str()))
+        .collect();
+    assert_eq!(
+        routes,
+        vec![("server.js", "GET", "/real"), ("src/main.rs", "GET", "/ok")]
+    );
+    let unsupported: Vec<_> = d
+        .unsupported
+        .iter()
+        .map(|u| (u.line, u.path.as_str(), u.reason.as_str()))
+        .collect();
+    assert_eq!(
+        unsupported,
+        vec![
+            (9, "/param", "receiver_binding_unresolved"),
+            (3, "/fake", "router_receiver_not_resolved"),
+            (10, "/local", "method_router_not_resolved"),
+        ]
+    );
+    assert!(
+        d.ignored
+            .iter()
+            .any(|i| i.file == "server.js" && i.reason == "receiver_not_express_instance")
+    );
+}

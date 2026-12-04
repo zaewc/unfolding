@@ -67,6 +67,10 @@ pub enum Detect {
         /// Route처럼 보이는 호출. 요구 조건을 못 채우면 `ignored`로 남긴다.
         candidate_methods: Vec<String>,
         requires: Vec<Requirement>,
+        /// 메서드 라우터 함수(`get`, `post` ...)가 와야 하는 모듈 경로 (`["axum", "routing"]`).
+        routing_module: Vec<String>,
+        /// 메서드 라우터 함수의 출처를 import로 확인하지 못했을 때 `unsupported` 사유.
+        routing_reason: String,
     },
 }
 
@@ -86,11 +90,19 @@ pub struct CallRule {
 pub enum Requirement {
     /// 파일이 이 모듈을 import해야 한다.
     Import { import: String, reason: String },
-    /// 호출 수신 변수가 이 생성자 호출로 만들어져야 한다.
+    /// 호출 수신 객체가 이 생성자 호출로 만들어져야 한다. 다른 생성자로 확정되면 `reason`으로
+    /// `ignored`, 매개변수·다른 모듈 값·모호한 바인딩처럼 확정할 수 없으면
+    /// `unresolved_reason`으로 `unsupported`가 된다.
     Receiver {
         receiver: Vec<String>,
         reason: String,
+        #[serde(default = "default_unresolved")]
+        unresolved_reason: String,
     },
+}
+
+fn default_unresolved() -> String {
+    "receiver_binding_unresolved".to_owned()
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -104,24 +116,33 @@ pub struct UnsupportedWhen {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallFact {
     pub line: u32,
+    /// 호출 위치(바이트). 바인딩 스코프를 고를 때 쓴다.
+    pub offset: usize,
     /// 멤버 호출의 수신 식별자 (`app.get` → `app`). 식이면 `None`.
     pub receiver: Option<String>,
+    /// 수신 객체가 호출 체인이면 체인 맨 앞 호출 대상 (`Router::new().route(..)` → `Router::new`).
+    pub chain_root: Option<String>,
     pub method: String,
     pub args: u32,
     /// 첫 번째 인자가 문자열 상수면 그 값.
     pub first_string: Option<String>,
     /// 두 번째 인자의 메서드 라우터 호출 이름 (`get(a).post(b)` → `get`, `post`).
     pub handler_calls: Vec<String>,
+    /// 메서드 라우터 체인 맨 안쪽 호출 대상 표기 (`get`, `routing::get`, `axum::routing::get`).
+    pub handler_path: Option<String>,
     pub decorator: bool,
 }
 
-/// `name = Constructor(...)` 바인딩.
+/// `name = Constructor(...)` 바인딩, 또는 생성자를 알 수 없는 함수 매개변수.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Binding {
     pub name: String,
-    /// 호출 대상 표기 (`express`, `express.Router`, `FastAPI`).
+    /// 호출 대상 표기 (`express`, `express.Router`, `FastAPI`, `Router::new`). 매개변수는 빈 문자열.
     pub constructor: String,
     pub kwargs: Vec<String>,
+    /// 이 이름이 보이는 스코프(바이트 범위).
+    pub scope_start: usize,
+    pub scope_end: usize,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -250,6 +271,25 @@ struct Out {
 }
 
 impl Out {
+    fn unresolved(
+        &mut self,
+        rule: &Rule,
+        file: &FileExtraction,
+        call: &CallFact,
+        method: &str,
+        path: &str,
+        reason: &str,
+    ) {
+        self.unsupported.push(RouteUnsupported {
+            file: file.path.clone(),
+            line: call.line,
+            method: method.to_owned(),
+            path: path.to_owned(),
+            reason: reason.to_owned(),
+            rule_id: rule.id.clone(),
+        });
+    }
+
     fn ignore(&mut self, rule: &Rule, file: &FileExtraction, reason: &str) {
         self.ignored.insert(Ignored {
             file: file.path.clone(),
@@ -284,32 +324,147 @@ fn imports(file: &FileExtraction, module: &str) -> bool {
     })
 }
 
-fn binding<'a>(facts: &'a RouteFacts, name: &str) -> Option<&'a Binding> {
-    facts.bindings.iter().rev().find(|b| b.name == name)
+/// 메서드 라우터 함수가 `module`(`axum::routing`)에서 왔는지 이 파일의 `use`로 확인한다.
+/// `get`은 `use axum::routing::get`(또는 `::*`), `routing::get`은 `use axum::routing`,
+/// `axum::routing::get`은 그대로 맞춘다.
+fn routing_function(file: &FileExtraction, handler_path: &str, module: &[String]) -> bool {
+    let path = strip_generics(handler_path);
+    let segs: Vec<&str> = path.split("::").filter(|s| !s.is_empty()).collect();
+    let Some((first, rest)) = segs.split_first() else {
+        return false;
+    };
+    let full: Vec<String> = if module.first().is_some_and(|m| m == first) {
+        segs.iter().map(|s| (*s).to_owned()).collect()
+    } else {
+        let used = file.imports.iter().find_map(|i| {
+            let ImportSpec::RustUse { path, .. } = &i.spec else {
+                return None;
+            };
+            let mut p: Vec<String> = path.iter().filter(|s| !s.is_empty()).cloned().collect();
+            if p.last().is_some_and(|l| l == "self") {
+                p.pop();
+            }
+            match p.last().map(String::as_str) {
+                Some(last) if last == *first => Some(p),
+                Some("*") if rest.is_empty() => {
+                    p.pop();
+                    (p.as_slice() == module).then(|| {
+                        p.push((*first).to_owned());
+                        p
+                    })
+                }
+                _ => None,
+            }
+        });
+        let Some(used) = used else {
+            return false;
+        };
+        used.into_iter()
+            .chain(rest.iter().map(|s| (*s).to_owned()))
+            .collect()
+    };
+    full.len() == module.len() + 1 && &full[..module.len()] == module
 }
 
-/// 처음 실패한 요구 조건의 사유.
+/// 호출 위치에서 보이는 바인딩. 가장 안쪽 스코프의 것을 고르고, 그 스코프에 서로 다른
+/// 바인딩이 있으면 모호하다. 매개변수(생성자 빈 문자열)는 생성자를 알 수 없다.
+enum Bound<'a> {
+    Known(&'a Binding),
+    Unknown,
+}
+
+fn bound<'a>(facts: &'a RouteFacts, name: &str, offset: usize) -> Bound<'a> {
+    let visible: Vec<&Binding> = facts
+        .bindings
+        .iter()
+        .filter(|b| b.name == name && b.scope_start <= offset && offset < b.scope_end)
+        .collect();
+    let Some(inner) = visible
+        .iter()
+        .copied()
+        .min_by_key(|b| b.scope_end - b.scope_start)
+    else {
+        return Bound::Unknown;
+    };
+    let consistent = visible
+        .iter()
+        .filter(|b| (b.scope_start, b.scope_end) == (inner.scope_start, inner.scope_end))
+        .all(|b| b.constructor == inner.constructor && b.kwargs == inner.kwargs);
+    if consistent && !inner.constructor.is_empty() {
+        Bound::Known(inner)
+    } else {
+        Bound::Unknown
+    }
+}
+
+/// 수신 객체를 만든 생성자 표기. 변수면 스코프에 맞는 바인딩, 호출 체인이면 체인 맨 앞 호출.
+fn receiver_constructor<'a>(facts: &'a RouteFacts, call: &'a CallFact) -> Option<&'a Binding> {
+    match call.receiver.as_deref() {
+        Some(name) => match bound(facts, name, call.offset) {
+            Bound::Known(b) => Some(b),
+            Bound::Unknown => None,
+        },
+        None => None,
+    }
+}
+
+/// `Router::<S>::new` → `Router::new`.
+fn strip_generics(s: &str) -> String {
+    let mut out = String::new();
+    let mut depth = 0usize;
+    for c in s.chars() {
+        match c {
+            '<' => depth += 1,
+            '>' => depth = depth.saturating_sub(1),
+            _ if depth == 0 => out.push(c),
+            _ => {}
+        }
+    }
+    out.replace("::::", "::")
+}
+
+/// 모듈 경로를 붙인 호출(`fastapi.FastAPI`, `axum::Router::new`)도 같은 생성자로 본다.
+fn constructor_matches(actual: &str, wanted: &[String]) -> bool {
+    let actual = strip_generics(actual);
+    wanted.iter().any(|w| {
+        actual == *w || actual.ends_with(&format!(".{w}")) || actual.ends_with(&format!("::{w}"))
+    })
+}
+
+/// 요구 조건 검사 결과.
+enum Outcome<'r> {
+    /// 규칙 대상이 아니라고 확정: `ignored`.
+    Ignore(&'r str),
+    /// 근거를 이을 수 없어 확정하지 못함: `unsupported`.
+    Unresolved(&'r str),
+}
+
+/// 처음 실패한 요구 조건.
 fn failed<'r>(
     requires: &'r [Requirement],
     file: &FileExtraction,
     facts: &RouteFacts,
     call: &CallFact,
-) -> Option<&'r str> {
+) -> Option<Outcome<'r>> {
     requires.iter().find_map(|req| match req {
         Requirement::Import { import, reason } => {
-            (!imports(file, import)).then_some(reason.as_str())
+            (!imports(file, import)).then_some(Outcome::Ignore(reason.as_str()))
         }
-        Requirement::Receiver { receiver, reason } => {
-            let ok = call
-                .receiver
-                .as_deref()
-                .and_then(|r| binding(facts, r))
-                .is_some_and(|b| {
-                    // `fastapi.FastAPI()`처럼 모듈 경로를 붙인 호출도 같은 생성자로 본다.
-                    let last = b.constructor.rsplit('.').next().unwrap_or_default();
-                    receiver.iter().any(|r| *r == b.constructor || r == last)
-                });
-            (!ok).then_some(reason.as_str())
+        Requirement::Receiver {
+            receiver,
+            reason,
+            unresolved_reason,
+        } => {
+            let constructor = match (&call.receiver, &call.chain_root) {
+                (Some(_), _) => receiver_constructor(facts, call).map(|b| b.constructor.as_str()),
+                (None, Some(root)) => Some(root.as_str()),
+                (None, None) => None,
+            };
+            match constructor {
+                Some(c) if constructor_matches(c, receiver) => None,
+                Some(_) => Some(Outcome::Ignore(reason.as_str())),
+                None => Some(Outcome::Unresolved(unresolved_reason.as_str())),
+            }
         }
     })
 }
@@ -359,6 +514,8 @@ fn apply(rule: &Rule, file: &FileExtraction, facts: &RouteFacts, out: &mut Out) 
             verbs,
             candidate_methods,
             requires,
+            routing_module,
+            routing_reason,
         } => {
             for call in facts.calls.iter().filter(|c| !c.decorator) {
                 let is_route = &call.method == method;
@@ -368,9 +525,26 @@ fn apply(rule: &Rule, file: &FileExtraction, facts: &RouteFacts, out: &mut Out) 
                 let Some(path) = &call.first_string else {
                     continue;
                 };
-                if let Some(reason) = failed(requires, file, facts, call) {
-                    out.ignore(rule, file, reason);
-                    continue;
+                // Route처럼 보이는 일반 호출(`map.get("k")`)은 import 조건만 본다.
+                let checked: Vec<Requirement> = if is_route {
+                    requires.clone()
+                } else {
+                    requires
+                        .iter()
+                        .filter(|r| matches!(r, Requirement::Import { .. }))
+                        .cloned()
+                        .collect()
+                };
+                match failed(&checked, file, facts, call) {
+                    Some(Outcome::Ignore(reason)) => {
+                        out.ignore(rule, file, reason);
+                        continue;
+                    }
+                    Some(Outcome::Unresolved(reason)) => {
+                        out.unresolved(rule, file, call, "", path, reason);
+                        continue;
+                    }
+                    None => {}
                 }
                 if !is_route {
                     continue;
@@ -380,15 +554,13 @@ fn apply(rule: &Rule, file: &FileExtraction, facts: &RouteFacts, out: &mut Out) 
                     .iter()
                     .filter(|h| verbs.contains(*h))
                     .collect();
-                if methods.is_empty() {
-                    out.unsupported.push(RouteUnsupported {
-                        file: file.path.clone(),
-                        line: call.line,
-                        method: String::new(),
-                        path: path.clone(),
-                        reason: "method_router_not_resolved".to_owned(),
-                        rule_id: rule.id.clone(),
-                    });
+                let from_routing = call
+                    .handler_path
+                    .as_deref()
+                    .is_some_and(|p| routing_function(file, p, routing_module));
+                if methods.is_empty() || !from_routing {
+                    out.unresolved(rule, file, call, "", path, routing_reason);
+                    continue;
                 }
                 for m in methods {
                     out.routes.push(Route {
@@ -419,21 +591,25 @@ fn apply_calls(
         let Some(path) = &call.first_string else {
             continue;
         };
-        if let Some(reason) = failed(&call_rule.requires, file, facts, call) {
-            out.ignore(rule, file, reason);
-            continue;
+        let method = call.method.to_uppercase();
+        match failed(&call_rule.requires, file, facts, call) {
+            Some(Outcome::Ignore(reason)) => {
+                out.ignore(rule, file, reason);
+                continue;
+            }
+            Some(Outcome::Unresolved(reason)) => {
+                out.unresolved(rule, file, call, &method, path, reason);
+                continue;
+            }
+            None => {}
         }
         if call.args < call_rule.min_args {
             out.ignore(rule, file, &call_rule.min_args_reason);
             continue;
         }
-        let kwargs = call
-            .receiver
-            .as_deref()
-            .and_then(|r| binding(facts, r))
+        let kwargs = receiver_constructor(facts, call)
             .map(|b| b.kwargs.as_slice())
             .unwrap_or_default();
-        let method = call.method.to_uppercase();
         match call_rule
             .unsupported_when
             .iter()
@@ -571,6 +747,9 @@ mod tests {
         let facts = RouteFacts {
             calls: vec![CallFact {
                 line: 3,
+                offset: 10,
+                chain_root: None,
+                handler_path: None,
                 receiver: Some("cache".into()),
                 method: "get".into(),
                 args: 1,
@@ -593,6 +772,9 @@ mod tests {
         let facts = RouteFacts {
             calls: vec![CallFact {
                 line: 4,
+                offset: 10,
+                chain_root: None,
+                handler_path: None,
                 receiver: Some("app".into()),
                 method: "get".into(),
                 args: 1,
@@ -604,6 +786,8 @@ mod tests {
                 name: "app".into(),
                 constructor: "express".into(),
                 kwargs: Vec::new(),
+                scope_start: 0,
+                scope_end: 100,
             }],
         };
         let files = [(
@@ -634,5 +818,35 @@ mod tests {
             Some("/".into())
         );
         assert_eq!(app_route_dir("components/route.ts", &["app".into()]), None);
+    }
+
+    #[test]
+    fn innermost_scope_binding_wins_and_parameters_are_unknown() {
+        let b = |name: &str, ctor: &str, scope_start: usize, scope_end: usize| Binding {
+            name: name.into(),
+            constructor: ctor.into(),
+            kwargs: Vec::new(),
+            scope_start,
+            scope_end,
+        };
+        let facts = RouteFacts {
+            calls: Vec::new(),
+            bindings: vec![
+                b("app", "express", 0, 100),
+                b("app", "Map", 50, 80),
+                b("app", "", 20, 40),
+            ],
+        };
+        assert!(matches!(bound(&facts, "app", 10), Bound::Known(x) if x.constructor == "express"));
+        assert!(matches!(bound(&facts, "app", 60), Bound::Known(x) if x.constructor == "Map"));
+        assert!(matches!(bound(&facts, "app", 30), Bound::Unknown));
+        assert!(constructor_matches(
+            "axum::Router::<AppState>::new",
+            &["Router::new".into()]
+        ));
+        assert!(!constructor_matches(
+            "MyRouter::new",
+            &["Router::new".into()]
+        ));
     }
 }

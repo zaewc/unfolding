@@ -29,6 +29,7 @@
 - 긍정: 메서드가 여러 개인 Next.js 동적 라우트, Express app과 router 둘 다, Axum 두 라우트, FastAPI 경로 파라미터.
 - 부정: 메서드 export가 없는 `route.ts`, `app/` 밖의 `route.ts`, `page.tsx`, express를 import하지 않은 `Map.get`, axum을 import하지 않은 `HashMap.get`, FastAPI 인스턴스가 아닌 `cache.get`.
 - 불완전: `APIRouter(prefix=...)`는 prefix를 해석하지 않으므로 `unsupported`로 둔다.
+- 수신 객체: 호출 위치에서 보이는 가장 안쪽 스코프의 바인딩으로 판단한다. 매개변수·다른 모듈 값·모호한 바인딩이면 `receiver_binding_unresolved`(Axum은 `router_receiver_not_resolved`)로 `unsupported`에 둔다. Axum은 수신 객체가 `Router::new()`에서 왔고 메서드 라우터 함수가 `axum::routing`에서 왔다는 `use` 근거가 있어야 확정한다 (`method_router_not_resolved`). 사례는 `route_receivers_resolve_by_scope_and_router_evidence` 테스트에 있다.
 - manifest 선언만 있고 import·등록이 없으면 Route를 만들지 않고 `frameworks[].status = manifest_only`로 보고한다.
 
 ## 검증 상태

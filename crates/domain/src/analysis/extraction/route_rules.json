@@ -65,8 +65,11 @@
       "verbs": ["get", "post", "put", "patch", "delete", "head", "options", "trace"],
       "candidate_methods": ["get", "post", "put", "patch", "delete"],
       "requires": [
-        {"import": "axum", "reason": "no_axum_import"}
-      ]
+        {"import": "axum", "reason": "no_axum_import"},
+        {"receiver": ["Router::new"], "reason": "receiver_not_router", "unresolved_reason": "router_receiver_not_resolved"}
+      ],
+      "routing_module": ["axum", "routing"],
+      "routing_reason": "method_router_not_resolved"
     }
   ]
 }

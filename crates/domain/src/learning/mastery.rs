@@ -59,7 +59,8 @@ impl LessonProgress {
     }
 
     /// 레슨 버전을 연다. 같은 버전을 다시 열면 그대로다. 다른 버전으로 옮기면 그 버전의
-    /// 학습을 시작하되, 이미 검증한 버전으로 돌아오면 Verified로 본다.
+    /// 학습을 시작한다. 마지막으로 검증한 버전으로 돌아올 때만 Verified로 본다. 그보다
+    /// 앞서 검증한 버전은 기억하지 않으므로 다시 Learning이다.
     pub fn start(&mut self, version: &str) {
         if self.version.as_deref() == Some(version) {
             return;
@@ -169,8 +170,8 @@ impl ConceptMastery {
     }
 }
 
-/// 다른 문항을 `min_gap` 이상 뒤에 맞혔다.
+/// 다른 문항을 0보다 크고 `min_gap` 이상인 간격 뒤에 맞혔다.
 fn spaced(earlier: &Observation, later: &Observation, min_gap: Duration) -> bool {
     let gap = later.at.duration_since(earlier.at);
-    earlier.item != later.item && gap.is_ok_and(|gap| gap >= min_gap)
+    earlier.item != later.item && gap.is_ok_and(|gap| !gap.is_zero() && gap >= min_gap)
 }

@@ -139,6 +139,31 @@ fn mastery_spans_lesson_versions_of_the_same_concept() {
 }
 
 #[test]
+fn only_the_last_verified_version_is_restored() {
+    let mut progress = LessonProgress::default();
+    for version in ["v1", "v2"] {
+        progress.start(version);
+        progress.practice(version).unwrap();
+        progress.verify(version).unwrap();
+    }
+    progress.start("v1");
+    assert_eq!(progress.stage(), Stage::Learning);
+    assert!(progress.needs_reverification());
+    progress.start("v2");
+    assert_eq!(progress.stage(), Stage::Verified);
+}
+
+#[test]
+fn simultaneous_answers_are_not_retention_even_without_a_gap() {
+    let mut mastery = ConceptMastery::default();
+    mastery.record(seen("a1", "q1", true, 0));
+    mastery.record(seen("a2", "q2", true, 0));
+    assert_eq!(mastery.level(Duration::ZERO), Level::Demonstrated);
+    mastery.record(seen("a3", "q3", true, 1));
+    assert_eq!(mastery.level(Duration::ZERO), Level::Retained);
+}
+
+#[test]
 fn duplicate_submissions_count_once() {
     let mut mastery = ConceptMastery::default();
     assert!(mastery.record(seen("a1", "q1", true, 0)));

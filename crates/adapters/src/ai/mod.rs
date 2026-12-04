@@ -2,6 +2,7 @@
 //! `reasoning_content` is never read, and provider error text, which may
 //! echo the request, never leaves this module.
 
+pub mod explanation_cache;
 pub mod ledger;
 pub mod summary_cache;
 

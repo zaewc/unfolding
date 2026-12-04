@@ -128,6 +128,16 @@ pub async fn installation_from_webhook(
     scope: (i64, &str),
     installation_id: i64,
 ) -> Result<Option<Uuid>, sqlx::Error> {
+    // The newest-observation read and the upsert must not interleave with another callback
+    // for the same installation, or an older observation could overwrite a newer one.
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!(
+            "github_installation:{}:{}:{installation_id}",
+            scope.0, scope.1
+        ))
+        .execute(&mut *tx)
+        .await?;
     sqlx::query(
         "INSERT INTO github_installations
          (app_id, environment, installation_id, account_id, account_type,
@@ -150,7 +160,7 @@ pub async fn installation_from_webhook(
     .bind(scope.0)
     .bind(scope.1)
     .bind(installation_id)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
     let id: Option<Uuid> = sqlx::query_scalar(
         "SELECT id FROM github_installations
@@ -159,8 +169,9 @@ pub async fn installation_from_webhook(
     .bind(scope.0)
     .bind(scope.1)
     .bind(installation_id)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *tx)
     .await?;
+    tx.commit().await?;
     if let Some(id) = id {
         verify_installation(pool, id).await?;
     }

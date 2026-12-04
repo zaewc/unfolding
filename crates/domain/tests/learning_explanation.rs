@@ -112,7 +112,15 @@ async fn run(
     job: &str,
     major: Option<u32>,
 ) -> Result<Explained, ExplainError> {
-    explain(provider, &Ledger, cache, context(job), &settings(), &subject(major)).await
+    explain(
+        provider,
+        &Ledger,
+        cache,
+        context(job),
+        &settings(),
+        &subject(major),
+    )
+    .await
 }
 
 #[test]

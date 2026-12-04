@@ -8,7 +8,8 @@ use unfolding_domain::learning::explanation::{
 };
 
 const GET: &str = "SELECT explanation FROM concept_explanations WHERE key_hash = $1";
-const PUT: &str = "INSERT INTO concept_explanations (key_hash, concept_id, catalog_version, explanation)
+const PUT: &str =
+    "INSERT INTO concept_explanations (key_hash, concept_id, catalog_version, explanation)
      VALUES ($1, $2, $3, $4)
      ON CONFLICT (key_hash) DO UPDATE SET explanation = EXCLUDED.explanation, created_at = now()";
 

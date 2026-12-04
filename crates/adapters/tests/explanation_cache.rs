@@ -25,7 +25,10 @@ async fn stores_one_shared_entry_per_key(pool: PgPool) {
     };
     assert_eq!(cache.get(&key(Some(18))).await.unwrap(), None);
     cache.put(&key(Some(18)), &first).await.unwrap();
-    assert_eq!(cache.get(&key(Some(18))).await.unwrap(), Some(first.clone()));
+    assert_eq!(
+        cache.get(&key(Some(18))).await.unwrap(),
+        Some(first.clone())
+    );
     assert_eq!(cache.get(&key(None)).await.unwrap(), None);
 
     let second = Explanation {

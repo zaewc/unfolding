@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use unfolding_domain::analysis::extraction::graph::{CONTRACT_VERSION, build_graph};
+use unfolding_domain::analysis::extraction::routes::{EvidenceStatus, RuleSet, detect_routes};
 
 use super::*;
 
@@ -353,4 +354,113 @@ fn deep_nesting_does_not_overflow() {
     let js = format!("const v = {}1{};\n", "(".repeat(depth), ")".repeat(depth));
     let f = extract_file("a.js", &js).expect("js");
     assert_eq!(f.symbols.len(), 1);
+}
+
+const ROUTE_FIXTURES: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../tests/fixtures/route-detection"
+);
+
+/// 기대값 객체에서 비교할 필드만 남긴다.
+fn project(v: &Value, keys: &[&str]) -> Vec<String> {
+    let mut items: Vec<String> = v
+        .as_array()
+        .expect("array")
+        .iter()
+        .map(|item| {
+            let picked: serde_json::Map<String, Value> = keys
+                .iter()
+                .map(|k| ((*k).to_owned(), item[*k].clone()))
+                .collect();
+            Value::Object(picked).to_string()
+        })
+        .collect();
+    items.sort();
+    items
+}
+
+#[test]
+fn route_fixtures_match_expected() {
+    let rules = RuleSet::builtin().expect("route rules");
+    for framework in ["nextjs", "express", "fastapi", "axum"] {
+        let root = Path::new(ROUTE_FIXTURES).join(framework);
+        let want: Value = serde_json::from_str(
+            &std::fs::read_to_string(root.join("expected.json")).expect("expected.json"),
+        )
+        .expect("json");
+        let files: Vec<_> = read_project(&root)
+            .iter()
+            .filter_map(|(path, content)| extract_all(path, content, Limits::default()))
+            .collect();
+        let detection = detect_routes(&rules, &files, &[]);
+        let got = serde_json::to_value(&detection).expect("serialize");
+        let route_keys = ["file", "line", "method", "path"];
+        assert_eq!(
+            project(&got["routes"], &route_keys),
+            project(&want["routes"], &route_keys),
+            "{framework} routes"
+        );
+        assert_eq!(
+            project(&got["ignored"], &["file", "reason"]),
+            project(&want["ignored"], &["file", "reason"]),
+            "{framework} ignored"
+        );
+        let unsupported_keys = ["file", "line", "method", "path", "reason"];
+        assert_eq!(
+            project(&got["unsupported"], &unsupported_keys),
+            project(&want["unsupported"], &unsupported_keys),
+            "{framework} unsupported"
+        );
+        let rule_ids: Vec<&str> = want["rule_ids"]
+            .as_array()
+            .expect("rule_ids")
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert!(
+            detection
+                .routes
+                .iter()
+                .all(|r| rule_ids.contains(&r.rule_id.as_str())),
+            "{framework} rule ids"
+        );
+        assert_eq!(detection.frameworks.len(), 1, "{framework} evidence");
+        assert_eq!(detection.frameworks[0].status, EvidenceStatus::Registered);
+    }
+}
+
+#[test]
+fn route_facts_capture_calls_decorators_and_bindings() {
+    let (_, facts) = extract_all(
+        "src/main.rs",
+        "fn app() -> Router { Router::new().route(\"/x\", get(a).post(b)).route(\"/y\", routing::put(c)) }\n",
+        Limits::default(),
+    )
+    .expect("rs");
+    let routes: Vec<_> = facts
+        .calls
+        .iter()
+        .filter(|c| c.method == "route")
+        .map(|c| (c.first_string.clone(), c.handler_calls.clone()))
+        .collect();
+    assert_eq!(
+        routes,
+        vec![
+            (Some("/y".to_owned()), vec!["put".to_owned()]),
+            (
+                Some("/x".to_owned()),
+                vec!["get".to_owned(), "post".to_owned()]
+            ),
+        ]
+    );
+    let (_, facts) = extract_all(
+        "main.py",
+        "import fastapi\napp = fastapi.FastAPI(title=\"t\")\n@app.post(f\"/{x}\")\ndef f(): ...\n",
+        Limits::default(),
+    )
+    .expect("py");
+    assert_eq!(facts.bindings[0].constructor, "fastapi.FastAPI");
+    assert_eq!(facts.bindings[0].kwargs, vec!["title".to_owned()]);
+    assert_eq!(facts.calls[0].first_string, None);
+    assert!(facts.calls[0].decorator);
 }

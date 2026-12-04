@@ -52,7 +52,7 @@ GitHub의 현재 사용자 접근 권한을 모두 만족해야 한다.
 | ProjectTechnology | 프로젝트 내 정규화된 기술 ID | manifest 발견·실사용 근거를 구분; 버전은 스냅샷별 관찰값 |
 | FeatureTechnology | 기능·기술 연결 | snapshot/revision과 근거를 포함; 관계 변경은 과거 기록을 덮지 않음 |
 | LearningPath·PathModule | 프로젝트 내 feature/technology 경로 | 공통 모듈을 참조; 순서·선수 모듈은 순환 없이 관리 |
-| LearningModule | 프로젝트 내 개념의 안정 ID | 기능·기술 경로에서 재사용; 선수 지식·학습 목적 |
+| LearningModule | 프로젝트 내 개념의 안정 ID | 기능·기술 경로에서 재사용; 선수 지식·학습 목적. 보상 키는 이 ID가 아니라 전역 개념 키(불변 조건 6) |
 | LessonVersion | module+content version | snapshot·reference·prompt/model 버전·내용 hash; draft/validated/published/stale/retired |
 | Assessment·AssessmentAttempt | 레슨 버전·사용자 시도 | 문항·rubric·필수 개념·통과 기준을 Assessment 버전에 고정; 답안·점수·피드백과 attempt 중복 키·서버 판정 |
 | LearningProgress | user+module | 진행 상태·현재 버전·마지막 검증 버전; 단순 퍼센트와 구분. **[제안]** #57 구현명 `LessonProgress` |
@@ -79,8 +79,13 @@ annotation으로 기록한다. 사용자 주장을 검증된 CodeReference로 �
    이력은 유지하고 최신 버전의 검증 필요를 별도 표시한다. 자동 통과·성취 초기화는 하지 않는다.
    서버는 해당 Assessment 버전에 고정된 필수 개념·통과 기준으로 판정하며 기준 변경은 새 버전이다.
 6. 문항 답·서버 rubric은 제출 전 클라이언트에 보내지 않는다. 점수·완료 기록은 중복 제출에 한 번만 반영한다.
-   보상 도입 시 기본 XP는 user+module+reward kind, 복습 XP는 여기에 서버 승인 복습 회차를
+   보상 도입 시 기본 XP는 user+concept+reward kind, 복습 XP는 여기에 서버 승인 복습 회차를
    더한 유일성 규칙으로 관리한다. 새 attempt·레슨 버전 생성으로 보상 자격을 초기화하지 않는다.
+   **[확인]** 2026-12-04 소유자 동의(#341): concept은 프로젝트와 무관한 전역 개념 키다. 프로젝트 내
+   ID인 LearningModule을 키로 쓰면 프로젝트를 다시 만들어 다시 지급받을 수 있기 때문이며, 다른
+   프로젝트의 같은 개념에는 다시 지급하지 않는다.
+   **[제안]** 주간 목표는 그 주에 처음 Verified한 개념 수이고, Streak이 끊겨도 XP·최고 기록은 남는다.
+   **[미결정]** XP 값·목표 수·주 경계(구현은 서버 호출자에게서 받는다)·배지·복습 XP.
 7. 분석 결과와 콘텐츠 갱신 상태를 분리한다. 스냅샷 성공만으로 레슨 게시를 완료 처리하지 않는다.
 8. 결과 publish는 현재 generation·lease·권한을 만족해야 한다. 삭제/해제 전 시작된 작업도 예외가 아니다.
 9. 캐시는 같은 project/권한 경계 안에서만 재사용한다. 같은 blob SHA만으로 사용자 간 콘텐츠를 공유하지 않는다.

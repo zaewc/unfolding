@@ -1,5 +1,6 @@
 import { cookies } from "next/headers";
 import { readSession, SESSION_COOKIE } from "@/shared/api";
+import { readDashboard } from "../model/dashboard";
 import { readLoginFailure, readNotice } from "../model/search-params";
 import { Dashboard } from "./Dashboard";
 import { SignIn } from "./SignIn";
@@ -15,7 +16,8 @@ export async function HomePage({
   switch (session.kind) {
     case "signed-in": {
       const { notice } = await searchParams;
-      return <Dashboard login={session.login} notice={readNotice(notice)} />;
+      const dashboard = await readDashboard();
+      return <Dashboard login={session.login} notice={readNotice(notice)} state={dashboard.kind} />;
     }
     case "signed-out": {
       const { login } = await searchParams;

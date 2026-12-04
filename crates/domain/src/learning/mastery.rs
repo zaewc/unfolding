@@ -59,7 +59,8 @@ impl LessonProgress {
     }
 
     /// 레슨 버전을 연다. 같은 버전을 다시 열면 그대로다. 다른 버전으로 옮기면 그 버전의
-    /// 학습을 시작하되, 이미 검증한 버전으로 돌아오면 Verified로 본다.
+    /// 학습을 시작한다. 마지막으로 검증한 버전으로 돌아올 때만 Verified로 본다. 그보다
+    /// 앞서 검증한 버전은 기억하지 않으므로 다시 Learning이다.
     pub fn start(&mut self, version: &str) {
         if self.version.as_deref() == Some(version) {
             return;

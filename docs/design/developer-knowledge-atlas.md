@@ -3,6 +3,7 @@
 > **[제안]** 상태 Proposed. Project Atlas의 상위 문맥으로 경험·기술·개념·프로젝트 사례·근거·학습을 연결한다.
 > **[확인]** 2026-11-29 승인 방향 [#170](https://github.com/zaewc/unfolding/issues/170)과 [공간 시스템](spatial-design-system.md)을 따른다. 기존 Atlas는 설계이며 렌더 컴포넌트는 아직 없다.
 > **[확인]** 2026-12-01 소유자가 #186/#187 구조를 승인했다. **[미결정]** 프로토타입·학습 효과·사용성 검증(NOT RUN) 후 구현한다. 이번 작업은 화면/컴포넌트를 만들지 않는다.
+> **[제안]** 2026-12-04 [Timeline 세부 계약 초안 (#187)](#timeline-세부-계약-초안-187)을 추가했다. #186이 아직 확정되지 않아 함께 바뀔 수 있는 초안이다.
 
 ## 배경과 문제 / 목표 / 비목표
 
@@ -279,9 +280,158 @@ Timeline은 표준 React 목록/시간축이며 Atlas와 같은 Claim/Experience
 | T8 | 매우 긴 기간·많은 경험 | 구간 접기, 가로 스크롤 필수 아님 |
 | T9 | 목록만 사용 | 시간축과 동일 기능 |
 
+## Timeline 세부 계약 초안 (#187)
+
+> **[확인]** 2026-12-04 `gh issue view 186` 기준 [#186](https://github.com/zaewc/unfolding/issues/186)은 열려 있고 수락 기준이 충족되지 않았다. **[미결정]** 프로토타입·가시량 상한·렌더 adapter. 이 절은 그 위에 올린 **초안**이며 #186 확정 결과에 따라 바뀔 수 있다.
+> **[추론]** 이 절은 위 [Experience Timeline 계약 (#187)](#experience-timeline-계약-187)부터 검토 판정까지(2026-12-01 소유자 구조 승인)를 수정하지 않고 세부만 추가한다. 승인 내용을 넓히는 항목은 따로 표시하고 G2 판정을 기다린다. 용어는 [Evidence Mapping #183](../architecture/evidence-mapping.md#세부-계약--축-상태--정정-이력-183), 필드는 [Document Ingestion](../architecture/document-ingestion.md)·[Developer Knowledge Graph](../architecture/developer-knowledge-graph.md)를 따른다.
+
+### 기간: 원문·AI 후보·사용자 정정 분리
+
+**[제안]** 기간 값은 출처별 층으로 따로 저장하고 화면은 층을 합치지 않는다.
+
+| 층 | 출처 | 화면 규칙 |
+| --- | --- | --- |
+| 원문 | `ExperienceDraft.period`와 `source_span_ids[]`의 DocumentSpan(page·문자 위치·`text_hash`) | “원문” 라벨과 원문 위치 열기 |
+| AI 후보 | 추출 method/schema/prompt/model version | 사용자 검토 전에는 “후보”로만 표시, 시간축 배치에 쓰지 않음 |
+| 사용자 정정 | Experience revision(actor=user, 시각) | 표시값으로 우선 사용, “정정됨” + 원문값 보기 |
+| 코드 관찰 시점 | 확인된 MatchRevision의 snapshot SHA와 commit 시각 | 별도 표식만; 기간 층에 들어가지 않음 |
+
+**[제안]** 원문도 정정도 없으면 `unknown`이다. commit 시각·repo 생성일·PR 날짜는 어떤 경우에도 기간을 채우지 않는다.
+정밀도는 원문 그대로 둔다. “2024년”은 연 단위 구간으로, “2024년 3월”은 월 단위로 표시하고 없는 월·일을 만들지 않는다.
+겹침은 두 항목의 경계가 모두 알려져 있을 때만 계산한다. 한쪽 경계를 모르면 “겹침 판단 불가”로 두고 겹친다고 표시하지 않는다.
+`start_only`는 시작 위치에 열린 표식을 두되 막대를 현재까지 늘리지 않는다. `end_only`도 같은 방식이다.
+기간이 코드 관찰 시점과 맞지 않으면 `period.conflict=open`으로 두 값을 함께 보인다. 어느 쪽이 맞는지 판정하지 않으며, 해소는 사용자 정정이나 “둘 다 유지” 선택으로 `resolved_by_user`가 된다.
+
+### 순서와 해석
+
+**[제안]** 정렬은 시간순·최근순·프로젝트별·기술별 중에서 사용자가 고르며 기본값은 시간순이다. 어떤 정렬도 순위·레벨·성장 단계를 뜻하지 않는다.
+계약에 숙련도·레벨·성장 점수 필드를 두지 않는다. 축 라벨·요약 문구에 “성장”, “향상”, “최근일수록 숙련” 같은 표현을 쓰지 않는다.
+같은 기술의 재사용은 위 계약대로 “이 기술이 쓰인 경험” 목록으로만 연결하고, 시간 순서대로 잇는 선을 긋지 않는다.
+
+### 근거 검사
+
+**[제안]** 행이나 Claim을 선택하면 Context Panel에 다음 순서로 보인다. 각 항목은 열람 시점에 현재 권한을 확인한다.
+
+1. 원문: DocumentSpan 위치와 발췌. `char_start..char_end` 범위의 현재 텍스트가 span의 `text_hash`와 맞지 않으면 “원문이 바뀜, 재검토 필요”로 표시하고 이전 판정을 현재 판정으로 쓰지 않는다.
+2. 정정 이력: Claim/Experience revision과 `EvidenceLinkRevision` 체인(`accept|correct|reject|retract|supersede`). 이전 revision도 조회할 수 있다.
+3. EvidenceLink 축: #183의 다섯 축을 각각 따로 보인다. 위 계약 문구 “관찰/기여/지원/충돌”에 `self_report` 축을 더한 것이다.
+4. 코드 근거: CodeReference를 선택하면 해당 SHA의 [Code Anatomy](code-anatomy.md)를 열고, 돌아올 위치를 저장한다.
+
+| 축 | state → 화면 문구 — **[제안]** |
+| --- | --- |
+| self_report | `stated` “자기보고” · `retracted` “철회됨” |
+| repository_observation | `observed` “코드에서 관찰(SHA)” · `not_observed` “관찰되지 않음” · `out_of_scope` “분석 범위 밖” |
+| attribution | `attributed` “기여 근거 있음” · `partial` “공동/일부 기여” · `unknown` “기여 확인 안 됨” · `unavailable` “기여 자료 없음” |
+| claim_support | `supported` “명제 근거 충족” · `insufficient` “근거 부족” · `unmeasured` “측정 자료 없음” |
+| conflict | `none` 표시 안 함 · `open` “상충, 두 값 보기” · `resolved_by_user` “사용자가 해소” |
+
+**[제안]** 축을 합친 종합 배지·점수는 만들지 않는다. `Unverified`에 해당하는 상태는 오류·감점 색으로 표현하지 않는다.
+
+### 시간↔공간 전환과 같은 Claim 복귀
+
+**[제안]** 선택 상태는 `{selected:{kind: experience|claim, id, revision}, view: atlas|timeline|list, filters, timeline_window, atlas_viewport}`이며 [D4 URL·이력 계약](spatial-interactions.md#위치복귀저장)을 따른다.
+뷰를 전환해도 `selected`는 그대로다. 대상 뷰에서 필터로 숨겨져 있으면 선택은 유지하고 “필터로 숨겨짐”과 필터 해제 버튼을 보인다(#186 A3과 같은 규칙).
+Evidence·Code Anatomy·레슨에서 돌아오면 `timeline_window`와 해당 행의 focus를 복원한다. 뷰 전환 자체는 이력 경계가 아니고, 명시적 진입(근거 열기·레슨)만 이력을 남긴다.
+복원 시 ID·권한·revision을 검증한다. Claim이 없어졌으면 상위 Experience로, Experience도 없으면 Timeline 처음으로 돌아가며 이유를 알린다.
+
+### 프로젝트 간 사례 비교
+
+**[제안]** 기술을 고르면 그 기술을 쓴 Experience 목록이 나오고, 사용자가 두 개를 골라 나란히 비교한다(세 개 이상은 **[미결정]**).
+각 열은 기간(출처 층 포함), 프로젝트 사례(project·고정 SHA·subpath), Claim별 축 상태, 코드 관찰 시점을 따로 보인다.
+열 순서는 사용자가 고른 순서다. 합산·차이 점수·“더 나은 사례” 표시는 없다. 다른 repo의 SHA를 한 snapshot으로 묶지 않는다.
+한쪽이 접근 불가가 되면 그 열은 이름·내용 없이 “접근할 수 없음”과 복구 방법만 보인다.
+
+### 충돌·철회·삭제 세부
+
+**[제안]** 위 상태 처리 표를 그대로 따르며 다음을 더한다.
+문서 삭제 시 원문 층은 “원문 삭제됨”으로 바뀐다. 사용자가 유지를 고른 확정 Experience의 기간 값은 남는다([Graph 삭제 규칙](../architecture/developer-knowledge-graph.md)). **[미결정]** 이는 승인된 상태 처리 표의 “삭제” 행을 넓히는 제안이며 G2 소유자 판정 전에는 승인 사항이 아니다.
+동의·접근 철회는 해당 근거와 이를 암시하는 개수·라벨·비교 열을 즉시 지운다. Experience 삭제는 Timeline에서 행을 지우되 AssessmentAttempt는 남긴다(ADR-0001).
+철회·삭제로 선택 대상이 없어지면 위 복귀 규칙대로 남은 부모로 이동한다.
+
+### 긴 기간·모바일·목록
+
+**[제안]** 시간축은 연 단위 구간으로 접고 펼친다. 보이는 구간보다 긴 항목은 잘린 쪽에 “이전부터 계속”이나 “이후로 계속”을 표시한다.
+좁은 화면과 목록은 연도 구간 그룹, “시작만/끝만 알려짐” 그룹, “기간 알 수 없음” 그룹으로 나눈다. 알 수 없음 그룹은 접혀 있어도 제목은 항상 보인다.
+목록은 시간축과 같은 동작(선택·정정·근거 열기·비교·학습 진입)을 모두 제공하고, 가로 스크롤을 필수로 만들지 않는다.
+
+### 개인정보
+
+**[제안]** 계약에 타인 이름·팀원·조직 구성 필드를 두지 않는다. Claim 발췌에서 타인 이름·팀 정보는 ingestion 마스킹 결과를 그대로 쓰고 다시 풀지 않는다.
+`visibility`는 `private` 고정이며 공개 값을 두지 않는다. 공개 프로필 자동 게시는 없고 공유·내보내기는 별도 동의와 범위 확인 흐름(이 이슈 범위 밖)이다.
+
+### 데이터 계약 초안
+
+**[제안]** 저장 테이블이 아닌 읽기 투영이다. `TimelineEntry`·`PeriodValue`·`PartialDate`는 투영용 이름이며 [도메인 모델](../architecture/domain-model.md)의 엔티티가 아니다. 원문·코드·PII를 담지 않고 ID와 상태만 담는다. 저장 스키마는 승인된 구현 이슈에서 정한다.
+
+```text
+TimelineEntry {
+  entry_id            = experience_id
+  owner_user_id
+  experience_revision
+  period: {
+    display: PeriodValue | null              // 사용자 정정 > 원문, 둘 다 없으면 null(unknown)
+    original?: {value: PeriodValue, span_ids[], text_hash_ok: bool | "tombstoned"}
+    ai_candidate?: {value: PeriodValue, method_version, reviewed: false}
+    correction?: {value: PeriodValue, revision, corrected_at}
+    state: explicit | ongoing | start_only | end_only | unknown
+    conflict: none | open | resolved_by_user  // 코드 관찰 시점과의 불일치
+  }
+  overlap_entry_ids[]                        // 두 경계가 알려진 경우만
+  claim_ids[]
+  technology_ids[]
+  project_cases[]:                           // 둘 중 하나
+    {access: ok, match_revision_id, project_id, snapshot_sha, subpath?}
+    | {access: unavailable, recovery: check_installation_scope}   // ID·SHA·경로·이름 없음
+  code_observation_marks[]: {snapshot_sha, committed_at, match_revision_id}   // access=ok인 사례만
+  decision_change_refs[]: {ref_kind: adr | pr | document, ref_id}   // 명시 근거가 있을 때만
+  freshness: stale | retired | null           // #185, null=재계산 대상 아님
+  generation                                 // 권한/동의 fence
+  visibility: private
+}
+PeriodValue { start?: PartialDate, end?: PartialDate | "ongoing" }
+PartialDate { year, month?, day? }           // 정밀도는 있는 필드로만 표현
+```
+
+| 출처 | 소유 모듈 | 투영 규칙 |
+| --- | --- | --- |
+| Experience/Claim revision | Knowledge Profile | 기간·정정·Claim 목록 |
+| DocumentSpan | Document Ingestion | 위치·hash만, 원문 텍스트는 열람 시 권한 확인 후 조회 |
+| MatchRevision·snapshot | Repository Matching·Analysis | 사용자 확인된 것만, 각자의 SHA 유지 |
+| 현재 접근 권한 | Repository 연결 | 응답 직전 서버 권한 필터가 접근 불가 사례의 `project_id`·`match_revision_id`·SHA·subpath와 관련 코드 관찰 표식을 제거하고 `unavailable` 형태로 바꾼다. 클라이언트 숨김에 의존하지 않음 |
+| EvidenceLink | Evidence | 축 상태는 Context Panel에서 claim별로 조회, 투영에 합산하지 않음 |
+
+### 합성 fixture 계획
+
+**[제안]** 가상의 사용자 1명, 가상 프로젝트 3개(`sample-shop`·`sample-notes`·`sample-cli`, 실제 repo 아님), 경험 10개 내외의 기본 세트(TL-S)와 경험 60개·15년 범위의 규모 세트(TL-L)를 만든다.
+실제 이력서·실명·실제 회사/팀명·비공개 코드는 쓰지 않는다. 파일 위치와 형식은 승인된 프로토타입 이슈에서 정한다. 위 T1–T9에 다음을 더한다.
+
+| # | 시나리오 | 기대 |
+| --- | --- | --- |
+| T10 | 연 단위 기간과 월 단위 기간 혼재 | 없는 월·일 생성 없음, 정밀도 라벨 |
+| T11 | 시작만 알려진 경험 | 막대가 현재까지 늘지 않음, 겹침 판단 불가 |
+| T12 | 검토 전 AI 기간 후보만 있음 | 시간축 배치 없음, “후보” 표시 |
+| T13 | 원문 hash 불일치 | “원문이 바뀜” 표시, 이전 판정 미사용 |
+| T14 | 비교 중 한쪽 프로젝트 접근 상실 | 열 내용 비노출, 복구 안내 |
+| T15 | Claim 발췌에 타인 이름·팀명 포함 | 마스킹 유지, 이름 필드 없음 |
+| T16 | 정렬을 최근순으로 변경 | 순위·성장 표현 없음 |
+| T17 | 선택한 Claim이 삭제된 뒤 복귀 | 상위 Experience로 이동, 이유 안내 |
+
+### 검토 게이트와 NOT RUN
+
+| 게이트 | 내용 | 상태 (2026-12-04) |
+| --- | --- | --- |
+| G1 문서 검토 | `check_docs.py`·규칙 검토·이 PR 리뷰 | 이 PR에서 진행 |
+| G2 소유자 판정 | 이 세부 계약(기간 층·근거 검사·복귀·비교·데이터 계약) 승인/수정 | **[미결정]** 대기 |
+| G3 #186 확정 정렬 | #186 확정 후 선택 상태·가시량·adapter와 맞는지 재검토 | **[미결정]** #186 열림 |
+| G4 합성 fixture 프로토타입 | 별도 승인 이슈에서 TL-S/TL-L로 360/390/768/1280·키보드·touch·무모션·스크린리더·200% 검사 | NOT RUN |
+| G5 사용자 과제 | 시간축 대 목록 이해도, 날짜 순서를 실력 순서로 오해하는지 관찰 | NOT RUN |
+
+**NOT RUN**: 사용성 테스트, 학습 효과 검증, 렌더·접근성 검사, 성능·조회 비용 측정, fixture 작성·실행. 문서 CI 통과는 이들의 통과가 아니다.
+
 ## 검토 판정 (#187)
 
 **[추론]** 기간 상태·충돌/철회/삭제 처리·목록 동등성·복귀 규칙이 정의되어 수락 기준의 설계 부분을 대응한다.
 **[확인]** 2026-12-01 소유자가 #187 Timeline 구조를 승인했다(구조 검토 통과, 대화 응답).
 **[미결정]** 프로토타입·학습 효과 판정, 시간축의 구체 시각 형태(행 높이·구간 단위)는 프로토타입 후 정한다.
 **NOT RUN**: 사용자 과제와 학습 효과 검증, 실제 touch·스크린리더 검사는 수행하지 않았다.
+**[제안]** 2026-12-04 세부 계약 초안을 추가했다. 소유자 판정(G2)과 #186 확정 후 재검토(G3)가 남아 있어 #187은 열어 둔다.

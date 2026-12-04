@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { LogoutForm } from "@/features/logout";
 import { BrandBar } from "@/widgets/brand-bar";
+import { DASHBOARD_COPY, type DashboardState } from "../model/dashboard";
 
 export type Notice = "logout-failed" | "logout-refused" | null;
 
@@ -11,7 +12,40 @@ const NOTICES: Record<Exclude<Notice, null>, string> = {
     "로그아웃 요청이 거부되었습니다. 로그인 상태는 그대로이며 다시 시도해도 해결되지 않습니다.",
 };
 
-export function Dashboard({ login, notice }: { login: string | null; notice: Notice }) {
+function Action({ state }: { state: DashboardState }) {
+  switch (state) {
+    case "first-visit":
+      return (
+        <Link className="button primary" href="/connect/github">
+          새 프로젝트 연결
+        </Link>
+      );
+    case "not-connected":
+      return (
+        <Link className="button" href="/connect/github">
+          GitHub 연결 확인
+        </Link>
+      );
+    case "error":
+      // A plain anchor so the session and data are read again on a full reload.
+      // eslint-disable-next-line @next/next/no-html-link-for-pages
+      return <a className="button" href="/">다시 시도</a>;
+    case "pending":
+    case "no-recommendation":
+      return null;
+  }
+}
+
+export function Dashboard({
+  login,
+  notice,
+  state,
+}: {
+  login: string | null;
+  notice: Notice;
+  state: DashboardState;
+}) {
+  const copy = DASHBOARD_COPY[state];
   return (
     <>
       <BrandBar>
@@ -26,13 +60,18 @@ export function Dashboard({ login, notice }: { login: string | null; notice: Not
             <strong>오류</strong> {NOTICES[notice]}
           </p>
         ) : null}
-        <h1>연결된 프로젝트가 없습니다</h1>
-        <p>GitHub 저장소 연결은 준비 중이며, 서버가 준비되지 않았다면 시작하지 못했다는 안내가 나옵니다.</p>
-        <p className="action">
-          <Link className="button primary" href="/connect/github">
-            GitHub 연결
-          </Link>
-        </p>
+        <section
+          aria-labelledby="dashboard-status"
+          role={state === "error" ? "alert" : "status"}
+        >
+          <h1 id="dashboard-status">{copy.title}</h1>
+          <p>{copy.body}</p>
+          {state === "pending" || state === "no-recommendation" ? null : (
+            <p className="action">
+              <Action state={state} />
+            </p>
+          )}
+        </section>
       </main>
     </>
   );

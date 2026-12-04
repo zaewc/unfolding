@@ -1,6 +1,7 @@
 //! 학습 도메인: 개념 카탈로그와 선수 관계, 기능·기술 경로, 경로 간 진척 공유,
-//! 공용 개념 설명, 프로젝트 결합 레슨, 진행 상태와 개념 숙련도.
+//! 공용 개념 설명, 프로젝트 결합 레슨, 진행 상태, 개념 숙련도와 버전별 문항 채점.
 
+pub mod assessment;
 pub mod catalog;
 pub mod explanation;
 pub mod lesson;

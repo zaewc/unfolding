@@ -213,18 +213,17 @@ async fn two_users_see_only_their_own_access_and_not_each_others_integration(poo
         json!({"repositories": [item(1), item(2)], "next_cursor": null, "complete": true, "stale": false})
     );
     assert_eq!(page(&app, &b, b_id, "").await.0, [1]); // installation-only 3 hidden from both
-    // After 24 hours the snapshot is stale: private 2 is withheld and nothing is complete.
+    // Past the 15-minute window the user must re-authorize: 403, no repository names.
     sqlx::query(
-        "UPDATE github_integrations SET verified_at = now() - interval '25 hours' WHERE id = $1",
+        "UPDATE github_integrations SET verified_at = now() - interval '16 minutes' WHERE id = $1",
     )
     .bind(a_id)
     .execute(&pool)
     .await
     .unwrap();
-    assert_eq!(
-        page(&app, &a, a_id, "").await,
-        (vec![1], Value::Null, false, true)
-    );
+    let (late, _, late_body) = get(&app, Some(&a), &uri).await;
+    assert_eq!(late, StatusCode::FORBIDDEN);
+    assert!(!late_body.to_string().contains("synthetic"));
     sqlx::query("UPDATE github_integrations SET verified_at = now() WHERE id = $1")
         .bind(a_id)
         .execute(&pool)
@@ -281,15 +280,15 @@ async fn pages_empty_and_capped_lists_never_claim_completeness_falsely(pool: PgP
     let full = app(&pool, Ok(()), "full").await;
     assert_eq!(page(&full, &a, id, "?cursor=10").await.1, Value::Null);
     assert!(!page(&full, &a, id, "?cursor=10").await.2);
-    // Verified before #284 (no snapshot): stale, nothing listed, never complete.
+    // Verified before #284 (no snapshot): fails closed like an expired check.
     sqlx::query("UPDATE github_integrations SET accessible_repository_ids = NULL WHERE id = $1")
         .bind(id)
         .execute(&pool)
         .await
         .unwrap();
     assert_eq!(
-        page(&pages, &a, id, "?cursor=3").await,
-        (vec![], Value::Null, false, true)
+        status(&pages, Some(&a), &id.to_string(), "").await,
+        StatusCode::FORBIDDEN
     );
 }
 

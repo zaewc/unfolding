@@ -1,6 +1,6 @@
 //! Selectable repositories for one verified Integration (#284).
 //!
-//! One GitHub page per call: `GET /installation/repositories` with an installation
+//! One GitHub page per call, only within 15 minutes of the last #281 check: `GET /installation/repositories` with an installation
 //! token, intersected with the repository IDs the user could access at the #281
 //! connect-time check and filtered by #280 denials. Nothing is stored; no token,
 //! repository name or response body is logged.
@@ -13,14 +13,16 @@ use unfolding_domain::installation_token::{InstallationTokenProvider, TokenError
 
 pub const PER_PAGE: usize = 100;
 pub const MAX_PAGE: u32 = 10;
-/// ponytail: fixed 24h age; the snapshot only refreshes on reconnect (no stored user token).
-const STALE_AFTER_SECS: f64 = 24.0 * 3600.0;
+/// The user access snapshot is trusted this long after the last #281 re-authorization
+/// (no stored user token); after it the user must re-authorize (design value).
+pub const ACCESS_FRESH_SECS: f64 = 15.0 * 60.0;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
     /// Not this user's Integration, or no such Integration (indistinguishable).
     NotFound,
-    /// The user's own Integration is not usable: not active, suspended, denied or revoked.
+    /// The user's own Integration is not usable: not active, suspended, denied, revoked,
+    /// or its user access check is older than `ACCESS_FRESH_SECS` (re-authorize).
     Forbidden,
     RateLimited,
     ProviderUnavailable,
@@ -40,11 +42,8 @@ pub struct Page {
     pub repositories: Vec<Repository>,
     /// The next GitHub page to request, if any.
     pub next_page: Option<u32>,
-    /// True only on the last page when nothing was cut and the snapshot is fresh.
+    /// True only on the last page when nothing was cut.
     pub complete: bool,
-    /// The connect-time access snapshot is older than 24 hours or missing;
-    /// private repositories are then withheld until the user re-verifies.
-    pub stale: bool,
 }
 
 #[derive(Deserialize)]
@@ -88,7 +87,8 @@ impl<P: InstallationTokenProvider + Sync> Lister<P> {
         .await
         .map_err(store)?
         .ok_or(Error::NotFound)?;
-        if !usable {
+        // Fail closed before any provider call: no snapshot, or one past the window.
+        if !usable || access.is_none() || age > ACCESS_FRESH_SECS {
             return Err(Error::Forbidden);
         }
         let token = match self
@@ -157,18 +157,14 @@ impl<P: InstallationTokenProvider + Sync> Lister<P> {
         .map_err(store)?;
         let allowed = access.as_deref().unwrap_or_default();
         let more = count == PER_PAGE;
-        // An old snapshot may no longer match the user's access: withhold private names.
-        let stale = access.is_none() || age > STALE_AFTER_SECS;
         Ok(Page {
             repositories: reply
                 .repositories
                 .into_iter()
                 .filter(|r| allowed.contains(&r.id) && !denied.contains(&r.id))
-                .filter(|r| !(stale && r.private))
                 .collect(),
             next_page: (more && page < MAX_PAGE).then_some(page + 1),
-            complete: !more && !stale,
-            stale,
+            complete: !more,
         })
     }
 }

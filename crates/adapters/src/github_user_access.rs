@@ -123,7 +123,7 @@ impl Verifier {
             "SELECT g.github_user_id, i.installation_id, i.app_id
              FROM github_integrations g JOIN github_installations i ON i.id = g.installation_id
              JOIN github_identities u ON u.user_id = g.user_id AND u.github_user_id = g.github_user_id
-             WHERE g.id = $1 AND g.user_id = $2 AND g.status = 'pending'
+             WHERE g.id = $1 AND g.user_id = $2 AND g.status IN ('pending', 'active')
                AND i.status = 'active' AND i.contents_read AND i.metadata_read
                AND NOT EXISTS (SELECT 1 FROM github_installation_denials d
                  WHERE d.app_id = i.app_id AND d.environment = i.environment

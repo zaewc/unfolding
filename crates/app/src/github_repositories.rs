@@ -3,7 +3,8 @@
 //! Session cookie required. 200 `{repositories:[{id,name,private,default_branch}],
 //! next_cursor, complete, stale}`. ApiError: 400 bad ID or cursor, 401 no session,
 //! 404 not this user's Integration (same as unknown), 403 the user's own Integration
-//! is not usable (inactive, suspended, denied, revoked), 503 provider failure
+//! is not usable (inactive, suspended, denied, revoked, or user access checked over
+//! 15 minutes ago: re-authorize), 503 provider failure
 //! (`Retry-After` only for a GitHub rate limit), 500 store failure.
 use std::sync::Arc;
 
@@ -104,7 +105,8 @@ async fn list<P: InstallationTokenProvider + Send + Sync + 'static>(
         repositories: page.repositories,
         next_cursor: page.next_page.map(|p| p.to_string()),
         complete: page.complete,
-        stale: page.stale,
+        // Stale access never reaches a 200 (403 instead); kept for the #314 client shape.
+        stale: false,
     };
     Ok(with_cookies(Json(body).into_response(), vec![]))
 }

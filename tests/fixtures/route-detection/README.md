@@ -33,5 +33,5 @@
 
 ## 검증 상태
 
-- **[추론]** `analysis::syntax::tests::route_fixtures_match_expected`가 네 프레임워크의 `routes`·`ignored`·`unsupported`를 비교한다. PR CI 통과 후 [확인]으로 바꾼다.
+- **[확인]** `analysis::syntax::tests::route_fixtures_match_expected`가 네 프레임워크의 `routes`·`ignored`·`unsupported`를 비교한다 (2026-12-04, [CI](https://github.com/zaewc/unfolding/actions/runs/47309240598))
 - 사례는 최소 형태다. 라우트 그룹 외의 Next.js 규칙(병렬·가로채기 라우트), 미들웨어 체인, 다중 파일 마운트(`app.use(prefix, router)`, `include_router`, `Router::nest`)의 prefix 결합은 후속이다.

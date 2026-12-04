@@ -1039,7 +1039,7 @@ mod tests {
             ]
         );
         let ext: Vec<_> = g.external.iter().map(|x| x.module.as_str()).collect();
-        assert_eq!(ext, vec!["alloc", "serde"]);
+        assert_eq!(ext, vec!["serde", "alloc"]);
         assert_eq!(
             reasons(&g),
             vec![

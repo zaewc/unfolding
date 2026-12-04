@@ -182,6 +182,25 @@ async fn denied_and_incomplete_checks_never_activate_integration(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn active_refresh_ignores_repository_denials_but_not_installation_denials(pool: PgPool) {
+    let link = fixture(&pool).await;
+    let (client, server) = verifier("good").await;
+    client.verify(&pool, link, authorization()).await.unwrap();
+    let deny = "INSERT INTO github_installation_denials VALUES (10, 'development', 20, $1)";
+    sqlx::query(deny)
+        .bind(101_i64)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let access = client.verify(&pool, link, authorization()).await.unwrap();
+    assert_eq!(access.repository_ids, vec![100, 101]); // the listing drops 101
+    sqlx::query(deny).bind(0_i64).execute(&pool).await.unwrap();
+    let refused = client.verify(&pool, link, authorization()).await;
+    assert_eq!(refused.unwrap_err(), Error::Forbidden);
+    server.abort();
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
 async fn denied_installation_is_rejected_before_provider_calls(pool: PgPool) {
     let link = fixture(&pool).await;
     sqlx::query("INSERT INTO github_installation_denials VALUES (10, 'development', 20, 0)")

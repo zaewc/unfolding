@@ -72,7 +72,7 @@ async fn shared_organization_links_require_independent_verification(pool: PgPool
         None
     );
     assert!(
-        verify_integration(&pool, a.user_id, a_id, live())
+        verify_integration(&pool, a.user_id, a_id, live(), &[])
             .await
             .unwrap()
     );
@@ -90,12 +90,12 @@ async fn shared_organization_links_require_independent_verification(pool: PgPool
         None
     );
     assert!(
-        !verify_integration(&pool, a.user_id, b_id, live())
+        !verify_integration(&pool, a.user_id, b_id, live(), &[])
             .await
             .unwrap()
     );
     assert!(
-        verify_integration(&pool, b.user_id, b_id, live())
+        verify_integration(&pool, b.user_id, b_id, live(), &[])
             .await
             .unwrap()
     );
@@ -157,7 +157,7 @@ async fn expired_authorization_never_persists_activation(pool: PgPool) {
     let a_id = record_integration(&pool, &a).await.unwrap();
     let past = SystemTime::now() - Duration::from_secs(1);
     assert!(
-        !verify_integration(&pool, a.user_id, a_id, past)
+        !verify_integration(&pool, a.user_id, a_id, past, &[])
             .await
             .unwrap()
     );
@@ -167,7 +167,7 @@ async fn expired_authorization_never_persists_activation(pool: PgPool) {
     );
     // Still pending, so a live authorization can activate it afterwards.
     assert!(
-        verify_integration(&pool, a.user_id, a_id, live())
+        verify_integration(&pool, a.user_id, a_id, live(), &[])
             .await
             .unwrap()
     );
@@ -188,7 +188,7 @@ async fn denied_installation_never_activates_integration(pool: PgPool) {
         .await
         .unwrap();
     assert!(
-        !verify_integration(&pool, a.user_id, a_id, live())
+        !verify_integration(&pool, a.user_id, a_id, live(), &[])
             .await
             .unwrap()
     );
@@ -197,7 +197,7 @@ async fn denied_installation_never_activates_integration(pool: PgPool) {
         .await
         .unwrap();
     assert!(
-        verify_integration(&pool, a.user_id, a_id, live())
+        verify_integration(&pool, a.user_id, a_id, live(), &[])
             .await
             .unwrap()
     );

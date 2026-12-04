@@ -74,7 +74,13 @@ async fn overrides_keep_their_order_within_one_project(pool: PgPool) {
         assert!(append(&pool, owner, first, value).await.unwrap());
     }
     assert_eq!(list(&pool, owner, first).await.unwrap().unwrap(), written);
-    assert!(list(&pool, owner, second).await.unwrap().unwrap().is_empty());
+    assert!(
+        list(&pool, owner, second)
+            .await
+            .unwrap()
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]

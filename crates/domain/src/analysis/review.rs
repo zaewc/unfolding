@@ -44,14 +44,18 @@ pub struct Candidate {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Decision {
-    Rename { name: String },
+    Rename {
+        name: String,
+    },
     Accept,
     Merge {
         #[serde(rename = "intoId")]
         into: String,
     },
     Hide,
-    Wrong { note: String },
+    Wrong {
+        note: String,
+    },
     Restore,
 }
 
@@ -96,9 +100,15 @@ pub enum Status {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Recheck {
     /// 판정 뒤 분석 이름이 바뀌었다. 내 수정은 유지한다.
-    Renamed { seen: String, now: String },
+    Renamed {
+        seen: String,
+        now: String,
+    },
     /// 이 항목으로 병합한 후보의 이름이 바뀌었다.
-    MergedRenamed { seen: String, now: String },
+    MergedRenamed {
+        seen: String,
+        now: String,
+    },
     /// 재분석 뒤 병합 대상을 찾지 못했다.
     MergeTargetLost,
     MergeCycle,

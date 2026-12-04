@@ -409,24 +409,35 @@ fn resolve_js(
     let Some(base) = normalize(&join(dir(from), spec)) else {
         return Resolved::Skip(UnsupportedReason::UnresolvedRelative);
     };
-    let mut candidates = vec![base.clone()];
+    // ESM TypeScript는 `./x.js`로 `x.ts`(또는 선언 파일)를 가리킨다.
+    let esm: [(&str, &[&str]); 4] = [
+        (".js", &[".ts", ".tsx", ".d.ts"]),
+        (".jsx", &[".tsx", ".d.ts"]),
+        (".mjs", &[".mts", ".d.mts"]),
+        (".cjs", &[".cts", ".d.cts"]),
+    ];
+    let substituted: Vec<String> = esm
+        .iter()
+        .filter_map(|(js, ts)| base.strip_suffix(js).map(|stem| (stem, *ts)))
+        .flat_map(|(stem, ts)| ts.iter().map(move |e| format!("{stem}{e}")))
+        .collect();
+    let from_ts = [".ts", ".tsx", ".mts", ".cts"]
+        .iter()
+        .any(|e| from.ends_with(e));
+    let mut candidates = Vec::new();
+    // TypeScript 파일에서는 치환한 TS 후보가 같은 이름의 JS 파일보다 먼저다.
+    if from_ts {
+        candidates.extend(substituted.iter().cloned());
+    }
+    candidates.push(base.clone());
     candidates.extend(JS_EXTS.iter().map(|e| format!("{base}{e}")));
     candidates.extend(
         JS_EXTS
             .iter()
             .map(|e| format!("{}{e}", join(&base, "index"))),
     );
-    // ESM TypeScript는 `./x.js`로 `x.ts`를 가리킨다.
-    let esm: [(&str, &[&str]); 4] = [
-        (".js", &[".ts", ".tsx"]),
-        (".jsx", &[".tsx"]),
-        (".mjs", &[".mts"]),
-        (".cjs", &[".cts"]),
-    ];
-    for (js, ts) in esm {
-        if let Some(stem) = base.strip_suffix(js) {
-            candidates.extend(ts.iter().map(|e| format!("{stem}{e}")));
-        }
+    if !from_ts {
+        candidates.extend(substituted);
     }
     match candidates.iter().find_map(|c| idx.file(c)) {
         Some(to) => Resolved::Local(to, kind, symbols.to_vec()),
@@ -446,12 +457,27 @@ fn js_package(spec: &str) -> String {
 
 // ---- Python ----
 
-/// `base` 디렉터리 아래 점 경로 모듈 파일.
+fn is_init(path: &str) -> bool {
+    path == "__init__.py" || path.ends_with("/__init__.py")
+}
+
+/// `base` 디렉터리 아래 점 경로 모듈 파일. Python 탐색 순서를 따른다:
+/// 중간 이름은 패키지여야 하고(같은 이름 `.py` 모듈이 있으면 그 아래로 내려갈 수 없다),
+/// 마지막 이름은 일반 패키지(`__init__.py`)를 `.py`보다 먼저 본다.
 fn py_module_file(base: &str, dotted: &[&str], idx: &PathIndex) -> Option<String> {
-    let rel = dotted.join("/");
-    let p = join(base, &rel);
-    idx.file(&format!("{p}.py"))
-        .or_else(|| idx.file(&format!("{p}/__init__.py")))
+    let (last, parents) = dotted.split_last()?;
+    let mut d = base.to_owned();
+    for seg in parents {
+        d = join(&d, seg);
+        let regular = idx.files.contains(format!("{d}/__init__.py").as_str());
+        let module = idx.files.contains(format!("{d}.py").as_str());
+        if !regular && (module || !idx.dirs.contains(&d)) {
+            return None;
+        }
+    }
+    let p = join(&d, last);
+    idx.file(&format!("{p}/__init__.py"))
+        .or_else(|| idx.file(&format!("{p}.py")))
 }
 
 /// 최상위 이름이 이 루트에서 패키지·모듈로 존재하는지 (네임스페이스 패키지 포함).
@@ -469,17 +495,29 @@ fn py_roots(from: &str) -> Vec<&str> {
     roots
 }
 
+/// 최상위 이름을 가진 루트들. 네임스페이스 패키지는 여러 루트에 나뉠 수 있으므로
+/// 모듈을 찾은 첫 루트를 쓴다. `Err(true)`는 로컬 패키지지만 모듈이 없음, `Err(false)`는 외부.
+fn py_find_root<'r>(from: &'r str, dotted: &[&str], idx: &PathIndex) -> Result<&'r str, bool> {
+    let roots: Vec<&str> = py_roots(from)
+        .into_iter()
+        .filter(|r| py_root_has(r, dotted[0], idx))
+        .collect();
+    roots
+        .iter()
+        .copied()
+        .find(|r| py_module_file(r, dotted, idx).is_some())
+        .ok_or(!roots.is_empty())
+}
+
 fn resolve_py_import(from: &str, module: &str, idx: &PathIndex) -> Resolved {
     let dotted: Vec<&str> = module.split('.').collect();
-    let Some(root) = py_roots(from)
-        .into_iter()
-        .find(|r| py_root_has(r, dotted[0], idx))
-    else {
-        return Resolved::External(dotted[0].to_owned());
-    };
-    match py_module_file(root, &dotted, idx) {
-        Some(to) => Resolved::Local(to, EdgeKind::Module, Vec::new()),
-        None => Resolved::Skip(UnsupportedReason::UnresolvedModule),
+    match py_find_root(from, &dotted, idx) {
+        Ok(root) => match py_module_file(root, &dotted, idx) {
+            Some(to) => Resolved::Local(to, EdgeKind::Module, Vec::new()),
+            None => Resolved::Skip(UnsupportedReason::UnresolvedModule),
+        },
+        Err(true) => Resolved::Skip(UnsupportedReason::UnresolvedModule),
+        Err(false) => Resolved::External(dotted[0].to_owned()),
     }
 }
 
@@ -496,19 +534,18 @@ fn resolve_py_from(
     }
     // 모듈이 들어 있는 패키지 디렉터리.
     let pkg_dir = if level == 0 {
-        let Some(root) = py_roots(from)
-            .into_iter()
-            .find(|r| py_root_has(r, dotted[0], idx))
-        else {
-            return vec![Resolved::External(dotted[0].to_owned())];
-        };
-        root.to_owned()
+        match py_find_root(from, &dotted, idx) {
+            Ok(root) => root.to_owned(),
+            Err(true) => return vec![Resolved::Skip(UnsupportedReason::UnresolvedModule)],
+            Err(false) => return vec![Resolved::External(dotted[0].to_owned())],
+        }
     } else {
         let mut d = Some(dir(from).to_owned());
         for _ in 1..level {
             d = d.and_then(|d| (!d.is_empty()).then(|| dir(&d).to_owned()));
         }
-        match d {
+        // 저장소 루트는 패키지가 아니다. 최상위 패키지를 넘는 상대 import는 해석하지 않는다.
+        match d.filter(|d| !d.is_empty()) {
             Some(d) => d,
             None => return vec![Resolved::Skip(UnsupportedReason::UnresolvedRelative)],
         }
@@ -526,7 +563,7 @@ fn resolve_py_from(
     };
     // 이름이 서브모듈이면 모듈 간선, 아니면 대상 모듈의 심볼이다.
     let sub_base = match &target {
-        Some(t) if !t.ends_with("__init__.py") => None,
+        Some(t) if !is_init(t) => None,
         _ => Some(join(&pkg_dir, &dotted.join("/"))),
     };
     let mut out = Vec::new();
@@ -563,7 +600,9 @@ fn is_crate_root(path: &str) -> bool {
         || (parent == "bin" && grand == "src" && last.ends_with(".rs"))
         || (grand == "bin" && n >= 4 && segs[n - 4] == "src" && last == "main.rs")
         || (matches!(parent, "tests" | "examples" | "benches") && last.ends_with(".rs"))
-        || last == "build.rs"
+        || (matches!(grand, "tests" | "examples" | "benches") && last == "main.rs")
+        // build script는 패키지 루트에 있다. `src/` 아래 `build.rs`는 일반 모듈이다.
+        || (last == "build.rs" && !segs.contains(&"src"))
 }
 
 /// 이 파일 안 `mod x;`가 찾는 디렉터리.
@@ -1045,6 +1084,101 @@ mod tests {
             vec![
                 (2, UnsupportedReason::ModuleFileMissing),
                 (1, UnsupportedReason::ModuleNotInTree),
+            ]
+        );
+    }
+
+    #[test]
+    fn resolution_follows_language_lookup_order() {
+        let files = [
+            file(
+                "web/app.ts",
+                Language::TypeScript,
+                vec![(1, js("./util.js", JsForm::Static, &[]))],
+            ),
+            file(
+                "web/legacy.js",
+                Language::JavaScript,
+                vec![(1, js("./util.js", JsForm::Static, &[]))],
+            ),
+            file(
+                "app.py",
+                Language::Python,
+                vec![
+                    (
+                        1,
+                        ImportSpec::PyImport {
+                            module: "pkg".into(),
+                        },
+                    ),
+                    (
+                        2,
+                        ImportSpec::PyImport {
+                            module: "pkg.sub.leaf".into(),
+                        },
+                    ),
+                    (
+                        3,
+                        ImportSpec::PyImport {
+                            module: "ns.worker".into(),
+                        },
+                    ),
+                    (
+                        4,
+                        ImportSpec::PyFrom {
+                            level: 1,
+                            module: None,
+                            names: vec!["x".into()],
+                        },
+                    ),
+                ],
+            ),
+            file(
+                "tests/smoke/main.rs",
+                Language::Rust,
+                vec![(
+                    1,
+                    ImportSpec::RustMod {
+                        name: "support".into(),
+                    },
+                )],
+            ),
+        ];
+        let inventory = [
+            "web/util.ts",
+            "web/util.js",
+            "pkg.py",
+            "pkg/__init__.py",
+            "pkg/sub.py",
+            "pkg/sub/leaf.py",
+            "ns/other.py",
+            "src/ns/worker.py",
+            "x.py",
+            "tests/smoke/support.rs",
+        ];
+        let g = build_graph(&files, &inventory);
+        let got: Vec<_> = g.edges.iter().map(edge).collect();
+        assert_eq!(
+            got,
+            vec![
+                e("app.py", 1, "pkg/__init__.py", EdgeKind::Module, &[]),
+                e("app.py", 3, "src/ns/worker.py", EdgeKind::Module, &[]),
+                e(
+                    "tests/smoke/main.rs",
+                    1,
+                    "tests/smoke/support.rs",
+                    EdgeKind::Module,
+                    &[]
+                ),
+                e("web/app.ts", 1, "web/util.ts", EdgeKind::Static, &[]),
+                e("web/legacy.js", 1, "web/util.js", EdgeKind::Static, &[]),
+            ]
+        );
+        assert_eq!(
+            reasons(&g),
+            vec![
+                (2, UnsupportedReason::UnresolvedModule),
+                (4, UnsupportedReason::UnresolvedRelative),
             ]
         );
     }

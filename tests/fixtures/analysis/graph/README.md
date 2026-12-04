@@ -29,6 +29,6 @@
 
 ## 검증 상태
 
-- **[확인]** `analysis::syntax::tests::fixture_graphs_match_expected`가 세 프로젝트의 `edges`·`external`·`symbols`를 비교하고 `unsupported`가 비어 있는지 확인한다. 기대값에 `reverse_index`가 있는 TS 프로젝트는 키 집합과 각 목록도 비교한다 (2026-12-04, [CI](https://github.com/zaewc/unfolding/actions/runs/47308052007)). 배열 순서는 계약이 아니다.
+- **[확인]** `analysis::syntax::tests::fixture_graphs_match_expected`가 세 프로젝트의 `edges`·`external`·`symbols`를 비교하고 `unsupported`가 비어 있는지 확인한다. 기대값에 `reverse_index`가 있는 TS 프로젝트는 키 집합과 각 목록도 비교한다 (2026-12-04, [CI](https://github.com/zaewc/unfolding/actions/runs/47348487453)). 배열 순서는 계약이 아니다.
 - v1은 TS/JS, Python, Rust 최소 형태만 다룬다. 실제 빌드 설정(tsconfig paths, Cargo workspace, Python 패키지 구조)은 후속 사례로 추가한다.
 - tree-sitter 의존성은 #114 합의(2026-12-04)에 따라 adapters에만 둔다. fixture 자체는 파서와 무관한 기대값이다.

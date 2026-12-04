@@ -123,11 +123,14 @@ impl Verifier {
             "SELECT g.github_user_id, i.installation_id, i.app_id
              FROM github_integrations g JOIN github_installations i ON i.id = g.installation_id
              JOIN github_identities u ON u.user_id = g.user_id AND u.github_user_id = g.github_user_id
-             WHERE g.id = $1 AND g.user_id = $2 AND g.status = 'pending'
+             WHERE g.id = $1 AND g.user_id = $2 AND g.status IN ('pending', 'active')
                AND i.status = 'active' AND i.contents_read AND i.metadata_read
                AND NOT EXISTS (SELECT 1 FROM github_installation_denials d
                  WHERE d.app_id = i.app_id AND d.environment = i.environment
-                   AND d.installation_id = i.installation_id)",
+                   AND d.installation_id = i.installation_id
+                   -- Pending: any denial blocks. Active refresh: only a whole-installation
+                   -- denial; listings still drop denied repositories (#284).
+                   AND (g.status = 'pending' OR d.repository_id = 0))",
         ).bind(integration_id).bind(user_id).fetch_optional(pool).await
             .map_err(|_| Error::Store)?.ok_or(Error::Forbidden)?;
         let who: Identity = self.get("/user", &auth).await?;
@@ -176,6 +179,8 @@ impl Verifier {
                 return Err(Error::ProviderUnavailable);
             }
         }
+        repository_ids.sort_unstable();
+        repository_ids.dedup();
         if SystemTime::now() >= auth.expires_at {
             return Err(Error::Unauthorized);
         }
@@ -184,6 +189,7 @@ impl Verifier {
             user_id,
             integration_id,
             auth.expires_at,
+            &repository_ids,
         )
         .await
         .map_err(|_| Error::Store)?
@@ -191,8 +197,6 @@ impl Verifier {
             // Not distinguishable here: lost authorization race or link no longer pending.
             return Err(Error::Forbidden);
         }
-        repository_ids.sort_unstable();
-        repository_ids.dedup();
         Ok(VerifiedAccess {
             repository_ids,
             verified_at: SystemTime::now(),

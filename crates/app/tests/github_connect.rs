@@ -414,6 +414,21 @@ async fn reauthorize_binds_only_verified_installations_of_the_signed_in_user(poo
         assert!(!location.contains("user-token") && !location.contains("good"));
     }
     assert_eq!(active_links(&pool).await, 2);
+    // Connecting an active link again re-verifies it, refreshing the #284 access snapshot.
+    sqlx::query("UPDATE github_integrations SET verified_at = now() - interval '1 hour'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let state = reauthorize_state(&app, &cookie, 20).await;
+    let (_, location) = call(&app, "GET", &back(&state, "good"), Some(&cookie), None).await;
+    assert!(location.starts_with(&result("connected")));
+    let fresh: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM github_integrations WHERE verified_at > now() - interval '1 minute'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!((fresh, active_links(&pool).await), (1, 2));
 }
 
 fn uuid_suffix() -> String {

@@ -14,6 +14,8 @@ const INSERT: &str =
 const LIST: &str = "SELECT target, seen_name, decision FROM review_overrides
      WHERE project_id = $1 ORDER BY id";
 
+type Row = (String, String, Json<Decision>);
+
 /// 기록을 하나 더한다. 접근할 수 없는 프로젝트면 `false`이고 아무것도 쓰지 않는다.
 pub async fn append(
     pool: &PgPool,
@@ -44,7 +46,7 @@ pub async fn list(
     if read_project(pool, user_id, project_id).await?.is_none() {
         return Ok(None);
     }
-    let rows: Vec<(String, String, Json<Decision>)> = sqlx::query_as(LIST)
+    let rows: Vec<Row> = sqlx::query_as(LIST)
         .bind(project_id)
         .fetch_all(pool)
         .await?;

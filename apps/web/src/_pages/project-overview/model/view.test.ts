@@ -1,0 +1,37 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { atlasColumns, pathProgress, type AtlasNode, type ProjectOverviewView } from "./view.ts";
+
+const node = (id: string, kind: AtlasNode["kind"]): AtlasNode => ({ id, kind, name: id, summary: "", evidence: "direct", references: 1 });
+const view: ProjectOverviewView = {
+  project: { id: "p", name: "p", branch: "main", snapshotId: "s", targetSha: "0000000" },
+  coverage: "complete",
+  nodes: [node("f-b", "feature"), node("f-a", "feature"), node("t", "technology"), node("m", "module")],
+  edges: [{ from: "f-a", to: "t", relation: "uses", verified: true }, { from: "t", to: "m", relation: "learns", verified: false }],
+  paths: [],
+  completed: [],
+};
+const ids = (c: ReturnType<typeof atlasColumns>) => [...c.columns.feature, ...c.columns.technology, ...c.columns.module].map((n) => n.id);
+
+test("selection appends its 1-hop without moving scope nodes", () => {
+  assert.deepEqual(ids(atlasColumns(view, null, null)), ["f-a", "f-b"]);
+  const picked = atlasColumns(view, null, "f-a");
+  assert.deepEqual(picked.columns.feature.map((n) => n.id), ["f-a", "f-b"]);
+  assert.deepEqual(picked.columns.technology.map((n) => n.id), ["t"]);
+  assert.equal(picked.edges.length, 1);
+});
+
+test("focus scopes to the node and its neighbors; an unknown focus falls back to all features", () => {
+  assert.deepEqual(ids(atlasColumns(view, "t", null)), ["f-a", "t", "m"]);
+  assert.deepEqual(ids(atlasColumns(view, "missing", null)), ["f-a", "f-b"]);
+});
+
+test("path progress matches progress.rs: next waits for prerequisites", () => {
+  const modules = [
+    { concept: "a", role: "evidenced" as const, prerequisites: [] },
+    { concept: "b", role: "prerequisite" as const, prerequisites: ["a"] },
+  ];
+  assert.deepEqual(pathProgress(modules, new Set()), { completed: 0, total: 2, next: "a" });
+  assert.deepEqual(pathProgress(modules, new Set(["a"])), { completed: 1, total: 2, next: "b" });
+  assert.deepEqual(pathProgress(modules, new Set(["a", "b"])), { completed: 2, total: 2, next: null });
+});

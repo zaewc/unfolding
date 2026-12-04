@@ -1,0 +1,86 @@
+// [제안] Project Overview view model, pending the HTTP contract. Shapes follow
+// crates/domain learning/path.rs, learning/progress.rs and analysis/review.rs.
+import type { EvidenceLevel } from "@/entities/analysis-review";
+
+export type NodeKind = "feature" | "technology" | "module";
+export type ModuleRole = "evidenced" | "prerequisite" | "owned";
+
+export interface AtlasNode {
+  /** Module nodes use the path concept key, so map, paths and progress share one identity. */
+  readonly id: string;
+  readonly kind: NodeKind;
+  readonly name: string;
+  readonly summary: string;
+  readonly evidence: EvidenceLevel;
+  readonly references: number;
+}
+
+export interface AtlasEdge {
+  readonly from: string;
+  readonly to: string;
+  readonly relation: "uses" | "learns" | "prerequisite";
+  readonly verified: boolean;
+}
+
+export interface PathModule {
+  readonly concept: string;
+  readonly role: ModuleRole;
+  readonly prerequisites: readonly string[];
+}
+
+export interface LearningPath {
+  readonly kind: "feature" | "technology";
+  /** Feature ID or technology key; also an Atlas node ID. */
+  readonly subject: string;
+  readonly modules: readonly PathModule[];
+}
+
+export interface ProjectOverviewView {
+  readonly project: { readonly id: string; readonly name: string; readonly branch: string; readonly snapshotId: string; readonly targetSha: string };
+  readonly coverage: "complete" | "partial" | "stale";
+  readonly nodes: readonly AtlasNode[];
+  readonly edges: readonly AtlasEdge[];
+  readonly paths: readonly LearningPath[];
+  /** Completed concept keys for this project only (progress.rs). */
+  readonly completed: readonly string[];
+}
+
+// [확인] #240 owner comment (checked 2026-12-01), knowledge-atlas.md: provisional caps: 40 visible nodes, 80 edges before explicit expansion.
+export const CAP = { nodes: 40, edges: 80 };
+export const KINDS: readonly NodeKind[] = ["feature", "technology", "module"];
+// [확인] #240 owner comment (checked 2026-12-01), D5: module nodes read "모듈", never "개념".
+export const KIND_LABEL: Record<NodeKind, string> = { feature: "기능", technology: "기술", module: "모듈" };
+
+const neighbors = (view: ProjectOverviewView, id: string) =>
+  view.edges.flatMap((e) => (e.from === id ? [e.to] : e.to === id ? [e.from] : []));
+
+/**
+ * Visible nodes per column. The scope (focus + 1-hop, or every feature) comes first and the
+ * selection's 1-hop is appended after it, so selecting never moves a scope node.
+ */
+export function atlasColumns(view: ProjectOverviewView, focus: string | null, sel: string | null) {
+  const byName = (a: AtlasNode, b: AtlasNode) => a.name.localeCompare(b.name, "ko", { numeric: true }) || a.id.localeCompare(b.id);
+  const known = new Map(view.nodes.map((n) => [n.id, n]));
+  const pick = (ids: string[]) => ids.flatMap((id) => known.get(id) ?? []).sort(byName);
+  const scope = focus && known.has(focus) ? [known.get(focus), ...pick(neighbors(view, focus))] : view.nodes.filter((n) => n.kind === "feature").sort(byName);
+  const near = sel && sel !== focus ? [known.get(sel), ...pick(neighbors(view, sel))] : [];
+  const seen = new Set<string>();
+  const columns: Record<NodeKind, AtlasNode[]> = { feature: [], technology: [], module: [] };
+  for (const n of [...scope, ...near]) {
+    if (n && !seen.has(n.id) && seen.size < CAP.nodes) {
+      seen.add(n.id);
+      columns[n.kind].push(n);
+    }
+  }
+  const edges = view.edges.filter((e) => seen.has(e.from) && seen.has(e.to) && [focus, sel].some((id) => id && (e.from === id || e.to === id))).slice(0, CAP.edges);
+  return { columns, edges, count: seen.size };
+}
+
+/** progress.rs path_progress: completed modules and the first one whose prerequisites are done. */
+export function pathProgress(modules: readonly PathModule[], completed: ReadonlySet<string>) {
+  return {
+    completed: modules.filter((m) => completed.has(m.concept)).length,
+    total: modules.length,
+    next: modules.find((m) => !completed.has(m.concept) && m.prerequisites.every((p) => completed.has(p)))?.concept ?? null,
+  };
+}

@@ -58,7 +58,12 @@ graph hash·prompt/model 버전을 포함한다. 결과 캐시 hit와 공급자 
 **[확인]** 2026-12-04 #43 [기능 근거 검증 코드](../../crates/domain/src/analysis/interpretation/feature.rs):
 모델에 보낸 발췌에 없는 경로·줄 범위·식별자 참조를 버리고, 근거가 남지 않은 후보를 제거한다.
 문서·manifest만 가리키면 근거 부족, 그 밖은 부분이며 직접은 아직 주지 않는다. 식별자는 문자열 포함으로만 확인한다.
-Feature Mapper 호출·#37/#38 추출 결과·분석 job 연결은 아직 없다.
+
+**[확인]** 2026-12-04 #43 [Feature Mapper](../../crates/domain/src/analysis/interpretation/mapper.rs):
+마스킹된 소스를 줄 번호와 함께 한 번 보내 기능 후보와 흐름 단계를 받는다. 입력 한도에 들지 않은 파일은 범위 밖으로
+돌려주고 #42 요약만 참고용으로 붙인다. 근거가 없는 흐름 단계는 빈 자리로 남기며, 단계 사이의 호출 관계는 확인하지 않는다.
+존재하지 않는 참조 제거는 합성 골든 사례를 손으로 쓴 응답으로 [CI 테스트](../../crates/domain/tests/analysis_mapper.rs)가 확인한다.
+#37/#38 추출 결과·기술 연결·정체성 match·분석 job 연결과 실제 모델의 골든셋 3종 측정은 아직 없다.
 
 ## 증분 처리
 

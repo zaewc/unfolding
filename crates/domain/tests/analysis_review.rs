@@ -156,3 +156,35 @@ fn writes_are_validated_like_the_web_model() {
     );
     assert_eq!(check(&[], "f-signin", merge("f-login")), Ok(()));
 }
+
+#[test]
+fn merged_sources_keep_the_order_they_were_merged_in() {
+    let mut candidates = snapshot();
+    candidates.push(candidate(
+        "f-auth",
+        CandidateKind::Feature,
+        "Auth",
+        EvidenceLevel::Direct,
+    ));
+    let overrides = vec![
+        decide("f-signin", "Sign in", merge("f-login")),
+        decide("f-auth", "Auth", merge("f-login")),
+    ];
+    let result = apply(&candidates, &overrides);
+    assert_eq!(item(&result, "f-login").merged_from, ["Sign in", "Auth"]);
+}
+
+#[test]
+fn overrides_use_the_web_field_names() {
+    let value = decide("f-signin", "Sign in", merge("f-login"));
+    let json = serde_json::to_value(&value).unwrap();
+    assert_eq!(
+        json,
+        serde_json::json!({
+            "targetId": "f-signin",
+            "seenName": "Sign in",
+            "decision": { "kind": "merge", "intoId": "f-login" },
+        })
+    );
+    assert_eq!(serde_json::from_value::<Override>(json).unwrap(), value);
+}

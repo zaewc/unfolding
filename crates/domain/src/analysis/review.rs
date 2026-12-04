@@ -46,14 +46,20 @@ pub struct Candidate {
 pub enum Decision {
     Rename { name: String },
     Accept,
-    Merge { into: String },
+    Merge {
+        #[serde(rename = "intoId")]
+        into: String,
+    },
     Hide,
     Wrong { note: String },
     Restore,
 }
 
+/// JSON 필드 이름은 웹 모델(`targetId`·`seenName`·`intoId`)과 같다.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Override {
+    #[serde(rename = "targetId")]
     pub target: String,
     /// 판정할 때 본 분석 이름. 재분석에서 이름이 바뀌면 다시 확인을 요청한다.
     pub seen_name: String,
@@ -139,6 +145,8 @@ struct Decisions<'a> {
     latest: HashMap<(&'a str, Track), &'a Override>,
     /// 병합된 후보 → 병합 대상.
     merges: BTreeMap<&'a str, &'a str>,
+    /// 같은 병합을 최신 판정이 처음 기록된 순서로. 웹의 `Map` 순서와 같다.
+    merge_order: Vec<(&'a str, &'a str)>,
     orphaned: Vec<&'a Override>,
     /// 병합 대상을 잃고 아직 새 판정이 없는 후보.
     unresolved: BTreeSet<&'a str>,
@@ -149,6 +157,8 @@ fn decisions<'a>(
     overrides: impl IntoIterator<Item = &'a Override>,
 ) -> Decisions<'a> {
     let mut latest = HashMap::new();
+    // 웹의 `Map`처럼 키가 처음 들어간 순서를 지키고, 지웠다 다시 넣으면 뒤로 보낸다.
+    let mut order = Vec::new();
     let mut orphaned = Vec::new();
     let mut unresolved = BTreeSet::new();
     for o in overrides {
@@ -164,26 +174,31 @@ fn decisions<'a>(
             // orphaned 병합도 앞선 판정을 대체했으므로 되살리지 않는다.
             if target.is_some() {
                 latest.remove(&o.track());
+                order.retain(|key| *key != o.track());
                 unresolved.insert(o.target.as_str());
             }
             continue;
         }
-        latest.insert(o.track(), o);
+        if latest.insert(o.track(), o).is_none() {
+            order.push(o.track());
+        }
         // 병합을 정리하는 것은 새 상태 판정이다. 이름 수정은 아니다.
         if !matches!(o.decision, Decision::Rename { .. }) {
             unresolved.remove(o.target.as_str());
         }
     }
-    let merges = latest
-        .values()
-        .filter_map(|&o| match &o.decision {
+    let merge_order: Vec<(&str, &str)> = order
+        .iter()
+        .map(|key| latest[key])
+        .filter_map(|o| match &o.decision {
             Decision::Merge { into } => Some((o.target.as_str(), into.as_str())),
             _ => None,
         })
         .collect();
     Decisions {
         latest,
-        merges,
+        merges: merge_order.iter().copied().collect(),
+        merge_order,
         orphaned,
         unresolved,
     }
@@ -212,7 +227,7 @@ pub fn apply(candidates: &[Candidate], overrides: &[Override]) -> ReviewResult {
     let d = decisions(&by_id, overrides);
 
     let mut folded: HashMap<&str, (Vec<String>, Vec<Recheck>)> = HashMap::new();
-    for (&id, &into) in &d.merges {
+    for &(id, into) in &d.merge_order {
         let root = resolve(id, &d.merges);
         let merge = d.latest.get(&(id, Track::State));
         let source = by_id.get(id);

@@ -1,7 +1,7 @@
 # 심볼·import 그래프 fixture
 
 > **[제안]** #37 심볼·import 추출과 모듈 그래프의 정확도 기대값(graph-v1)과 합성 프로젝트 3종.
-> 추출기 구현은 아직 없다. 이 fixture는 추출기가 맞춰야 할 기대값이다.
+> 추출기(`crates/adapters/src/analysis/syntax.rs`, tree-sitter)와 해석기(`crates/domain/src/analysis/extraction/graph.rs`)가 이 기대값을 맞춘다.
 > 실제 저장소 코드가 아니라 직접 작성한 최소 파일이다.
 
 ## 프로젝트
@@ -29,6 +29,6 @@
 
 ## 검증 상태
 
-- **[추론]** 이 fixture를 소비하는 테스트는 아직 없다. 추출기 구현과 함께 연결한다.
+- **[확인]** `analysis::syntax::tests::fixture_graphs_match_expected`가 세 프로젝트의 `edges`·`external`·`symbols`·`reverse_index`를 비교하고 `unsupported`가 비어 있는지 확인한다 (2026-12-04, CI). 배열 순서는 계약이 아니다.
 - v1은 TS/JS, Python, Rust 최소 형태만 다룬다. 실제 빌드 설정(tsconfig paths, Cargo workspace, Python 패키지 구조)은 후속 사례로 추가한다.
-- tree-sitter 같은 외부 파서 의존성은 이 fixture에 필요 없다. 구현 PR에서 정당화한다.
+- tree-sitter 의존성은 #114 합의(2026-12-04)에 따라 adapters에만 둔다. fixture 자체는 파서와 무관한 기대값이다.

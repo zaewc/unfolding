@@ -72,7 +72,7 @@ export const RESULT_VIEWS: Record<ConnectionResult, ResultView> = {
   },
   refused: {
     title: "연결 요청이 거부되었습니다",
-    body: "현재 GitHub 계정이 선택한 설치에 접근할 수 없어 연결하지 않았습니다. 연결된 계정과 GitHub 설치 권한을 확인해 주세요.",
+    body: "설치가 철회·중지되었거나 현재 GitHub 계정에서 확인되지 않아 연결하지 않았습니다. GitHub 설치 상태와 연결할 계정을 확인해 주세요.",
     tone: "alert",
     action: null,
   },

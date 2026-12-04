@@ -193,6 +193,7 @@ part B 로컬 QA에서 `unfolding-dev`로 확인한다. setup URL 값 자체는 
 
 **[확인]** 2026-12-03 근거: `crates/app/src/github_connect.rs`,
 `crates/adapters/src/github_integrations.rs`, `crates/adapters/src/github_user_access.rs`,
+`crates/adapters/migrations/20261203130000_create_github_integration_verification_attempts.sql`,
 `crates/app/tests/github_connect.rs`(합성 provider·SQLx 테스트 추가).
 `GET /integrations/github/reauthorize`는 사용자 세션에 묶인 reauthorize state를 먼저 소비한다.
 유효한 state에 callback code와 installation hint가 함께 있어도 해당 app/environment의 설치 webhook 관찰이 없으면
@@ -202,10 +203,13 @@ part B 로컬 QA에서 `unfolding-dev`로 확인한다. setup URL 값 자체는 
 denial이 있거나 사용 불가 상태면 연결하지 않는다. 짧은 사용자 OAuth token은 메모리에서만 사용해
 현재 GitHub 사용자, 앱 설치·정지 여부 및 사용자에게 보이는 저장소 목록을 #281 Verifier로 확인한다.
 GitHub identity가 서비스 사용자와 일치하고 검증이 성공한 뒤에만 Installation과 Integration을 활성화한다.
-검증에 실패하면 pending Integration을 삭제하고 활성 링크는 변경하지 않는다.
+관찰 투영은 scoped installation별 트랜잭션 advisory lock으로 직렬화하며, 메타데이터 변경은 이전 활성 상태를 무효화한다.
+설치와 Integration 활성화는 한 트랜잭션에서 커밋한다. 검증 시도별 10분 marker가 동시 callback을 추적해,
+모든 유효 시도가 실패한 경우에만 공유되지 않는 pending Integration을 정리하고 활성 링크는 삭제하지 않는다.
 저장소 숫자 ID 목록은 callback 응답에 쓰지 않고 token은 저장하지 않는다.
 결과는 성공 시 `connected&integration=<uuid>`, 설치 관찰 대기는 `pending`, 사용자의 거부는
-`cancelled`, 사용자/설치 불일치는 `refused`, 잘못된 state·code는 `invalid`, 저장소/provider 오류는
+`cancelled`, denial·suspended/disconnected 설치 또는 사용자/설치 불일치는 `refused`,
+잘못된 state·code는 `invalid`, 저장소/provider 오류는
 `app-unavailable`로 고정 redirect한다. query 값은 로그에 남기지 않는다.
 
 만료·소비된 state 행 정리는 아직 없다(행이 작고 사용자 삭제 시 cascade). GitHub 개발 App을 사용한

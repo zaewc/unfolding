@@ -120,8 +120,8 @@ impl Verifier {
         if user_id.is_nil() || integration_id.is_nil() {
             return Err(Error::InvalidRequest);
         }
-        let (installation_row, github_id, installation_id, app_id): (Uuid, i64, i64, i64) = sqlx::query_as(
-            "SELECT i.id, g.github_user_id, i.installation_id, i.app_id
+        let (github_id, installation_id, app_id): (i64, i64, i64) = sqlx::query_as(
+            "SELECT g.github_user_id, i.installation_id, i.app_id
              FROM github_integrations g JOIN github_installations i ON i.id = g.installation_id
              JOIN github_identities u ON u.user_id = g.user_id AND u.github_user_id = g.github_user_id
              WHERE g.id = $1 AND g.user_id = $2 AND g.status IN ('pending', 'active')
@@ -180,22 +180,11 @@ impl Verifier {
         if SystemTime::now() >= auth.expires_at {
             return Err(Error::Unauthorized);
         }
-        if !super::github_integrations::verify_installation(pool, installation_row)
+        if !super::github_integrations::verify_link(pool, user_id, integration_id, auth.expires_at)
             .await
             .map_err(|_| Error::Store)?
         {
-            return Err(Error::Forbidden);
-        }
-        if !super::github_integrations::verify_integration(
-            pool,
-            user_id,
-            integration_id,
-            auth.expires_at,
-        )
-        .await
-        .map_err(|_| Error::Store)?
-        {
-            // Not distinguishable here: lost authorization race or link no longer pending.
+            // Not distinguishable here: lost authorization race or link no longer eligible.
             return Err(Error::Forbidden);
         }
         repository_ids.sort_unstable();

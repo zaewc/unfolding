@@ -28,13 +28,24 @@ pub async fn record_installation(
     .await
 }
 
+pub enum ObservedInstallation {
+    Missing,
+    Ineligible,
+    Ready(Uuid),
+}
+
 /// Materializes the latest trusted webhook observation for a scoped installation.
-/// Missing observations and denied installations stay unbound.
+/// A transaction-scoped lock serializes the read and projection for this external ID.
 pub async fn record_observed_installation(
     pool: &PgPool,
     scope: (i64, &str),
     installation_id: i64,
-) -> Result<Option<Uuid>, sqlx::Error> {
+) -> Result<ObservedInstallation, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("{}:{}:{installation_id}", scope.0, scope.1))
+        .execute(&mut *tx)
+        .await?;
     let observation: Option<(i64, String, String, bool, bool)> = sqlx::query_as(
         "SELECT (e.observation->>'account_id')::bigint,
                 e.observation->>'account_type',
@@ -45,34 +56,45 @@ pub async fn record_observed_installation(
          JOIN development_events d
            ON d.provider = e.provider AND d.delivery_id = e.delivery_id
          WHERE e.app_id = $1 AND e.environment = $2 AND e.installation_id = $3
-           AND NOT EXISTS (
-             SELECT 1 FROM github_installation_denials x
-             WHERE x.app_id = e.app_id AND x.environment = e.environment
-               AND x.installation_id = e.installation_id
-           )
          ORDER BY d.received_at DESC, d.delivery_id DESC
          LIMIT 1",
     )
     .bind(scope.0)
     .bind(scope.1)
     .bind(installation_id)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *tx)
     .await?;
     let Some((account_id, account_type, repository_selection, contents_read, metadata_read)) =
         observation
     else {
-        return Ok(None);
+        tx.commit().await?;
+        return Ok(ObservedInstallation::Missing);
     };
+    let denied: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM github_installation_denials
+         WHERE app_id = $1 AND environment = $2 AND installation_id = $3)",
+    )
+    .bind(scope.0)
+    .bind(scope.1)
+    .bind(installation_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if denied {
+        tx.commit().await?;
+        return Ok(ObservedInstallation::Ineligible);
+    }
     if account_id <= 0 {
-        return Ok(None);
+        tx.commit().await?;
+        return Ok(ObservedInstallation::Ineligible);
     }
     let (Some(account_type), Some(repository_selection)) = (
         matches!(account_type.as_str(), "User" | "Organization").then_some(account_type),
         matches!(repository_selection.as_str(), "all" | "selected").then_some(repository_selection),
     ) else {
-        return Ok(None);
+        tx.commit().await?;
+        return Ok(ObservedInstallation::Ineligible);
     };
-    sqlx::query_scalar(
+    let id: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO github_installations
          (app_id, environment, installation_id, account_id, account_type,
           repository_selection, contents_read, metadata_read)
@@ -110,8 +132,13 @@ pub async fn record_observed_installation(
     .bind(repository_selection)
     .bind(contents_read)
     .bind(metadata_read)
-    .fetch_optional(pool)
-    .await
+    .fetch_optional(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(id.map_or(
+        ObservedInstallation::Ineligible,
+        ObservedInstallation::Ready,
+    ))
 }
 
 pub struct UserIntegration {
@@ -137,11 +164,17 @@ pub async fn record_integration(
 }
 
 /// Reuses a pending or active link only for the already-linked GitHub identity.
+pub struct VerificationAttempt {
+    pub integration_id: Uuid,
+    pub attempt_id: Uuid,
+}
+
 pub async fn record_or_get_integration(
     pool: &PgPool,
     link: &UserIntegration,
-) -> Result<Option<Uuid>, sqlx::Error> {
-    sqlx::query_scalar(
+) -> Result<Option<VerificationAttempt>, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let integration_id: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO github_integrations (user_id, installation_id, github_user_id)
          SELECT $1, $2, $3
          WHERE EXISTS (
@@ -157,24 +190,79 @@ pub async fn record_or_get_integration(
     .bind(link.user_id)
     .bind(link.installation_id)
     .bind(link.github_user_id)
-    .fetch_optional(pool)
-    .await
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(integration_id) = integration_id else {
+        tx.commit().await?;
+        return Ok(None);
+    };
+    sqlx::query(
+        "DELETE FROM github_integration_verification_attempts
+         WHERE integration_id = $1 AND expires_at <= clock_timestamp()",
+    )
+    .bind(integration_id)
+    .execute(&mut *tx)
+    .await?;
+    let attempt_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO github_integration_verification_attempts (integration_id)
+         VALUES ($1) RETURNING id",
+    )
+    .bind(integration_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Some(VerificationAttempt {
+        integration_id,
+        attempt_id,
+    }))
 }
 
-/// Removes a failed callback's unverified link without touching active links.
-pub async fn discard_pending_integration(
+/// Releases this callback's claim and deletes an unshared failed pending link.
+pub async fn finish_verification_attempt(
     pool: &PgPool,
     user_id: Uuid,
-    id: Uuid,
+    attempt: &VerificationAttempt,
+    succeeded: bool,
 ) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
     sqlx::query(
-        "DELETE FROM github_integrations
-         WHERE id = $1 AND user_id = $2 AND status = 'pending'",
+        "DELETE FROM github_integration_verification_attempts
+         WHERE integration_id = $1 AND expires_at <= clock_timestamp()",
     )
-    .bind(id)
-    .bind(user_id)
-    .execute(pool)
+    .bind(attempt.integration_id)
+    .execute(&mut *tx)
     .await?;
+    sqlx::query(
+        "DELETE FROM github_integration_verification_attempts
+         WHERE id = $1 AND integration_id = $2",
+    )
+    .bind(attempt.attempt_id)
+    .bind(attempt.integration_id)
+    .execute(&mut *tx)
+    .await?;
+    let status: Option<String> = sqlx::query_scalar(
+        "SELECT status FROM github_integrations
+         WHERE id = $1 AND user_id = $2 FOR UPDATE",
+    )
+    .bind(attempt.integration_id)
+    .bind(user_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if !succeeded && status.as_deref() == Some("pending") {
+        sqlx::query(
+            "DELETE FROM github_integrations
+             WHERE id = $1 AND user_id = $2 AND status = 'pending'
+               AND NOT EXISTS (
+                 SELECT 1 FROM github_integration_verification_attempts
+                 WHERE integration_id = $1 AND expires_at > clock_timestamp()
+               )",
+        )
+        .bind(attempt.integration_id)
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
     Ok(())
 }
 
@@ -211,7 +299,8 @@ pub async fn verify_integration(
            AND to_timestamp($3) > clock_timestamp()
            AND EXISTS (SELECT 1 FROM github_installations i
                        WHERE i.id = github_integrations.installation_id
-                         AND i.status IN ('pending', 'active')
+                         AND i.status = 'active' AND i.verified_at IS NOT NULL
+                         AND i.contents_read AND i.metadata_read
                          AND NOT EXISTS (SELECT 1 FROM github_installation_denials d
                            WHERE d.app_id = i.app_id AND d.environment = i.environment
                              AND d.installation_id = i.installation_id))",
@@ -222,6 +311,75 @@ pub async fn verify_integration(
     .execute(pool)
     .await?;
     Ok(done.rows_affected() == 1)
+}
+
+/// Atomically activates an installation and its user link after current access checks.
+pub async fn verify_link(
+    pool: &PgPool,
+    user_id: Uuid,
+    integration_id: Uuid,
+    authorization_expires_at: SystemTime,
+) -> Result<bool, sqlx::Error> {
+    let cutoff = authorization_expires_at
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64());
+    let mut tx = pool.begin().await?;
+    let installation_id: Option<Uuid> = sqlx::query_scalar(
+        "SELECT installation_id FROM github_integrations
+         WHERE id = $1 AND user_id = $2 AND status IN ('pending', 'active')
+         FOR UPDATE",
+    )
+    .bind(integration_id)
+    .bind(user_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(installation_id) = installation_id else {
+        tx.commit().await?;
+        return Ok(false);
+    };
+    let active = sqlx::query(
+        "UPDATE github_installations SET status = 'active', verified_at = now()
+         WHERE id = $1 AND status IN ('pending', 'active')
+           AND contents_read AND metadata_read
+           AND NOT EXISTS (SELECT 1 FROM github_installation_denials d
+             WHERE d.app_id = github_installations.app_id
+               AND d.environment = github_installations.environment
+               AND d.installation_id = github_installations.installation_id)",
+    )
+    .bind(installation_id)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
+        == 1;
+    if !active {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    let linked = sqlx::query(
+        "UPDATE github_integrations SET status = 'active', verified_at = now()
+         WHERE id = $1 AND user_id = $2 AND status IN ('pending', 'active')
+           AND to_timestamp($3) > clock_timestamp()
+           AND EXISTS (SELECT 1 FROM github_installations i
+             WHERE i.id = github_integrations.installation_id
+               AND i.status = 'active' AND i.verified_at IS NOT NULL
+               AND i.contents_read AND i.metadata_read
+               AND NOT EXISTS (SELECT 1 FROM github_installation_denials d
+                 WHERE d.app_id = i.app_id AND d.environment = i.environment
+                   AND d.installation_id = i.installation_id))",
+    )
+    .bind(integration_id)
+    .bind(user_id)
+    .bind(cutoff)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
+        == 1;
+    if !linked {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    tx.commit().await?;
+    Ok(true)
 }
 
 /// Verified installation reference, NOT authorization: callers must still check

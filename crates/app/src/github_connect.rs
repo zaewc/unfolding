@@ -162,11 +162,18 @@ async fn finish_reauthorization(
         .filter(|code| !code.is_empty() && code.len() <= 4096)
         .ok_or("invalid")?;
     let scope = state.installation_scope.ok_or("app-unavailable")?;
-    let installation =
-        github_integrations::record_observed_installation(&state.pool, scope, installation_id)
-            .await
-            .map_err(|_| unavailable("installation"))?
-            .ok_or("pending")?;
+    let installation = match github_integrations::record_observed_installation(
+        &state.pool,
+        scope,
+        installation_id,
+    )
+    .await
+    .map_err(|_| unavailable("installation"))?
+    {
+        github_integrations::ObservedInstallation::Missing => return Err("pending"),
+        github_integrations::ObservedInstallation::Ineligible => return Err("refused"),
+        github_integrations::ObservedInstallation::Ready(id) => id,
+    };
 
     let token =
         github_oauth::exchange_code(&state.http, &state.reauthorize, &state.endpoints, code)
@@ -183,7 +190,7 @@ async fn finish_reauthorization(
             github_oauth::Error::Unexpected(401 | 403) => "invalid",
             _ => "app-unavailable",
         })?;
-    let Some(integration) = github_integrations::record_or_get_integration(
+    let Some(attempt) = github_integrations::record_or_get_integration(
         &state.pool,
         &github_integrations::UserIntegration {
             user_id: active.user_id,
@@ -196,6 +203,7 @@ async fn finish_reauthorization(
     else {
         return Err("refused");
     };
+    let integration = attempt.integration_id;
     let verification = state
         .verifier
         .verify(
@@ -204,11 +212,14 @@ async fn finish_reauthorization(
             Authorization::new(token, SystemTime::now() + Duration::from_secs(300)),
         )
         .await;
-    if verification.is_err() {
-        github_integrations::discard_pending_integration(&state.pool, active.user_id, integration)
-            .await
-            .map_err(|_| unavailable("discard_integration"))?;
-    }
+    github_integrations::finish_verification_attempt(
+        &state.pool,
+        active.user_id,
+        &attempt,
+        verification.is_ok(),
+    )
+    .await
+    .map_err(|_| unavailable("finish_verification"))?;
     verification.map_err(|error| match error {
         github_user_access::Error::InvalidRequest | github_user_access::Error::Unauthorized => {
             "invalid"

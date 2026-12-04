@@ -384,6 +384,37 @@ async fn reauthorize_waits_for_webhook_then_verifies_personal_and_organization_i
         .unwrap();
     assert_eq!(integrations, 0);
 
+    installation_event(&pool, 10, "Organization").await;
+    sqlx::query("INSERT INTO github_installation_denials VALUES (10, 'development', 10, 0)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let state = reauthorize_state(&app, &cookie, 10).await;
+    let callback = format!("/integrations/github/reauthorize?code=synthetic&state={state}");
+    assert_eq!(
+        call(&app, "GET", &callback, Some(&cookie), None).await,
+        (StatusCode::SEE_OTHER, result("refused")),
+        "an installation with a denial is not reported as pending"
+    );
+
+    installation_event(&pool, 11, "User").await;
+    sqlx::query(
+        "INSERT INTO github_installations
+        (app_id, environment, installation_id, account_id, account_type,
+         repository_selection, contents_read, metadata_read, status)
+        VALUES (10, 'development', 11, 30, 'User', 'selected', true, true, 'disconnected')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let state = reauthorize_state(&app, &cookie, 11).await;
+    let callback = format!("/integrations/github/reauthorize?code=synthetic&state={state}");
+    assert_eq!(
+        call(&app, "GET", &callback, Some(&cookie), None).await,
+        (StatusCode::SEE_OTHER, result("refused")),
+        "a disconnected installation is not reported as pending"
+    );
+
     for (installation_id, account_type) in [(7, "Organization"), (8, "User")] {
         installation_event(&pool, installation_id, account_type).await;
         let state = reauthorize_state(&app, &cookie, installation_id).await;

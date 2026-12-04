@@ -154,6 +154,16 @@ fn only_the_last_verified_version_is_restored() {
 }
 
 #[test]
+fn simultaneous_answers_are_not_retention_even_without_a_gap() {
+    let mut mastery = ConceptMastery::default();
+    mastery.record(seen("a1", "q1", true, 0));
+    mastery.record(seen("a2", "q2", true, 0));
+    assert_eq!(mastery.level(Duration::ZERO), Level::Demonstrated);
+    mastery.record(seen("a3", "q3", true, 1));
+    assert_eq!(mastery.level(Duration::ZERO), Level::Retained);
+}
+
+#[test]
 fn duplicate_submissions_count_once() {
     let mut mastery = ConceptMastery::default();
     assert!(mastery.record(seen("a1", "q1", true, 0)));

@@ -57,7 +57,7 @@ GitHub의 현재 사용자 접근 권한을 모두 만족해야 한다.
 | Assessment·AssessmentAttempt | 레슨 버전·사용자 시도 | 문항·rubric·필수 개념·통과 기준을 Assessment 버전에 고정; 답안·점수·피드백과 attempt 중복 키·서버 판정 |
 | LearningProgress | user+module | 진행 상태·현재 버전·마지막 검증 버전; 단순 퍼센트와 구분. **[제안]** #57 구현명 `LessonProgress` |
 | ConceptMastery | user+concept | **[제안]** #57에서 진행 상태와 분리한 이해도 근거. 평가 관찰(시도·문항 중복 제거)만 쓰고 레슨 버전을 넘어 누적; NoEvidence/Struggling(최근 오답)/Demonstrated/Retained(다른 문항을 간격 뒤 정답) |
-| LearningReview | user+module+대상 버전 | 복습 예정·시도·결과; 변경 영향과 시간 경과 사유 구분. **[제안]** #58은 예정 계산(`learning::review`)만 구현; 모듈은 개념 키라 숙련도와 같은 키로 계산하고 대상 버전은 현재 게시 버전. 오늘의 학습 순서는 내용 변경→최근 오답→시간 경과, 같은 사유면 오래 밀린 순; 간격 값은 [미결정], 저장 없음 |
+| LearningReview | user+module+대상 버전. **[제안]** module은 개념 키 | 복습 예정·시도·결과; 변경 영향과 시간 경과 사유 구분. **[제안]** #58은 예정 계산만 구현(구현명 `learning::review::Review`); 모듈은 개념 키라 숙련도와 같은 키로 계산하고 대상 버전은 현재 게시 버전. 오늘의 학습 순서는 내용 변경→최근 오답→시간 경과, 같은 사유면 오래 밀린 순; 간격 값은 [미결정], 저장 없음 |
 | AIUsage | 공급자 계정/서비스+call ID | 예약·미확정·확정·취소, 토큰·크레딧·job; 비밀·프롬프트 저장 없음 |
 | Job | 프로젝트/사용자 작업 | generation·lease/fencing·중복 키·시도·취소·다음 실행 시각 |
 

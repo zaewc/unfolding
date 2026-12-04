@@ -102,6 +102,7 @@ impl<P: InstallationTokenProvider + Sync> Lister<P> {
                 | TokenError::InstallationNotFound
                 | TokenError::InvalidRequest,
             ) => return Err(Error::Forbidden),
+            Err(TokenError::RateLimited) => return Err(Error::RateLimited),
             Err(_) => return Err(Error::ProviderUnavailable),
         };
         let response = self

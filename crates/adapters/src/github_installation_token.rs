@@ -251,9 +251,16 @@ impl InstallationTokenProvider for GithubAppTokenProvider {
             .send()
             .await
             .map_err(|_| TokenError::Unavailable)?;
+        let limited = response.headers().contains_key("retry-after")
+            || response
+                .headers()
+                .get("x-ratelimit-remaining")
+                .is_some_and(|v| v == "0");
         match response.status().as_u16() {
             200 | 201 => {}
             401 => return Err(TokenError::AppUnauthorized),
+            403 if limited => return Err(TokenError::RateLimited),
+            429 => return Err(TokenError::RateLimited),
             403 => return Err(TokenError::Forbidden),
             404 => return Err(TokenError::InstallationNotFound),
             400 | 422 => return Err(TokenError::InvalidRequest),

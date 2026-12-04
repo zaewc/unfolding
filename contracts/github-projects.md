@@ -23,7 +23,7 @@ Integration은 서비스 `user_id`, 설치 UUID, 안정 숫자 `github_user_id`�
 **[확인]** `record_installation`·`record_integration`은 UUID 또는 DB 오류를 반환한다.
 중복은 유일성 오류다. `verify_installation`·`verify_integration`은 pending 행을 active로
 바꾼 경우 true, 대상 없음·다른 사용자·조건 불충족은 false, DB 실패는 오류다.
-#284부터 `verify_integration`은 active 행도 다시 검증해 `verified_at`과 사용자 접근 저장소 ID를 갱신하고 true를 반환한다.
+#284부터 `verify_integration`은 active 행도 다시 검증해 `verified_at`과 사용자 접근 저장소 ID를 갱신하고 true를 반환한다 이때 차단 조건은 설치 차단(repository_id=0)만 본다.
 `verify_integration`은 재인증 만료 시각도 받아 같은 UPDATE 조건(`만료 > clock_timestamp()`, DB 시계)으로
 검사하므로 만료 뒤에는 활성화가 저장되지 않고 false다. 이 조건은 행 잠금 대기 뒤에 읽는 `clock_timestamp()`로 평가한다.
 같은 App·환경·설치에 차단이 하나라도 있으면 `verified_installation`과 같은 조건으로 활성화하지 않는다. 활성화 완료 후의 만료는 영향이 없다.
@@ -114,6 +114,7 @@ worker는 `UNFOLDING_GITHUB_APP_ID`·`UNFOLDING_GITHUB_ENVIRONMENT`·`UNFOLDING_
 (`github_installation_token.rs`의 403/404/400·422 매핑)를 돌려주거나 `GET /installation/repositories`가
 rate limit 표시 없는 403/404를 돌려주면 거부다. 거부는 설치 차단(repository_id=0)을 추가한다.
 401·rate limit 표시가 있는 403·그 밖의 상태·네트워크 오류는 재시도하며 아무것도 바꾸지 않는다.
+#284부터 토큰 발급의 429와 rate limit 표시가 있는 403은 `TokenError::RateLimited`(`token_rate_limited`)이며 거부가 아니라 재시도다.
 코드 상한은 요청당 100개, 최대 10쪽이며 넘으면 재시도 없이 실패하고 차단은 그대로다.
 활성이면 같은 App·환경·설치의 설치 차단과 현재 목록에 있는 저장소의 차단만 지운다.
 설치 행의 status·권한 열은 바꾸지 않는다(#287 범위).
@@ -136,7 +137,7 @@ live 확인 전에 같은 설치의 설치 이벤트 수(삭제되지 않아 단
 **[확인]** 2026-12-01 `github_user_access::Verifier::verify`는 서비스 사용자 UUID와
 Integration UUID, 짧은 재인증의 `Authorization`을 받는다. 저장소에서 사용자 소유권,
 로그인 GitHub 숫자 ID와 Integration의 일치, active 설치와 필수 읽기 권한, 설치 차단 없음을 확인한다.
-차단이 있으면 provider 호출 없이 `Forbidden`이다.
+차단이 있으면 provider 호출 없이 `Forbidden`이다. #284부터 이미 active인 링크의 재검증은 설치 차단(repository_id=0)만 막고 저장소별 차단은 무시한다(목록이 해당 저장소를 뺀다). pending 링크 활성화는 기존대로 차단 하나라도 있으면 막는다.
 `GET /user`의 ID가 일치하고 `GET /user/installations`에 같은 App·설치 ID가 있으며
 중지 상태가 아닐 때만 `GET /user/installations/{installation_id}/repositories`를 조회한다.
 설치 항목에 `suspended_at` 필드가 없으면 잘못된 응답(`ProviderUnavailable`)이고 명시적 null만 중지 아님이다.
@@ -250,7 +251,7 @@ GitHub 로그인과 App 자격 증명(`UNFOLDING_GITHUB_APP_ID`·`UNFOLDING_GITH
 **[확인]** ApiError: 잘못된 Integration ID·cursor는 invalid_request/400, 세션 없음은 unauthorized/401,
 다른 사용자 또는 없는 Integration은 같은 본문의 not_found/404(사용자 간 공개 정책 동일), 자기 Integration이 active가 아니거나
 설치 차단·정지·회수(토큰 provider의 Forbidden/InstallationNotFound/InvalidRequest, 목록의 rate limit 표시 없는 403/404), 15분이 지난 사용자 검증은 forbidden/403(모두 재연결로 해결),
-토큰 provider의 그 밖의 오류·401·5xx·잘못된 응답은 provider_unavailable/503, GitHub rate limit(429 또는 `retry-after`/`x-ratelimit-remaining: 0`이 있는 403)은
+토큰 provider의 그 밖의 오류·401·5xx·잘못된 응답은 provider_unavailable/503, GitHub rate limit(토큰 발급 또는 목록 요청의 429, `retry-after`/`x-ratelimit-remaining: 0`이 있는 403)은
 `Retry-After: 60`이 붙은 provider_unavailable/503이다. budget_exceeded로 매핑하지 않는다. DB 실패는 internal_error/500이다.
 **[확인]** 2026-12-04 `apps/web/src/shared/api/projects.ts`(#314)의 `listRepositories`가 쓰는 경로·`cursor` query·필드명(`repositories[].id/name/private/default_branch`, `next_cursor`, `complete`, `stale`)과 일치한다.
 웹은 403·404를 같은 '권한 없음'으로 보이므로 404/403 구분은 서버 계약에만 남는다.

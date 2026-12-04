@@ -127,7 +127,10 @@ impl Verifier {
                AND i.status = 'active' AND i.contents_read AND i.metadata_read
                AND NOT EXISTS (SELECT 1 FROM github_installation_denials d
                  WHERE d.app_id = i.app_id AND d.environment = i.environment
-                   AND d.installation_id = i.installation_id)",
+                   AND d.installation_id = i.installation_id
+                   -- Pending: any denial blocks. Active refresh: only a whole-installation
+                   -- denial; listings still drop denied repositories (#284).
+                   AND (g.status = 'pending' OR d.repository_id = 0))",
         ).bind(integration_id).bind(user_id).fetch_optional(pool).await
             .map_err(|_| Error::Store)?.ok_or(Error::Forbidden)?;
         let who: Identity = self.get("/user", &auth).await?;

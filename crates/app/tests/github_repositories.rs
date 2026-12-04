@@ -305,6 +305,12 @@ async fn revoked_provider_errors_and_rate_limits_are_distinct(pool: PgPool) {
         ),
         (Ok(()), "gone", forbidden, None),
         (Err(TokenError::Unavailable), "one", unavailable, None),
+        (
+            Err(TokenError::RateLimited),
+            "one",
+            unavailable,
+            Some("60".to_owned()),
+        ),
         (Ok(()), "down", unavailable, None),
         (Ok(()), "rate", unavailable, Some("60".to_owned())),
     ] {

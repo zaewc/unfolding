@@ -87,7 +87,9 @@ pub async fn verify_integration(
                          AND i.status IN ('pending', 'active')
                          AND NOT EXISTS (SELECT 1 FROM github_installation_denials d
                            WHERE d.app_id = i.app_id AND d.environment = i.environment
-                             AND d.installation_id = i.installation_id))",
+                             AND d.installation_id = i.installation_id
+                             AND (github_integrations.status = 'pending'
+                                  OR d.repository_id = 0)))",
     )
     .bind(id)
     .bind(user_id)

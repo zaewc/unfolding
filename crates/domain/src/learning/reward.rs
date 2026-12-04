@@ -44,6 +44,9 @@ pub struct Streak {
 }
 
 /// 사용자 한 명의 보상 원장.
+///
+/// `Observation`과 `LessonProgress`에는 개념 ID가 없어 원장이 대조할 수 없다. 넘기는 채점 결과·
+/// 진행 상태가 `concept`의 것인지는 호출자가 보장해야 한다. 어긋나면 다른 개념에 XP가 지급된다.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RewardLedger {
     grants: BTreeMap<(String, RewardKind), Grant>,

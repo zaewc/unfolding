@@ -30,6 +30,8 @@ pub enum TokenError {
     InvalidRequest,
     /// Network failure, 5xx or an unreadable response; retry later.
     Unavailable,
+    /// GitHub rate limit (429, or 403 with `retry-after`/`x-ratelimit-remaining: 0`); retry later.
+    RateLimited,
 }
 
 impl TokenError {
@@ -40,6 +42,7 @@ impl TokenError {
             Self::InstallationNotFound => "token_installation_not_found",
             Self::InvalidRequest => "token_invalid_request",
             Self::Unavailable => "token_provider_unavailable",
+            Self::RateLimited => "token_rate_limited",
         }
     }
 }

@@ -99,11 +99,15 @@ fn documents_and_manifests_alone_are_insufficient() {
     let excerpts = [
         excerpt("README.md", 1, "Login\n"),
         excerpt("web/package.json", 1, "{}\n"),
+        excerpt("Pipfile.lock", 1, "{}\n"),
         excerpt("app.py", 1, APP),
     ];
     let verified = verify(
         vec![
-            candidate("Declared", &["README.md:1", "web/package.json:1"]),
+            candidate(
+                "Declared",
+                &["README.md:1", "web/package.json:1", "Pipfile.lock:1"],
+            ),
             candidate("Used", &["README.md:1", "app.py:7"]),
         ],
         &excerpts,

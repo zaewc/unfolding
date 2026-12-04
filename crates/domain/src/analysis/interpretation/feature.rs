@@ -224,6 +224,7 @@ fn is_declaration_only(path: &str) -> bool {
                 | "pyproject.toml"
                 | "poetry.lock"
                 | "pipfile"
+                | "pipfile.lock"
                 | "go.mod"
                 | "go.sum"
         )

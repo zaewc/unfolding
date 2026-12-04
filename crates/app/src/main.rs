@@ -126,6 +126,26 @@ async fn serve_api(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                     },
                 ));
             }
+            // Repository listing needs App credentials for installation tokens (#284).
+            if let Some(credentials) =
+                unfolding_adapters::github_installation_token::GithubAppCredentials::from_env()?
+            {
+                use unfolding_app::github_repositories::{RepositoryState, routes};
+                tracing::info!("github_repository_routes_enabled");
+                extra = extra.merge(routes(RepositoryState {
+                    pool: pool.clone(),
+                    policy: Default::default(),
+                    lister: unfolding_adapters::github_repositories::Lister {
+                        pool: pool.clone(),
+                        tokens:
+                            unfolding_adapters::github_installation_token::GithubAppTokenProvider::new(
+                                credentials,
+                            ),
+                        http: unfolding_adapters::github_oauth::http_client()?,
+                        api_base: "https://api.github.com".into(),
+                    },
+                }));
+            }
             extra = extra.merge(unfolding_app::auth::routes(AuthState {
                 pool: pool.clone(),
                 app: unfolding_adapters::github_oauth::OAuthApp::new(

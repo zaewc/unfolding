@@ -224,6 +224,7 @@ async fn http_errors_map_to_stable_codes_without_secrets() {
         (403, TokenError::Forbidden),
         (404, TokenError::InstallationNotFound),
         (422, TokenError::InvalidRequest),
+        (429, TokenError::RateLimited),
         (500, TokenError::Unavailable),
         (502, TokenError::Unavailable),
     ] {

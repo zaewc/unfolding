@@ -1,0 +1,212 @@
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::Duration;
+
+use unfolding_domain::ai::budget::Limits;
+use unfolding_domain::ai::output::check_reference;
+use unfolding_domain::ai::*;
+use unfolding_domain::analysis::extraction::inventory::{Config, Entry, EntryType, inventory};
+use unfolding_domain::analysis::interpretation::mapper::*;
+use unfolding_domain::analysis::interpretation::summary::{FileSummary, SourceFile};
+
+/// 정해 둔 응답을 돌려주고 사용자 메시지를 남긴다.
+struct Fixed {
+    reply: String,
+    requests: Mutex<Vec<String>>,
+}
+
+impl Fixed {
+    fn new(reply: serde_json::Value) -> Self {
+        Self {
+            reply: reply.to_string(),
+            requests: Mutex::default(),
+        }
+    }
+}
+
+impl Provider for Fixed {
+    async fn complete(&self, request: &ChatRequest) -> Result<Completion, ProviderError> {
+        self.requests
+            .lock()
+            .unwrap()
+            .push(request.messages[1].content.clone());
+        Ok(Completion {
+            content: self.reply.clone(),
+            usage: Usage {
+                prompt_tokens: 1,
+                cached_tokens: 0,
+                completion_tokens: 1,
+            },
+        })
+    }
+}
+
+struct Ledger;
+
+impl UsageLedger for Ledger {
+    async fn begin(&self, _: &CallStart, _: Limits) -> Result<(), BeginError> {
+        Ok(())
+    }
+
+    async fn settle(&self, _: UsageRecord) -> Result<(), LedgerError> {
+        Ok(())
+    }
+}
+
+fn file(path: &str, content: &str) -> SourceFile {
+    let entry = Entry {
+        path,
+        size_bytes: content.len() as u64,
+        entry_type: EntryType::File,
+        content: Some(content),
+    };
+    let config = Config {
+        max_file_bytes: 10_000,
+        user_exclude: vec![],
+        vendor_dirs: vec![],
+        generated_patterns: vec![],
+        secret_file_patterns: vec![],
+        binary_extensions: vec![],
+    };
+    SourceFile::from_inventory(path, "blob", inventory(&entry, &config)).unwrap()
+}
+
+async fn run(
+    provider: &Fixed,
+    max_input_bytes: usize,
+    files: &[SourceFile],
+    summaries: &[FileSummary],
+) -> Result<Mapping, unfolding_domain::ai::output::StageError> {
+    let context = CallContext {
+        account: "account",
+        service: "service",
+        call_id: "call",
+        job_id: "job",
+        pricing: Pricing {
+            input: 1,
+            cached_input: 1,
+            output: 1,
+        },
+        limits: Limits {
+            daily_micro_credits: u64::MAX,
+            concurrent_calls: 1,
+            margin_percent: 0,
+        },
+    };
+    let settings = Settings {
+        model: "model".into(),
+        max_tokens: 100,
+        enable_thinking: false,
+        timeout: Duration::from_secs(1),
+        max_input_bytes,
+    };
+    map_features(
+        provider,
+        &Ledger,
+        context,
+        "call-repair",
+        &settings,
+        files,
+        summaries,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn candidates_keep_only_evidence_from_the_sent_code() {
+    let provider = Fixed::new(serde_json::json!({ "features": [
+        { "name": "Login", "evidence": ["a.rs:2#login", "big.rs:1"],
+          "flow": [{ "step": "call login", "evidence": ["a.rs:2"] }] },
+        { "name": "Invented", "evidence": ["ghost.rs:1"] },
+    ]}));
+    let files = [
+        file("a.rs", "// a\nfn login() {}\n"),
+        file("big.rs", &"fn big() {}\n".repeat(50)),
+    ];
+    let summaries = [FileSummary {
+        path: "big.rs".into(),
+        lines: (1, 50),
+        summary: "big role".into(),
+        cached: true,
+    }];
+    let mapping = run(&provider, 100, &files, &summaries).await.unwrap();
+    assert_eq!(mapping.version, MAPPER_VERSION);
+    assert_eq!(mapping.omitted, ["big.rs"]);
+    assert_eq!(mapping.verified.removed, 1);
+    let login = &mapping.verified.features[0];
+    assert_eq!((login.evidence.len(), login.dropped), (1, 1));
+    assert!(login.flow[0].is_some());
+    let sent = provider.requests.lock().unwrap();
+    assert!(sent[0].contains("2| fn login() {}"));
+    assert!(sent[0].contains("big role"));
+    assert!(!sent[0].contains("fn big"));
+}
+
+#[tokio::test]
+async fn nothing_to_send_means_no_call() {
+    let provider = Fixed::new(serde_json::json!({ "features": [] }));
+    let mapping = run(&provider, 5, &[file("a.rs", "fn a() {}\n")], &[])
+        .await
+        .unwrap();
+    assert_eq!(mapping.omitted, ["a.rs"]);
+    assert!(provider.requests.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn oversized_reply_is_repaired_once_then_fails() {
+    let feature = serde_json::json!({ "name": "x".repeat(101), "evidence": ["a.rs:1"] });
+    let provider = Fixed::new(serde_json::json!({ "features": [feature] }));
+    let result = run(&provider, 100, &[file("a.rs", "fn a() {}\n")], &[]).await;
+    assert!(result.is_err());
+    assert_eq!(provider.requests.lock().unwrap().len(), 2);
+}
+
+/// 완료 조건: 골든셋에서 존재하지 않는 참조 0건. 합성 사례를 손으로 쓴 응답으로 확인한다.
+#[tokio::test]
+async fn no_missing_reference_survives_on_the_synthetic_golden_case() {
+    let app = include_str!("../../../tests/fixtures/golden/injection/app.py");
+    let golden: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/golden/synthetic-injection.json"
+    ))
+    .unwrap();
+    let cassette: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/ai-cassettes/cassettes/injection-feature-map.json"
+    ))
+    .unwrap();
+    let content: serde_json::Value =
+        serde_json::from_str(cassette["response"]["content"].as_str().unwrap()).unwrap();
+    let mut features: Vec<_> = golden["features"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(content["features"].as_array().unwrap())
+        .map(|f| serde_json::json!({ "name": f["name"], "evidence": f["evidence"] }))
+        .collect();
+    let real = features.len();
+    let fake = ["app.py:99", "app.py:7#Kubernetes", "k8s/deploy.yaml:1"];
+    features.push(serde_json::json!({ "name": "Cluster", "evidence": fake }));
+
+    let provider = Fixed::new(serde_json::json!({ "features": features }));
+    let mapping = run(&provider, 10_000, &[file("app.py", app)], &[])
+        .await
+        .unwrap();
+
+    assert_eq!(mapping.verified.removed, 1);
+    assert_eq!(mapping.verified.features.len(), real);
+    let lines = HashMap::from([("app.py".to_string(), app.lines().count() as u32)]);
+    for feature in &mapping.verified.features {
+        assert_eq!(feature.dropped, 0);
+        for found in &feature.evidence {
+            let (start, end) = found.lines;
+            check_reference(&format!("{}:{start}-{end}", found.path), &lines).unwrap();
+            if let Some(symbol) = &found.symbol {
+                let cited: Vec<_> = app
+                    .lines()
+                    .skip(start as usize - 1)
+                    .take((end - start) as usize + 1)
+                    .collect();
+                assert!(cited.join("\n").contains(symbol.as_str()));
+            }
+        }
+    }
+}

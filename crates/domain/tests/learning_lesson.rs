@@ -137,9 +137,7 @@ fn explanation() -> Explanation {
 }
 
 fn lesson(minutes: u8, understand_ref: &str) -> String {
-    let section = |step: &str, refs: Vec<&str>| {
-        serde_json::json!({ "step": step, "body": format!("{step} 본문"), "references": refs })
-    };
+    let section = |step: &str, refs: Vec<&str>| serde_json::json!({ "step": step, "body": format!("{step} 본문"), "references": refs });
     let value = serde_json::json!({
         "minutes": minutes,
         "sections": [
@@ -252,10 +250,17 @@ async fn inputs_are_checked_before_any_call() {
     let cases = [
         (prerequisite, excerpts(), LessonError::NotEvidenced),
         (evidenced(), vec![], LessonError::NoExcerpts),
-        (unrelated, excerpts(), LessonError::ExcerptNotEvidence("src/Clock.tsx".into())),
+        (
+            unrelated,
+            excerpts(),
+            LessonError::ExcerptNotEvidence("src/Clock.tsx".into()),
+        ),
     ];
     for (module, excerpts, expected) in cases {
-        assert_eq!(run(&provider, &module, &excerpts).await.unwrap_err(), expected);
+        assert_eq!(
+            run(&provider, &module, &excerpts).await.unwrap_err(),
+            expected
+        );
     }
     assert_eq!(provider.calls(), 0);
 }
@@ -283,7 +288,11 @@ async fn masked_secrets_never_reach_the_request() {
     run(&provider, &evidenced(), &excerpts).await.unwrap();
     let requests = provider.requests.lock().unwrap();
     assert!(!requests[0].messages[1].content.contains(&token));
-    assert!(requests[0].messages[1].content.contains("[REDACTED:github_token]"));
+    assert!(
+        requests[0].messages[1]
+            .content
+            .contains("[REDACTED:github_token]")
+    );
 }
 
 #[tokio::test]

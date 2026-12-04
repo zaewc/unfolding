@@ -48,7 +48,11 @@ pub struct Excerpt {
 /// 내용은 사용자의 코드라 출력하지 않는다.
 impl fmt::Debug for Excerpt {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Excerpt({}:{}-{})", self.path, self.lines.0, self.lines.1)
+        write!(
+            f,
+            "Excerpt({}:{}-{})",
+            self.path, self.lines.0, self.lines.1
+        )
     }
 }
 

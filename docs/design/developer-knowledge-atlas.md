@@ -379,8 +379,10 @@ TimelineEntry {
   overlap_entry_ids[]                        // 두 경계가 알려진 경우만
   claim_ids[]
   technology_ids[]
-  project_cases[]: {match_revision_id, project_id, snapshot_sha, subpath?, access: ok | unavailable}
-  code_observation_marks[]: {snapshot_sha, committed_at, match_revision_id}
+  project_cases[]:                           // 둘 중 하나
+    {access: ok, match_revision_id, project_id, snapshot_sha, subpath?}
+    | {access: unavailable, recovery: check_installation_scope}   // ID·SHA·경로·이름 없음
+  code_observation_marks[]: {snapshot_sha, committed_at, match_revision_id}   // access=ok인 사례만
   decision_change_refs[]: {ref_kind: adr | pr | document, ref_id}   // 명시 근거가 있을 때만
   freshness: stale | retired | null           // #185, null=재계산 대상 아님
   generation                                 // 권한/동의 fence
@@ -395,6 +397,7 @@ PartialDate { year, month?, day? }           // 정밀도는 있는 필드로만
 | Experience/Claim revision | Knowledge Profile | 기간·정정·Claim 목록 |
 | DocumentSpan | Document Ingestion | 위치·hash만, 원문 텍스트는 열람 시 권한 확인 후 조회 |
 | MatchRevision·snapshot | Repository Matching·Analysis | 사용자 확인된 것만, 각자의 SHA 유지 |
+| 현재 접근 권한 | Repository 연결 | 응답 직전 서버 권한 필터가 접근 불가 사례의 `project_id`·`match_revision_id`·SHA·subpath와 관련 코드 관찰 표식을 제거하고 `unavailable` 형태로 바꾼다. 클라이언트 숨김에 의존하지 않음 |
 | EvidenceLink | Evidence | 축 상태는 Context Panel에서 claim별로 조회, 투영에 합산하지 않음 |
 
 ### 합성 fixture 계획

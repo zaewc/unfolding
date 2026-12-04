@@ -1,0 +1,35 @@
+{
+  "golden": "react-redux-realworld.json",
+  "note": "[제안] AI 개념 선택(#99 게이트 전)을 대신하는 큐레이션 매핑. 근거는 골든셋 기능 근거에서만 고른다.",
+  "features": [
+    {
+      "id": "login",
+      "needs": [
+        { "concept": "react.components", "evidence": ["src/components/Login.js:19-20#agent.Auth.login"] },
+        { "concept": "http.request-response", "evidence": ["src/agent.js:32-33#login"] },
+        { "concept": "js.async", "evidence": ["src/agent.js:32-33#login"] }
+      ]
+    },
+    {
+      "id": "session",
+      "needs": [
+        { "concept": "react.effects", "evidence": ["src/components/App.js:42-48#localStorage"] },
+        { "concept": "js.async", "evidence": ["src/middleware.js:49-61#localStorageMiddleware"] }
+      ]
+    },
+    {
+      "id": "article-list",
+      "needs": [
+        { "concept": "react.components", "evidence": ["src/components/Home/index.js:31-37#agent.Articles.feed"] },
+        { "concept": "http.request-response", "evidence": ["src/agent.js:46-52#byTag"] }
+      ]
+    },
+    {
+      "id": "comments",
+      "needs": [
+        { "concept": "react.components", "evidence": ["src/components/Article/CommentInput.js:22-28#createComment"] },
+        { "concept": "http.request-response", "evidence": ["src/agent.js:71-78#Comments"] }
+      ]
+    }
+  ]
+}

@@ -42,13 +42,13 @@ export const NOT_INSTALLED: ResultView = {
 export const RESULT_VIEWS: Record<ConnectionResult, ResultView> = {
   connected: {
     title: "설치 결과를 받았습니다",
-    body: "이 화면의 결과 표시는 확인용이 아닙니다. 서버는 재인증 callback에서 GitHub 계정과 설치 접근을 확인하고, 저장소를 고를 때 권한을 다시 확인합니다.",
+    body: "GitHub 설치를 마쳤다는 결과로 돌아왔지만 이 화면은 연결을 확인하지 않습니다. 연결 여부는 저장소를 고를 때 서버가 확인합니다.",
     tone: "status",
     action: null,
   },
   pending: {
-    title: "GitHub 설치 확인을 기다리고 있습니다",
-    body: "설치 정보가 아직 도착하지 않았거나 조직 관리자 승인이 필요합니다. 설치나 승인이 끝난 뒤 다시 연결해 주세요.",
+    title: "조직 관리자 승인을 기다리고 있습니다",
+    body: "조직에 설치하려면 관리자 승인이 필요합니다. 승인된 뒤 다시 연결해 주세요.",
     tone: "status",
     action: "다시 연결",
   },
@@ -72,7 +72,7 @@ export const RESULT_VIEWS: Record<ConnectionResult, ResultView> = {
   },
   refused: {
     title: "연결 요청이 거부되었습니다",
-    body: "설치가 철회·중지되었거나 현재 GitHub 계정에서 확인되지 않아 연결하지 않았습니다. GitHub 설치 상태와 연결할 계정을 확인해 주세요.",
+    body: "서버가 이 화면에서 보낸 요청을 받아들이지 않았습니다. 서버 설정 문제라 다시 시도해도 해결되지 않습니다.",
     tone: "alert",
     action: null,
   },

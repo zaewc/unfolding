@@ -65,9 +65,24 @@ fn repeats_and_cramming_do_not_postpone_a_review() {
     assert_eq!(schedule(&repeated), at(ReviewReason::Elapsed, 3));
     let crammed = [("a", true, 0), ("b", true, 1)];
     assert_eq!(schedule(&crammed), at(ReviewReason::Elapsed, 3));
-    // 간격을 두고 새 문항을 맞히면 그 자체가 유지 근거라 기준 시각이 옮겨진다.
+    // 새 문항을 매일 풀어도 기준 시각은 min_gap마다만 옮겨진다.
     let daily = [("a", true, 0), ("b", true, 2), ("c", true, 3)];
-    assert_eq!(schedule(&daily), at(ReviewReason::Elapsed, 13));
+    assert_eq!(schedule(&daily), at(ReviewReason::Elapsed, 12));
+}
+
+#[test]
+fn repeating_the_retained_item_does_not_postpone_a_review() {
+    // b를 다시 맞혀도 예전의 a와 새로 짝짓지 않는다.
+    let answers = [
+        ("a", true, 0),
+        ("b", true, 5),
+        ("b", true, 6),
+        ("b", true, 14),
+    ];
+    assert_eq!(schedule(&answers), at(ReviewReason::Elapsed, 15));
+    // 기준과 다른 문항을 간격 뒤에 맞히면 옮겨진다.
+    let reviewed = [("a", true, 0), ("b", true, 5), ("a", true, 14)];
+    assert_eq!(schedule(&reviewed), at(ReviewReason::Elapsed, 24));
 }
 
 #[test]

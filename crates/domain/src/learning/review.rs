@@ -67,19 +67,26 @@ pub fn next_review(
     let (reason, from, interval) = if !latest.correct {
         (ReviewReason::Struggling, latest.at, policy.struggling)
     } else {
-        // 마지막 오답 이후의 정답만 본다. 기준 시각은 유지 근거가 된 가장 최근 정답이고,
-        // 없으면 첫 정답이다. 같은 문항 반복이나 몰아 풀기로는 복습이 미뤄지지 않는다.
+        // 마지막 오답 이후의 정답만 본다. 첫 유지 근거는 앞선 어느 정답과든 짝지을 수 있지만,
+        // 그 뒤로는 기준 정답과 짝지어야 옮긴다. 그러지 않으면 같은 문항 반복이 예전의 다른
+        // 문항과 다시 짝지어져 복습을 끝없이 미룬다.
         let start = ordered
             .iter()
             .rposition(|o| !o.correct)
             .map_or(0, |i| i + 1);
         let correct = &ordered[start..];
-        let retained = correct
-            .iter()
-            .rev()
-            .find(|l| correct.iter().any(|e| spaced(e, l, policy.min_gap)));
+        let mut retained: Option<&Observation> = None;
+        for (i, &next) in correct.iter().enumerate() {
+            let counts = match retained {
+                Some(anchor) => spaced(anchor, next, policy.min_gap),
+                None => correct[..i].iter().any(|e| spaced(e, next, policy.min_gap)),
+            };
+            if counts {
+                retained = Some(next);
+            }
+        }
         let (anchor, interval) = match retained {
-            Some(l) => (l.at, policy.retained),
+            Some(o) => (o.at, policy.retained),
             None => (correct[0].at, policy.demonstrated),
         };
         (ReviewReason::Elapsed, anchor, interval.max(policy.min_gap))

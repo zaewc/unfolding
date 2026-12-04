@@ -1,4 +1,4 @@
-//! Connect-time verification only; never wired to product routes or token storage.
+//! Connect-time verification for the #282 reauthorize callback; never stores tokens.
 use std::time::{Duration, SystemTime};
 
 use reqwest::Client;

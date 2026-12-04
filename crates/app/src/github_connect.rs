@@ -10,8 +10,15 @@
 //!   query), `pending` (`setup_action=request`), `cancelled` (no installation ID)
 //!   or `app-unavailable` (store failure). An install or update goes on to GitHub
 //!   user authorization with a separate reauthorize state that carries the
-//!   unverified installation ID; that callback, the installation record and the
-//!   #281 verification follow in part B. Nothing is bound here.
+//!   unverified installation ID. Nothing is bound here.
+//! - `GET /integrations/github/reauthorize` (browser, GitHub user authorization
+//!   callback): always a redirect. It spends the reauthorize state of this user and
+//!   session, exchanges the code for a user token kept in memory only, creates the
+//!   installation row from the newest signed webhook observation (`pending` when no
+//!   webhook has arrived yet), records a pending Integration and runs the #281
+//!   Verifier. Success: `connected&integration=<uuid>`. `access_denied`:
+//!   `cancelled`. State, code, identity or access failures: `invalid`. GitHub or
+//!   store failures: `app-unavailable`.
 //!
 //! Targets are fixed: no return path is accepted. Request logs carry the route,
 //! never the query.
@@ -24,9 +31,12 @@ use axum::{
     routing::{get, post},
 };
 use serde::Deserialize;
+use std::time::{Duration, SystemTime};
 use unfolding_adapters::connection_states::{self, Purpose};
 use unfolding_adapters::db::PgPool;
-use unfolding_adapters::github_oauth::{self, Endpoints, OAuthApp};
+use unfolding_adapters::github_integrations;
+use unfolding_adapters::github_oauth::{self, Endpoints, HttpClient, OAuthApp};
+use unfolding_adapters::github_user_access::{self, Authorization, Verifier};
 use unfolding_adapters::sessions;
 
 use crate::auth::{SESSION_COOKIE, cookie_value, require_web_origin, with_cookies};
@@ -42,12 +52,18 @@ pub struct ConnectState {
     /// User authorization whose `redirect_uri` is the reauthorize callback.
     pub reauthorize: OAuthApp,
     pub endpoints: Endpoints,
+    pub http: HttpClient,
+    /// GitHub REST base for the #281 Verifier, e.g. `https://api.github.com`.
+    pub api_base: String,
+    /// Webhook App ID and environment; installation rows come only from this scope.
+    pub scope: (i64, &'static str),
 }
 
 pub fn routes(state: ConnectState) -> Router {
     Router::new()
         .route("/integrations/github/install", post(install))
         .route("/integrations/github/setup", get(setup))
+        .route("/integrations/github/reauthorize", get(reauthorize))
         .with_state(state)
 }
 
@@ -139,5 +155,92 @@ async fn next_step(
         }
         (None | Some("install" | "update"), None) => Err("cancelled"),
         _ => Err("invalid"),
+    }
+}
+
+#[derive(Deserialize)]
+struct ReauthorizeQuery {
+    state: Option<String>,
+    code: Option<String>,
+    error: Option<String>,
+}
+
+async fn reauthorize(
+    State(state): State<ConnectState>,
+    headers: HeaderMap,
+    query: Result<Query<ReauthorizeQuery>, QueryRejection>,
+) -> Response {
+    let result = match bind(&state, &headers, query).await {
+        Ok(integration) => format!("connected&integration={integration}"),
+        Err(code) => code.to_owned(),
+    };
+    let target = format!("{}/connect/github?result={result}", state.web_origin);
+    with_cookies(Redirect::to(&target).into_response(), vec![])
+}
+
+/// Binds the installation carried by the state to this user only after the #281
+/// Verifier confirms it with the fresh user token.
+async fn bind(
+    state: &ConnectState,
+    headers: &HeaderMap,
+    query: Result<Query<ReauthorizeQuery>, QueryRejection>,
+) -> Result<uuid::Uuid, &'static str> {
+    let unavailable = |step: &'static str| {
+        tracing::error!(step, "github_reauthorize_failed");
+        "app-unavailable"
+    };
+    let Ok(Query(query)) = query else {
+        return Err("invalid");
+    };
+    let active = session(state, headers)
+        .await
+        .map_err(|_| unavailable("session"))?
+        .ok_or("invalid")?;
+    let supplied = query.state.as_deref().ok_or("invalid")?;
+    // State first, so a forged callback cannot claim "cancelled".
+    let installation = connection_states::consume(&state.pool, active, "reauthorize", supplied)
+        .await
+        .map_err(|_| unavailable("consume"))?
+        .flatten()
+        .ok_or("invalid")?;
+    if query.error.is_some() {
+        return Err(if query.error.as_deref() == Some("access_denied") {
+            "cancelled"
+        } else {
+            "invalid"
+        });
+    }
+    let code = query.code.as_deref().ok_or("invalid")?;
+    let token =
+        github_oauth::exchange_code(&state.http, &state.reauthorize, &state.endpoints, code)
+            .await
+            .map_err(|e| match e {
+                github_oauth::Error::Rejected(_) => "invalid",
+                _ => unavailable("exchange"),
+            })?;
+    // GitHub's own expiry is not read; Authorization caps the token at 5 minutes.
+    let auth = Authorization::new(token, SystemTime::now() + Duration::from_secs(300));
+    let row =
+        github_integrations::installation_from_webhook(&state.pool, state.scope, installation)
+            .await
+            .map_err(|_| unavailable("installation"))?
+            .ok_or("pending")?;
+    let (integration, status) =
+        github_integrations::link_integration(&state.pool, active.user_id, row)
+            .await
+            .map_err(|_| unavailable("integration"))?
+            .ok_or("invalid")?;
+    if status == "active" {
+        return Ok(integration);
+    }
+    let verifier = Verifier::new(state.http.clone(), state.api_base.clone());
+    match verifier
+        .verify(&state.pool, (active.user_id, integration), auth)
+        .await
+    {
+        Ok(_) => Ok(integration),
+        Err(github_user_access::Error::ProviderUnavailable) => Err(unavailable("provider")),
+        Err(github_user_access::Error::Store) => Err(unavailable("verify")),
+        Err(_) => Err("invalid"),
     }
 }

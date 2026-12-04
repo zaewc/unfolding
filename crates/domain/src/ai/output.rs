@@ -53,16 +53,22 @@ pub fn parse<T: DeserializeOwned>(content: &str) -> Result<T, OutputError> {
 /// 확인한다. 경로는 정확히 같아야 한다.
 pub fn check_reference(reference: &str, files: &HashMap<String, u32>) -> Result<(), String> {
     let found = reference.rsplit_once(':').and_then(|(path, range)| {
-        let (start, end) = range.split_once('-').unwrap_or((range, range));
-        // `u32` 파싱은 `+4`도 받으므로 숫자만 허용한다.
-        let number = |text: &str| {
-            let digits = text.bytes().all(|byte| byte.is_ascii_digit());
-            digits.then(|| text.parse::<u32>().ok()).flatten()
-        };
-        let (start, end) = (number(start)?, number(end)?);
-        (1 <= start && start <= end && end <= *files.get(path)?).then_some(())
+        let (_, end) = line_range(range)?;
+        (end <= *files.get(path)?).then_some(())
     });
     found.ok_or_else(|| format!("reference does not exist: {reference}"))
+}
+
+/// `줄` 또는 `시작-끝`. 1부터이며 `시작 <= 끝`이어야 한다.
+pub(crate) fn line_range(range: &str) -> Option<(u32, u32)> {
+    let (start, end) = range.split_once('-').unwrap_or((range, range));
+    // `u32` 파싱은 `+4`도 받으므로 숫자만 허용한다.
+    let number = |text: &str| {
+        let digits = text.bytes().all(|byte| byte.is_ascii_digit());
+        digits.then(|| text.parse::<u32>().ok()).flatten()
+    };
+    let (start, end) = (number(start)?, number(end)?);
+    (1 <= start && start <= end).then_some((start, end))
 }
 
 /// 사유에는 모델이나 저장소에서 온 글자가 섞일 수 있어, 길이를 자르고 JSON 문자열로

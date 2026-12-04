@@ -40,9 +40,10 @@ pub struct Page {
     pub repositories: Vec<Repository>,
     /// The next GitHub page to request, if any.
     pub next_page: Option<u32>,
-    /// True only on the last page when nothing was cut and the access snapshot exists.
+    /// True only on the last page when nothing was cut and the snapshot is fresh.
     pub complete: bool,
-    /// The connect-time access snapshot is older than 24 hours or missing.
+    /// The connect-time access snapshot is older than 24 hours or missing;
+    /// private repositories are then withheld until the user re-verifies.
     pub stale: bool,
 }
 
@@ -156,15 +157,18 @@ impl<P: InstallationTokenProvider + Sync> Lister<P> {
         .map_err(store)?;
         let allowed = access.as_deref().unwrap_or_default();
         let more = count == PER_PAGE;
+        // An old snapshot may no longer match the user's access: withhold private names.
+        let stale = access.is_none() || age > STALE_AFTER_SECS;
         Ok(Page {
             repositories: reply
                 .repositories
                 .into_iter()
                 .filter(|r| allowed.contains(&r.id) && !denied.contains(&r.id))
+                .filter(|r| !(stale && r.private))
                 .collect(),
             next_page: (more && page < MAX_PAGE).then_some(page + 1),
-            complete: !more && access.is_some(),
-            stale: access.is_none() || age > STALE_AFTER_SECS,
+            complete: !more && !stale,
+            stale,
         })
     }
 }

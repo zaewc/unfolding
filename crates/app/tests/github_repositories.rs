@@ -33,7 +33,7 @@ impl InstallationTokenProvider for Tokens {
 }
 
 fn repo(id: i64) -> Value {
-    json!({"id": id, "name": format!("synthetic-{id}"), "private": false,
+    json!({"id": id, "name": format!("synthetic-{id}"), "private": id == 2,
            "default_branch": "main", "full_name": "org/x", "owner": {}})
 }
 
@@ -207,12 +207,29 @@ async fn two_users_see_only_their_own_access_and_not_each_others_integration(poo
     let [(a, a_id), (b, b_id)] = fixture(&pool, [&[1, 2], &[1]]).await;
     let uri = format!("/integrations/github/{a_id}/repositories");
     let (_, _, body) = get(&app, Some(&a), &uri).await;
-    let item = |id: i64| json!({"id": id, "name": format!("synthetic-{id}"), "private": false, "default_branch": "main"});
+    let item = |id: i64| json!({"id": id, "name": format!("synthetic-{id}"), "private": id == 2, "default_branch": "main"});
     assert_eq!(
         body,
         json!({"repositories": [item(1), item(2)], "next_cursor": null, "complete": true, "stale": false})
     );
     assert_eq!(page(&app, &b, b_id, "").await.0, [1]); // installation-only 3 hidden from both
+    // After 24 hours the snapshot is stale: private 2 is withheld and nothing is complete.
+    sqlx::query(
+        "UPDATE github_integrations SET verified_at = now() - interval '25 hours' WHERE id = $1",
+    )
+    .bind(a_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        page(&app, &a, a_id, "").await,
+        (vec![1], Value::Null, false, true)
+    );
+    sqlx::query("UPDATE github_integrations SET verified_at = now() WHERE id = $1")
+        .bind(a_id)
+        .execute(&pool)
+        .await
+        .unwrap();
     // Another user's Integration answers exactly like an unknown one.
     let (other, _, mut other_body) = get(&app, Some(&b), &uri).await;
     let unknown = format!("/integrations/github/{}/repositories", Uuid::new_v4());

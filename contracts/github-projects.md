@@ -240,8 +240,8 @@ GitHub 로그인과 App 자격 증명(`UNFOLDING_GITHUB_APP_ID`·`UNFOLDING_GITH
 **[확인]** `GET /integrations/github/{integration_id}/repositories?cursor=<1–10>`(세션 쿠키). 200은
 `{"repositories":[{"id","name","private","default_branch"}],"next_cursor","complete","stale"}`이고 `Cache-Control: no-store`다.
 `cursor`는 GitHub 쪽 번호 문자열이며 없으면 1이다. `next_cursor`는 쪽이 가득 찼고 10쪽 미만일 때만 다음 번호, 아니면 null이다.
-`complete`는 마지막 쪽(100개 미만)이고 접근 ID 집합이 있을 때만 true다. 10쪽이 가득 차 상한에 닿으면 null·false다.
-교집합으로 쪽이 비어도 `next_cursor`가 있으면 다음 쪽을 읽어야 한다. `stale`은 접근 ID 집합이 없거나(#284 전에 검증됨) 검증 후 24시간이 지났을 때 true다.
+`complete`는 마지막 쪽(100개 미만)이고 `stale`이 아닐 때만 true다. 10쪽이 가득 차 상한에 닿으면 null·false다.
+교집합으로 쪽이 비어도 `next_cursor`가 있으면 다음 쪽을 읽어야 한다. `stale`은 접근 ID 집합이 없거나(#284 전에 검증됨) 검증 후 24시간이 지났을 때 true이고, 이때 `private` 저장소는 응답에서 빠진다(오래된 스냅샷으로 비공개 이름을 노출하지 않는 fail-closed).
 이미 active인 Integration은 재연결해도 다시 검증하지 않는다(#282 part B).
 **[제안]** 24시간(`STALE_AFTER_SECS`)·10쪽(`MAX_PAGE`)은 이 adapter의 설계 값이다.
 **[미결정]** active Integration의 스냅샷 갱신(재검증 경로)은 아직 이슈가 없으며 별도 이슈로 정한다.

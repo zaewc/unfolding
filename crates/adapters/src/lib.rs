@@ -13,6 +13,7 @@ pub mod document_store;
 pub mod github_installation_token;
 pub mod github_integrations;
 pub mod github_oauth;
+pub mod github_repositories;
 pub mod github_user_access;
 pub mod identities;
 pub mod installation_events;

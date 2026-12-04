@@ -1,12 +1,13 @@
 # GitHub 연결 계약
 
-> **[확인]** 2026-12-04 #279의 설치·사용자 Integration, #285의 Project 영속화(설치·저장소 차단 반영)와 #280 설치 webhook 수신·live reconciliation, #281 연결 시 사용자 접근 검증, #282 설치 시작·setup·재인증 callback 계약이다.
+> **[확인]** 2026-12-04 #279의 설치·사용자 Integration, #285의 Project 영속화(설치·저장소 차단 반영)와 #280 설치 webhook 수신·live reconciliation, #281 연결 시 사용자 접근 검증, #282 설치 시작·setup·재인증 callback, #284 선택 가능 저장소 목록 계약이다.
 > 근거: `crates/domain/src/github_integration.rs`, `crates/adapters/src/github_integrations.rs`,
 > `crates/adapters/migrations/20261201154000_create_github_integrations.sql`, `crates/adapters/src/projects.rs`,
 > `crates/adapters/migrations/20261201170000_create_projects.sql`, `crates/adapters/src/github_user_access.rs`, `crates/app/src/github_connect.rs`,
-> `crates/adapters/src/connection_states.rs`.
-> 범위: Integration·Project 합성 메타데이터 저장소와 기존 `POST /webhooks/github`의 설치 이벤트 수신과 `development_event.process` worker(#280), 연결 시 접근 검증 adapter(#281).
-> HTTP endpoint는 `POST /integrations/github/install`·`GET /integrations/github/setup`·`GET /integrations/github/reauthorize`(#282 절)와 webhook('설치 webhook 수신' 절)이다.
+> `crates/adapters/src/connection_states.rs`, `crates/adapters/src/github_repositories.rs`, `crates/app/src/github_repositories.rs`,
+> `crates/adapters/migrations/20261204130000_add_integration_repository_access.sql`.
+> 범위: Integration·Project 합성 메타데이터 저장소와 기존 `POST /webhooks/github`의 설치 이벤트 수신과 `development_event.process` worker(#280), 연결 시 접근 검증 adapter(#281), 선택 가능 저장소 목록 endpoint(#284).
+> HTTP endpoint는 `POST /integrations/github/install`·`GET /integrations/github/setup`·`GET /integrations/github/reauthorize`(#282 절), `GET /integrations/github/{integration_id}/repositories`(#284 절)와 webhook('설치 webhook 수신' 절)이다.
 
 **[확인]** 설치 내부 ID와 Integration ID는 UUID다. 설치 외부 식별자는
 `app_id + environment(development/production) + installation_id`로 유일하다.
@@ -217,3 +218,38 @@ Verifier의 `InvalidRequest`·`Unauthorized`·`Forbidden`(위조 설치 ID, 다�
 App에 setup URL과 재인증 callback URL 등록, 개인·조직 설치와 조직 승인 대기 흐름을 확인해야 한다.
 만료·소비된 state 행 정리는 아직 없다(행이 작고 사용자 삭제 시 cascade). 필요해지면 worker sweeper에 붙인다.
 
+
+## #284 선택 가능 저장소 목록
+
+**[확인]** 2026-12-04 근거: `crates/adapters/src/github_repositories.rs`, `crates/app/src/github_repositories.rs`,
+`crates/adapters/migrations/20261204130000_add_integration_repository_access.sql`, `crates/app/tests/github_repositories.rs`
+(`cargo test -p unfolding-app --test github_repositories`, 로컬 Postgres·합성 토큰 포트·로컬 HTTP fixture, 작성자 로컬 실행 2026-12-04 통과).
+GitHub 로그인과 App 자격 증명(`UNFOLDING_GITHUB_APP_ID`·`UNFOLDING_GITHUB_APP_PRIVATE_KEY_PATH`)이 모두 있을 때만 route를 연다.
+설치 토큰은 #203 `GithubAppTokenProvider`(캐시 포함)로 받고 저장하지 않는다.
+
+**[확인]** 사용자 접근: 사용자 토큰을 저장하지 않으므로(#31 소유자 답변) #281 Verifier가 연결 시 얻은 사용자 접근 저장소
+숫자 ID(정렬·중복 제거)를 `verify_integration`과 같은 UPDATE로 `github_integrations.accessible_repository_ids`에 기록한다.
+이름은 저장하지 않고 Integration 행과 함께 삭제된다. 목록은 설치 토큰의 `GET /installation/repositories` 한 쪽(100개)과 이 ID 집합의 교집합에서
+같은 App·환경·설치의 저장소 차단을 뺀 결과다. 설치에만 있는 저장소는 보이지 않는다. 응답 저장소 이름은 응답에만 쓰고 저장·로그하지 않는다.
+**[제안]** 이 ID 집합 보관은 #31 답변의 "필요한 메타데이터만, #101 삭제 기준"에 맞춘 해석이다. 숫자 ID만 저장하는 연결 시점 스냅샷이며
+재검증(#281 Verifier가 pending Integration을 활성화할 때)에서만 갱신된다. 목록은 매번 현재 설치 접근(설치 토큰 목록)과 교집합하고 차단을 적용하므로
+스냅샷만으로 접근이 넓어지지 않는다. #101 삭제 기준을 따른다: 해제·삭제가 시작돼 Integration이 active가 아니면 즉시 403으로 쓰지 않고,
+값은 Integration 행과 함께 지워진다(사용자 삭제 cascade, 해제·정지 처리는 #287 후속).
+**[미결정]** #31 소유자 답변은 법률 검토 전 잠정 기준이므로 검토 결과가 다르면 이 보관을 다시 정한다.
+
+**[확인]** `GET /integrations/github/{integration_id}/repositories?cursor=<1–10>`(세션 쿠키). 200은
+`{"repositories":[{"id","name","private","default_branch"}],"next_cursor","complete","stale"}`이고 `Cache-Control: no-store`다.
+`cursor`는 GitHub 쪽 번호 문자열이며 없으면 1이다. `next_cursor`는 쪽이 가득 찼고 10쪽 미만일 때만 다음 번호, 아니면 null이다.
+`complete`는 마지막 쪽(100개 미만)이고 접근 ID 집합이 있을 때만 true다. 10쪽이 가득 차 상한에 닿으면 null·false다.
+교집합으로 쪽이 비어도 `next_cursor`가 있으면 다음 쪽을 읽어야 한다. `stale`은 접근 ID 집합이 없거나(#284 전에 검증됨) 검증 후 24시간이 지났을 때 true다.
+이미 active인 Integration은 재연결해도 다시 검증하지 않는다(#282 part B).
+**[제안]** 24시간(`STALE_AFTER_SECS`)·10쪽(`MAX_PAGE`)은 이 adapter의 설계 값이다.
+**[미결정]** active Integration의 스냅샷 갱신(재검증 경로)은 아직 이슈가 없으며 별도 이슈로 정한다.
+
+**[확인]** ApiError: 잘못된 Integration ID·cursor는 invalid_request/400, 세션 없음은 unauthorized/401,
+다른 사용자 또는 없는 Integration은 같은 본문의 not_found/404(사용자 간 공개 정책 동일), 자기 Integration이 active가 아니거나
+설치 차단·정지·회수(토큰 provider의 Forbidden/InstallationNotFound/InvalidRequest, 목록의 rate limit 표시 없는 403/404)는 forbidden/403,
+토큰 provider의 그 밖의 오류·401·5xx·잘못된 응답은 provider_unavailable/503, GitHub rate limit(429 또는 `retry-after`/`x-ratelimit-remaining: 0`이 있는 403)은
+`Retry-After: 60`이 붙은 provider_unavailable/503이다. budget_exceeded로 매핑하지 않는다. DB 실패는 internal_error/500이다.
+**[확인]** 2026-12-04 `apps/web/src/shared/api/projects.ts`(#314)의 `listRepositories`가 쓰는 경로·`cursor` query·필드명(`repositories[].id/name/private/default_branch`, `next_cursor`, `complete`, `stale`)과 일치한다.
+웹은 403·404를 같은 '권한 없음'으로 보이므로 404/403 구분은 서버 계약에만 남는다.

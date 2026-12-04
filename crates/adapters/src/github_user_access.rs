@@ -176,6 +176,8 @@ impl Verifier {
                 return Err(Error::ProviderUnavailable);
             }
         }
+        repository_ids.sort_unstable();
+        repository_ids.dedup();
         if SystemTime::now() >= auth.expires_at {
             return Err(Error::Unauthorized);
         }
@@ -184,6 +186,7 @@ impl Verifier {
             user_id,
             integration_id,
             auth.expires_at,
+            &repository_ids,
         )
         .await
         .map_err(|_| Error::Store)?
@@ -191,8 +194,6 @@ impl Verifier {
             // Not distinguishable here: lost authorization race or link no longer pending.
             return Err(Error::Forbidden);
         }
-        repository_ids.sort_unstable();
-        repository_ids.dedup();
         Ok(VerifiedAccess {
             repository_ids,
             verified_at: SystemTime::now(),

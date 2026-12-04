@@ -232,11 +232,33 @@ fn js_spec_name(n: Node, src: Source) -> String {
 }
 
 fn js(root: Node, src: Source, out: &mut FileExtraction) {
+    let mut local_exports = Vec::new();
     for stmt in named_children(root) {
         match stmt.kind() {
             "import_statement" => js_import(stmt, src, out),
-            "export_statement" => js_export(stmt, src, out),
+            "export_statement" => {
+                js_export(stmt, src, out);
+                if stmt.child_by_field_name("source").is_none() {
+                    local_exports.extend(js_local_exports(stmt, src));
+                }
+            }
             _ => js_declaration(stmt, src, out, false),
+        }
+    }
+    // `export { handler as GET }`, `export default handler`: 선언과 나눈 export를 심볼에 반영한다.
+    // 공개 이름이 다르면 같은 선언(종류·줄)을 공개 이름으로 하나 더 둔다. 다른 모듈에서 가져온
+    // 이름은 이 파일의 선언이 아니므로 건너뛴다(import 간선으로 이미 남는다).
+    for (name, public) in local_exports {
+        let Some(i) = out.symbols.iter().position(|s| s.name == name) else {
+            continue;
+        };
+        if public == name {
+            out.symbols[i].exported = true;
+        } else if !out.symbols.iter().any(|s| s.name == public && s.exported) {
+            let mut alias = out.symbols[i].clone();
+            alias.name = public;
+            alias.exported = true;
+            out.symbols.push(alias);
         }
     }
     // 동적 `import()`와 `require()`는 어디에나 올 수 있다. 오류 노드 안은 건너뛴다.
@@ -323,6 +345,31 @@ fn js_export(stmt: Node, src: Source, out: &mut FileExtraction) {
     } else if let Some(decl) = stmt.child_by_field_name("declaration") {
         js_declaration(decl, src, out, true);
     }
+}
+
+/// 출처 없는 export 절과 `export default <식별자>`의 (로컬 이름, 공개 이름).
+fn js_local_exports(stmt: Node, src: Source) -> Vec<(String, String)> {
+    if let Some(value) = stmt.child_by_field_name("value") {
+        return if value.kind() == "identifier" {
+            vec![(src.text(value).to_owned(), "default".to_owned())]
+        } else {
+            Vec::new()
+        };
+    }
+    named_children(stmt)
+        .into_iter()
+        .filter(|c| c.kind() == "export_clause")
+        .flat_map(named_children)
+        .filter(|s| s.kind() == "export_specifier")
+        .map(|s| {
+            let name = js_spec_name(s, src);
+            let public = s
+                .child_by_field_name("alias")
+                .map(|a| js_string(a, src).unwrap_or_else(|| src.text(a)).to_owned())
+                .unwrap_or_else(|| name.clone());
+            (name, public)
+        })
+        .collect()
 }
 
 fn js_declaration(n: Node, src: Source, out: &mut FileExtraction, exported: bool) {
@@ -488,10 +535,17 @@ fn rust(root: Node, src: Source, out: &mut FileExtraction) {
             .map(|v| src.text(v));
         match item.kind() {
             "mod_item" if item.child_by_field_name("body").is_none() => {
-                let path_attr = i
-                    .checked_sub(1)
-                    .map(|p| items[p])
-                    .is_some_and(|p| p.kind() == "attribute_item" && src.text(p).contains("path"));
+                // mod에 붙은 속성 전체(사이의 주석 포함)에서 `#[path]`를 찾는다.
+                let path_attr = items[..i]
+                    .iter()
+                    .rev()
+                    .take_while(|p| {
+                        matches!(
+                            p.kind(),
+                            "attribute_item" | "line_comment" | "block_comment"
+                        )
+                    })
+                    .any(|p| p.kind() == "attribute_item" && is_path_attr(src.text(*p)));
                 if path_attr {
                     out.issue(
                         Some(line(item)),
@@ -549,6 +603,17 @@ fn rust(root: Node, src: Source, out: &mut FileExtraction) {
             }
         }
     }
+}
+
+/// `#[path = ".."]` 또는 `#[cfg_attr(.., path = "..")]`.
+fn is_path_attr(text: &str) -> bool {
+    let inner = text.trim_start_matches("#[").trim_start();
+    let assigns_path = |s: &str| {
+        s.match_indices("path")
+            .any(|(i, _)| s[i + 4..].trim_start().starts_with('='))
+    };
+    (inner.starts_with("path") && assigns_path(inner))
+        || (inner.starts_with("cfg_attr") && assigns_path(inner))
 }
 
 /// `use` 목록 중첩의 최대 깊이 (신뢰할 수 없는 입력의 재귀 상한).

@@ -69,6 +69,14 @@ fn fixture_graphs_match_expected() {
             assert_eq!(sorted(&graph[key]), sorted(&want[key]), "{name} {key}");
         }
         if let Some(reverse) = want.get("reverse_index") {
+            let want_keys: Vec<&String> =
+                reverse.as_object().expect("reverse_index").keys().collect();
+            let got_keys: Vec<&String> = graph["reverse_index"]
+                .as_object()
+                .expect("reverse_index")
+                .keys()
+                .collect();
+            assert_eq!(got_keys, want_keys, "{name} reverse_index keys");
             for (to, froms) in reverse.as_object().expect("reverse_index") {
                 assert_eq!(
                     sorted(&graph["reverse_index"][to]),
@@ -351,6 +359,11 @@ fn deep_nesting_does_not_overflow() {
     let rust = format!("use a::{}x{};\n", "{".repeat(depth), "}".repeat(depth));
     let f = extract_file("src/lib.rs", &rust).expect("rs");
     assert!(f.imports.len() <= 1);
+    assert!(
+        f.issues
+            .iter()
+            .any(|i| i.detail.as_deref() == Some("use_tree_limit"))
+    );
     let js = format!("const v = {}1{};\n", "(".repeat(depth), ")".repeat(depth));
     let f = extract_file("a.js", &js).expect("js");
     assert_eq!(f.symbols.len(), 1);
@@ -547,4 +560,23 @@ fn route_receivers_resolve_by_scope_and_router_evidence() {
             .iter()
             .any(|i| i.file == "server.js" && i.reason == "receiver_not_express_instance")
     );
+}
+
+#[test]
+fn constant_templates_resolve_and_wide_use_lists_are_bounded() {
+    let f = extract_file("a.js", "const m = import(`./lazy`);\n").expect("js");
+    assert_eq!(
+        imports(&f),
+        vec![(1, js_spec("./lazy", JsForm::Dynamic, &[]))]
+    );
+
+    let names: Vec<String> = (0..2000).map(|i| format!("n{i}")).collect();
+    let rs = format!("use a::{{{}}};\n", names.join(", "));
+    let f = extract_file("src/lib.rs", &rs).expect("rs");
+    assert_eq!(f.imports.len(), 1024);
+    assert_eq!(
+        reasons(&f),
+        vec![(Some(1), UnsupportedReason::ParseAborted)]
+    );
+    assert_eq!(f.issues[0].detail.as_deref(), Some("use_tree_limit"));
 }

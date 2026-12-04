@@ -5,6 +5,7 @@
 //! 크기·시간 한도를 넘으면 파싱을 멈추고, 구문 오류가 있으면 읽을 수 있는 부분만 추출한다.
 //! 트리 순회는 재귀 없이 커서로 해서 깊게 중첩된 입력에도 스택이 넘치지 않는다.
 
+use std::collections::{HashMap, HashSet};
 use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 
@@ -220,9 +221,10 @@ fn has_child(n: Node, kind: &str) -> bool {
 
 // ---- TS/JS ----
 
-/// 문자열 리터럴 값. 치환이 있는 템플릿 등 상수가 아니면 `None`.
+/// 문자열 상수 값: 따옴표 문자열과 치환 없는 템플릿(`` `./x` ``). 치환·이스케이프가 섞인
+/// 템플릿처럼 값을 그대로 옮길 수 없으면 `None`.
 fn js_string<'a>(n: Node, src: Source<'a>) -> Option<&'a str> {
-    if n.kind() != "string" {
+    if !matches!(n.kind(), "string" | "template_string") {
         return None;
     }
     let parts = named_children(n);
@@ -261,13 +263,24 @@ fn js(root: Node, src: Source, out: &mut FileExtraction) {
     // `export { handler as GET }`, `export default handler`: 선언과 나눈 export를 심볼에 반영한다.
     // 공개 이름이 다르면 같은 선언(종류·줄)을 공개 이름으로 하나 더 둔다. 다른 모듈에서 가져온
     // 이름은 이 파일의 선언이 아니므로 건너뛴다(import 간선으로 이미 남는다).
+    let mut index: HashMap<String, usize> = HashMap::new();
+    for (i, s) in out.symbols.iter().enumerate() {
+        index.entry(s.name.clone()).or_insert(i);
+    }
+    let mut exported: HashSet<String> = out
+        .symbols
+        .iter()
+        .filter(|s| s.exported)
+        .map(|s| s.name.clone())
+        .collect();
     for (name, public) in local_exports {
-        let Some(i) = out.symbols.iter().position(|s| s.name == name) else {
+        let Some(&i) = index.get(&name) else {
             continue;
         };
         if public == name {
             out.symbols[i].exported = true;
-        } else if !out.symbols.iter().any(|s| s.name == public && s.exported) {
+            exported.insert(name);
+        } else if exported.insert(public.clone()) {
             let mut alias = out.symbols[i].clone();
             alias.name = public;
             alias.exported = true;
@@ -576,9 +589,16 @@ fn rust(root: Node, src: Source, out: &mut FileExtraction) {
             }
             "use_declaration" => {
                 if let Some(arg) = item.child_by_field_name("argument") {
-                    let mut paths = Vec::new();
-                    rust_use_paths(arg, src, Vec::new(), 0, &mut paths);
-                    for path in paths {
+                    let mut tree = UseTree::default();
+                    rust_use_paths(arg, src, Vec::new(), 0, &mut tree);
+                    if tree.truncated {
+                        out.issue(
+                            Some(line(item)),
+                            UnsupportedReason::ParseAborted,
+                            "use_tree_limit",
+                        );
+                    }
+                    for path in tree.paths {
                         out.import(
                             item,
                             ImportSpec::RustUse {
@@ -629,14 +649,36 @@ fn is_path_attr(text: &str) -> bool {
         || (inner.starts_with("cfg_attr") && assigns_path(inner))
 }
 
-/// `use` 목록 중첩의 최대 깊이 (신뢰할 수 없는 입력의 재귀 상한).
+/// `use` 트리 전개 한도 (신뢰할 수 없는 입력): 목록 중첩 깊이, 선언 하나에서 펼치는 경로 수,
+/// 경로 하나의 이름 수. 경로 수와 길이를 함께 묶어 전개 작업량이 입력 크기에 비례하게 한다.
 const MAX_DEPTH: usize = 64;
+const MAX_USE_PATHS: usize = 1024;
+const MAX_PATH_SEGMENTS: usize = 64;
 
-/// 경로 노드(`crate::a::b`)를 이름 목록으로 편다. 반복으로 내려간다.
-fn rust_path(n: Node, src: Source, segs: &mut Vec<String>) {
+/// 펼친 `use` 경로. 한도에 걸려 버린 경로가 있으면 `truncated`.
+#[derive(Default)]
+struct UseTree {
+    paths: Vec<Vec<String>>,
+    truncated: bool,
+}
+
+impl UseTree {
+    fn push(&mut self, path: Option<Vec<String>>) {
+        match path {
+            Some(p) if self.paths.len() < MAX_USE_PATHS => self.paths.push(p),
+            _ => self.truncated = true,
+        }
+    }
+}
+
+/// 경로 노드(`crate::a::b`)를 `segs` 뒤에 붙인다. 반복으로 내려가고, 길이 한도를 넘으면 `None`.
+fn rust_path(n: Node, src: Source, mut segs: Vec<String>) -> Option<Vec<String>> {
     let mut rev = Vec::new();
     let mut cur = Some(n);
     while let Some(node) = cur {
+        if segs.len() + rev.len() >= MAX_PATH_SEGMENTS {
+            return None;
+        }
         if node.kind() == "scoped_identifier" {
             rev.push(src.field(node, "name").to_owned());
             cur = node.child_by_field_name("path");
@@ -646,45 +688,47 @@ fn rust_path(n: Node, src: Source, segs: &mut Vec<String>) {
         }
     }
     segs.extend(rev.into_iter().rev());
+    Some(segs)
 }
 
 /// `use` 트리를 경로마다 펼친다. 별칭은 원래 이름을 쓴다.
-fn rust_use_paths(
-    n: Node,
-    src: Source,
-    prefix: Vec<String>,
-    depth: usize,
-    out: &mut Vec<Vec<String>>,
-) {
-    if depth > MAX_DEPTH {
+fn rust_use_paths(n: Node, src: Source, prefix: Vec<String>, depth: usize, tree: &mut UseTree) {
+    if depth > MAX_DEPTH || tree.paths.len() >= MAX_USE_PATHS {
+        tree.truncated = true;
         return;
     }
-    let with = |node: Option<Node>, mut p: Vec<String>| {
-        if let Some(node) = node {
-            rust_path(node, src, &mut p);
-        }
-        p
+    let with = |node: Option<Node>, p: Vec<String>| match node {
+        Some(node) => rust_path(node, src, p),
+        None => Some(p),
     };
     match n.kind() {
-        "use_as_clause" => out.push(with(n.child_by_field_name("path"), prefix)),
+        "use_as_clause" => tree.push(with(n.child_by_field_name("path"), prefix)),
         "use_wildcard" => {
-            let mut p = with(named_children(n).into_iter().next(), prefix);
-            p.push("*".to_owned());
-            out.push(p);
+            let p = with(named_children(n).into_iter().next(), prefix).map(|mut p| {
+                p.push("*".to_owned());
+                p
+            });
+            tree.push(p);
         }
-        "scoped_use_list" => {
-            let p = with(n.child_by_field_name("path"), prefix);
-            if let Some(list) = n.child_by_field_name("list") {
-                rust_use_paths(list, src, p, depth + 1, out);
+        "scoped_use_list" => match with(n.child_by_field_name("path"), prefix) {
+            Some(p) => {
+                if let Some(list) = n.child_by_field_name("list") {
+                    rust_use_paths(list, src, p, depth + 1, tree);
+                }
             }
-        }
+            None => tree.truncated = true,
+        },
         "use_list" => {
             for c in named_children(n) {
-                rust_use_paths(c, src, prefix.clone(), depth + 1, out);
+                if tree.paths.len() >= MAX_USE_PATHS {
+                    tree.truncated = true;
+                    break;
+                }
+                rust_use_paths(c, src, prefix.clone(), depth + 1, tree);
             }
         }
         "identifier" | "crate" | "self" | "super" | "scoped_identifier" => {
-            out.push(with(Some(n), prefix));
+            tree.push(with(Some(n), prefix));
         }
         _ => {}
     }

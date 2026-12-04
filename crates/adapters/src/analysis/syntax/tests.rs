@@ -464,3 +464,46 @@ fn route_facts_capture_calls_decorators_and_bindings() {
     assert_eq!(facts.calls[0].first_string, None);
     assert!(facts.calls[0].decorator);
 }
+
+#[test]
+fn local_export_clauses_mark_symbols_exported() {
+    let src = "const handler = () => {};\nfunction helper() {}\nimport { other } from \"./o\";\nexport { handler as GET, helper, other };\nconst main = 1;\nexport default main;\n";
+    let f = extract_file("app/api/route.ts", src).expect("ts");
+    let symbols: Vec<_> = f
+        .symbols
+        .iter()
+        .map(|s| (s.name.as_str(), s.line, s.exported))
+        .collect();
+    assert_eq!(
+        symbols,
+        vec![
+            ("handler", 1, false),
+            ("helper", 2, true),
+            ("main", 5, false),
+            ("GET", 1, true),
+            ("default", 5, true),
+        ]
+    );
+}
+
+#[test]
+fn rust_path_attribute_is_found_among_stacked_attributes() {
+    let src = "#[path = \"actual.rs\"]\n#[cfg(feature = \"x\")]\n/// docs\nmod wrong;\n#[cfg_attr(test, path = \"t.rs\")]\nmod other;\n#[cfg(test)]\nmod tests;\n";
+    let f = extract_file("src/lib.rs", src).expect("rs");
+    assert_eq!(
+        imports(&f),
+        vec![(
+            8,
+            ImportSpec::RustMod {
+                name: "tests".into()
+            }
+        )]
+    );
+    assert_eq!(
+        reasons(&f),
+        vec![
+            (Some(4), UnsupportedReason::UnresolvedModule),
+            (Some(6), UnsupportedReason::UnresolvedModule),
+        ]
+    );
+}

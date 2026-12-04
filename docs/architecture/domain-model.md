@@ -54,7 +54,7 @@ GitHub의 현재 사용자 접근 권한을 모두 만족해야 한다.
 | LearningPath·PathModule | 프로젝트 내 feature/technology 경로 | 공통 모듈을 참조; 순서·선수 모듈은 순환 없이 관리 |
 | LearningModule | 프로젝트 내 개념의 안정 ID | 기능·기술 경로에서 재사용; 선수 지식·학습 목적 |
 | LessonVersion | module+content version | snapshot·reference·prompt/model 버전·내용 hash; draft/validated/published/stale/retired |
-| Assessment·AssessmentAttempt | 레슨 버전·사용자 시도 | 문항·rubric·필수 개념·통과 기준을 Assessment 버전에 고정; 답안·점수·피드백과 attempt 중복 키·서버 판정. **[제안]** #55 객관식·빈칸·코드 순서는 AI 없이 문항별 정오답만 채점(부분 점수 없음, 미완성·형식 오류 답안은 오답으로 기록하지 않음). **[미결정]** 레슨 통과 기준은 후속 |
+| Assessment·AssessmentAttempt | 레슨 버전·사용자 시도 | 문항·rubric·필수 개념·통과 기준을 Assessment 버전에 고정; 답안·점수·피드백과 attempt 중복 키·서버 판정. **[제안]** #55 객관식·빈칸·코드 순서는 AI 없이 문항별 정오답만 채점(부분 점수 없음, 미완성·형식 오류 답안은 오답으로 기록하지 않음). 다른 레슨·Assessment 버전의 답안과 정답을 이미 본 시도는 채점 거부. **[미결정]** 레슨 통과 기준은 후속 |
 | LearningProgress | user+module | 진행 상태·현재 버전·마지막 검증 버전; 단순 퍼센트와 구분. **[제안]** #57 구현명 `LessonProgress` |
 | ConceptMastery | user+concept | **[제안]** #57에서 진행 상태와 분리한 이해도 근거. 평가 관찰(시도·문항 중복 제거)만 쓰고 레슨 버전을 넘어 누적; NoEvidence/Struggling(최근 오답)/Demonstrated/Retained(다른 문항을 간격 뒤 정답) |
 | LearningReview | user+module+대상 버전 | 복습 예정·시도·결과; 변경 영향과 시간 경과 사유 구분 |

@@ -3,7 +3,7 @@
 //! 정답을 담은 타입은 직렬화하지 않는다. 클라이언트에는 [`Question::view`]만 보낸다
 //! (domain-model.md 불변 조건 6). 부분 점수는 없다. 형식이 맞지 않거나 덜 채운 답안은
 //! 오답이 아니라 [`AnswerError`]라서 숙련도 관찰로 남기지 않는다.
-//! 레슨 통과 기준은 여기서 정하지 않는다.
+//! 다른 버전에 낸 답안과 정답을 이미 본 시도는 채점하지 않는다. 레슨 통과 기준은 여기서 정하지 않는다.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -35,10 +35,18 @@ pub enum QuestionKind {
     },
 }
 
+/// 문항이 속한 레슨·Assessment 버전.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssessmentVersion {
+    pub lesson: String,
+    pub assessment: String,
+}
+
 /// 검증을 통과한 문항.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Question {
     id: String,
+    version: AssessmentVersion,
     prompt: String,
     kind: QuestionKind,
 }
@@ -52,7 +60,7 @@ impl fmt::Debug for Question {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QuestionError {
-    /// ID·지문·선택지·코드 줄이 비었다.
+    /// ID·버전·지문·선택지·코드 줄이 비었다.
     Empty,
     /// 선택지나 줄이 두 개 미만이거나 빈칸이 없다.
     TooFew,
@@ -66,15 +74,31 @@ pub enum QuestionError {
 }
 
 /// 제출한 답안.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Answer {
     MultipleChoice { selected: Vec<String> },
     FillBlank { blanks: Vec<String> },
     CodeOrder { order: Vec<String> },
 }
 
+/// 제출한 코드가 로그에 남지 않게 유형과 개수만 출력한다.
+impl fmt::Debug for Answer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (kind, count) = match self {
+            Self::MultipleChoice { selected } => ("MultipleChoice", selected.len()),
+            Self::FillBlank { blanks } => ("FillBlank", blanks.len()),
+            Self::CodeOrder { order } => ("CodeOrder", order.len()),
+        };
+        write!(f, "Answer::{kind}({count})")
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnswerError {
+    /// 채점할 문항과 다른 레슨·Assessment 버전에 낸 답안.
+    VersionMismatch,
+    /// 정답을 이미 본 시도.
+    AnswerRevealed,
     /// 문항과 다른 유형의 답안.
     KindMismatch,
     /// 고르지 않았거나 덜 채웠다.
@@ -191,13 +215,20 @@ fn check_kind(kind: &QuestionKind) -> Result<(), QuestionError> {
 }
 
 impl Question {
-    pub fn new(id: &str, prompt: &str, kind: QuestionKind) -> Result<Self, QuestionError> {
-        if is_empty_text(id) || is_empty_text(prompt) {
+    pub fn new(
+        id: &str,
+        version: AssessmentVersion,
+        prompt: &str,
+        kind: QuestionKind,
+    ) -> Result<Self, QuestionError> {
+        let texts = [id, &version.lesson, &version.assessment, prompt];
+        if texts.into_iter().any(is_empty_text) {
             return Err(QuestionError::Empty);
         }
         check_kind(&kind)?;
         Ok(Self {
             id: id.into(),
+            version,
             prompt: prompt.into(),
             kind,
         })
@@ -225,8 +256,20 @@ impl Question {
         }
     }
 
-    /// 정답 여부. 같은 문항과 답안은 언제나 같은 결과다.
-    pub fn grade(&self, answer: &Answer) -> Result<bool, AnswerError> {
+    /// 정답 여부. 같은 입력은 언제나 같은 결과다. `version`은 답안을 낸 버전이다.
+    /// `answer_revealed`는 서버가 가진 시도 상태이며 클라이언트 값을 받지 않는다.
+    pub fn grade(
+        &self,
+        version: &AssessmentVersion,
+        answer: &Answer,
+        answer_revealed: bool,
+    ) -> Result<bool, AnswerError> {
+        if *version != self.version {
+            return Err(AnswerError::VersionMismatch);
+        }
+        if answer_revealed {
+            return Err(AnswerError::AnswerRevealed);
+        }
         match (&self.kind, answer) {
             (
                 QuestionKind::MultipleChoice { options, correct },

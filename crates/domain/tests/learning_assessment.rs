@@ -45,8 +45,19 @@ fn code_order(order: &[&str]) -> QuestionKind {
 
 const ORDER: [&str; 5] = ["r", "t", "q", "p", "s"];
 
+fn version() -> AssessmentVersion {
+    AssessmentVersion {
+        lesson: "lesson-v1".into(),
+        assessment: "assessment-v1".into(),
+    }
+}
+
+fn grade(q: &Question, answer: &Answer) -> Result<bool, AnswerError> {
+    q.grade(&version(), answer, false)
+}
+
 fn question(kind: QuestionKind) -> Question {
-    Question::new("q1", "지문", kind).unwrap()
+    Question::new("q1", version(), "지문", kind).unwrap()
 }
 
 fn selected(ids: &[&str]) -> Answer {
@@ -70,37 +81,40 @@ fn ordered(ids: &[&str]) -> Answer {
 #[test]
 fn multiple_choice_needs_exactly_the_correct_set() {
     let q = question(multiple(&["a", "b"]));
-    assert_eq!(q.grade(&selected(&["b", "a"])), Ok(true));
-    assert_eq!(q.grade(&selected(&["a"])), Ok(false));
-    assert_eq!(q.grade(&selected(&["a", "b", "c"])), Ok(false));
+    assert_eq!(grade(&q, &selected(&["b", "a"])), Ok(true));
+    assert_eq!(grade(&q, &selected(&["a"])), Ok(false));
+    assert_eq!(grade(&q, &selected(&["a", "b", "c"])), Ok(false));
 }
 
 #[test]
 fn multiple_choice_rejects_unusable_answers() {
     let q = question(multiple(&["a"]));
-    assert_eq!(q.grade(&selected(&[])), Err(AnswerError::Incomplete));
-    assert_eq!(q.grade(&selected(&["z"])), Err(AnswerError::Invalid));
-    assert_eq!(q.grade(&selected(&["a", "a"])), Err(AnswerError::Invalid));
+    assert_eq!(grade(&q, &selected(&[])), Err(AnswerError::Incomplete));
+    assert_eq!(grade(&q, &selected(&["z"])), Err(AnswerError::Invalid));
+    assert_eq!(grade(&q, &selected(&["a", "a"])), Err(AnswerError::Invalid));
     // 정답이 하나인 문항에서 여럿을 고르면 찍기라 받지 않는다.
-    assert_eq!(q.grade(&selected(&["a", "b"])), Err(AnswerError::Invalid));
-    assert_eq!(q.grade(&filled(&["a"])), Err(AnswerError::KindMismatch));
+    assert_eq!(grade(&q, &selected(&["a", "b"])), Err(AnswerError::Invalid));
+    assert_eq!(grade(&q, &filled(&["a"])), Err(AnswerError::KindMismatch));
 }
 
 #[test]
 fn blanks_ignore_outer_space_but_not_case() {
     let q = question(fill(&[&["await"], &["Ok", "Ok(())"]]));
-    assert_eq!(q.grade(&filled(&[" await\n", "Ok(())"])), Ok(true));
-    assert_eq!(q.grade(&filled(&["Await", "Ok"])), Ok(false));
-    assert_eq!(q.grade(&filled(&["Ok", "await"])), Ok(false));
+    assert_eq!(grade(&q, &filled(&[" await\n", "Ok(())"])), Ok(true));
+    assert_eq!(grade(&q, &filled(&["Await", "Ok"])), Ok(false));
+    assert_eq!(grade(&q, &filled(&["Ok", "await"])), Ok(false));
 }
 
 #[test]
 fn blanks_must_all_be_filled() {
     let q = question(fill(&[&["a"], &["b"]]));
-    assert_eq!(q.grade(&filled(&["a"])), Err(AnswerError::Incomplete));
-    assert_eq!(q.grade(&filled(&["a", "  "])), Err(AnswerError::Incomplete));
+    assert_eq!(grade(&q, &filled(&["a"])), Err(AnswerError::Incomplete));
     assert_eq!(
-        q.grade(&filled(&["a", "b", "c"])),
+        grade(&q, &filled(&["a", "  "])),
+        Err(AnswerError::Incomplete)
+    );
+    assert_eq!(
+        grade(&q, &filled(&["a", "b", "c"])),
         Err(AnswerError::Invalid)
     );
 }
@@ -108,28 +122,31 @@ fn blanks_must_all_be_filled() {
 #[test]
 fn code_order_accepts_swapped_identical_lines() {
     let q = question(code_order(&ORDER));
-    assert_eq!(q.grade(&ordered(&ORDER)), Ok(true));
-    assert_eq!(q.grade(&ordered(&["r", "t", "s", "p", "q"])), Ok(true));
-    assert_eq!(q.grade(&ordered(&["r", "p", "q", "t", "s"])), Ok(false));
+    assert_eq!(grade(&q, &ordered(&ORDER)), Ok(true));
+    assert_eq!(grade(&q, &ordered(&["r", "t", "s", "p", "q"])), Ok(true));
+    assert_eq!(grade(&q, &ordered(&["r", "p", "q", "t", "s"])), Ok(false));
 }
 
 #[test]
 fn code_order_needs_every_line_once() {
     let q = question(code_order(&ORDER));
-    assert_eq!(q.grade(&ordered(&["r", "t"])), Err(AnswerError::Incomplete));
     assert_eq!(
-        q.grade(&ordered(&["r", "t", "q", "p", "q"])),
+        grade(&q, &ordered(&["r", "t"])),
+        Err(AnswerError::Incomplete)
+    );
+    assert_eq!(
+        grade(&q, &ordered(&["r", "t", "q", "p", "q"])),
         Err(AnswerError::Invalid)
     );
     assert_eq!(
-        q.grade(&ordered(&["r", "t", "q", "p", "z"])),
+        grade(&q, &ordered(&["r", "t", "q", "p", "z"])),
         Err(AnswerError::Invalid)
     );
 }
 
 #[test]
 fn unusable_questions_are_rejected() {
-    let new = |kind| Question::new("q1", "지문", kind).map(|_| ());
+    let new = |kind| Question::new("q1", version(), "지문", kind).map(|_| ());
     assert_eq!(new(multiple(&[])), Err(QuestionError::BadKey));
     assert_eq!(new(multiple(&["z"])), Err(QuestionError::BadKey));
     assert_eq!(new(multiple(&["a", "b", "c"])), Err(QuestionError::BadKey));
@@ -148,7 +165,7 @@ fn unusable_questions_are_rejected() {
     };
     assert_eq!(new(duplicated), Err(QuestionError::DuplicateId));
     assert_eq!(
-        Question::new("q1", " ", multiple(&["a"])).map(|_| ()),
+        Question::new("q1", version(), " ", multiple(&["a"])).map(|_| ()),
         Err(QuestionError::Empty)
     );
 }
@@ -158,9 +175,47 @@ fn code_order_must_not_be_shown_already_solved() {
     // 보여주는 순서는 p q r s t. 내용이 같은 q·s를 바꿔도 화면의 코드는 정답 그대로다.
     let shown = code_order(&["p", "s", "r", "q", "t"]);
     assert_eq!(
-        Question::new("q1", "지문", shown).map(|_| ()),
+        Question::new("q1", version(), "지문", shown).map(|_| ()),
         Err(QuestionError::OrderRevealsAnswer)
     );
+}
+
+#[test]
+fn other_versions_and_revealed_answers_are_not_graded() {
+    let q = question(multiple(&["a"]));
+    let answer = selected(&["a"]);
+    let mut lesson = version();
+    lesson.lesson = "lesson-v2".into();
+    let mut assessment = version();
+    assessment.assessment = "assessment-v2".into();
+    for other in [lesson, assessment] {
+        assert_eq!(
+            q.grade(&other, &answer, false),
+            Err(AnswerError::VersionMismatch)
+        );
+    }
+    assert_eq!(
+        q.grade(&version(), &answer, true),
+        Err(AnswerError::AnswerRevealed)
+    );
+    let mut empty = version();
+    empty.assessment = " ".into();
+    assert_eq!(
+        Question::new("q1", empty, "지문", multiple(&["a"])).map(|_| ()),
+        Err(QuestionError::Empty)
+    );
+}
+
+#[test]
+fn debug_output_of_answers_carries_no_submitted_content() {
+    for answer in [
+        selected(&["secret-id"]),
+        filled(&["secret-code"]),
+        ordered(&["secret-line"]),
+    ] {
+        assert!(!format!("{answer:?}").contains("secret"));
+    }
+    assert_eq!(format!("{:?}", filled(&["a", "b"])), "Answer::FillBlank(2)");
 }
 
 #[test]

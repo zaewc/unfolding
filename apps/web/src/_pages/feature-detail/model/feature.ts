@@ -1,6 +1,9 @@
 import type { FeatureDetailStateKind } from "@/widgets/feature-detail-state";
+import type { FeatureFlow } from "./flow";
 
-export interface FeatureResult { readonly kind: Exclude<FeatureDetailStateKind, "loading"> }
+export type FeatureResult =
+  | { readonly kind: Exclude<FeatureDetailStateKind, "loading"> }
+  | { readonly kind: "ready"; readonly flow: FeatureFlow };
 
 export function readFeatureDetail(): Promise<FeatureResult> {
   return Promise.resolve({ kind: "not-connected" });

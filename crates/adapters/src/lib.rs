@@ -2,6 +2,7 @@
 
 pub mod account_deletion;
 pub mod ai;
+pub mod analysis;
 pub mod commit_source;
 pub mod connection_states;
 pub mod consent_store;

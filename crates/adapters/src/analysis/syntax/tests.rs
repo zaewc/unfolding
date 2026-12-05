@@ -1,0 +1,431 @@
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+use unfolding_domain::analysis::extraction::graph::{CONTRACT_VERSION, build_graph};
+
+use super::*;
+
+const FIXTURES: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../tests/fixtures/analysis/graph"
+);
+
+/// 디렉터리 아래 파일을 `/` 구분 상대 경로와 내용으로 모은다.
+fn read_project(root: &Path) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).expect("fixture dir") {
+            let path: PathBuf = entry.expect("entry").path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                let rel = path
+                    .strip_prefix(root)
+                    .expect("prefix")
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                out.push((rel, std::fs::read_to_string(&path).expect("utf-8 fixture")));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// 배열 원소 순서는 계약이 아니므로 정렬해 비교한다.
+fn sorted(v: &Value) -> Vec<String> {
+    let mut items: Vec<String> = v
+        .as_array()
+        .expect("array")
+        .iter()
+        .map(Value::to_string)
+        .collect();
+    items.sort();
+    items
+}
+
+#[test]
+fn fixture_graphs_match_expected() {
+    let expected: Value = serde_json::from_str(
+        &std::fs::read_to_string(format!("{FIXTURES}/expected.json")).expect("expected.json"),
+    )
+    .expect("json");
+    assert_eq!(expected["contract_version"], CONTRACT_VERSION);
+    let projects = expected["projects"].as_object().expect("projects");
+    assert_eq!(projects.len(), 3);
+    for (name, want) in projects {
+        let files = read_project(&Path::new(FIXTURES).join(name));
+        let extracted: Vec<_> = files
+            .iter()
+            .filter_map(|(path, content)| extract_file(path, content))
+            .collect();
+        let inventory: Vec<&str> = files.iter().map(|(p, _)| p.as_str()).collect();
+        let graph = serde_json::to_value(build_graph(&extracted, &inventory)).expect("serialize");
+        for key in ["edges", "external", "symbols"] {
+            assert_eq!(sorted(&graph[key]), sorted(&want[key]), "{name} {key}");
+        }
+        if let Some(reverse) = want.get("reverse_index") {
+            let want_keys: Vec<&String> =
+                reverse.as_object().expect("reverse_index").keys().collect();
+            let got_keys: Vec<&String> = graph["reverse_index"]
+                .as_object()
+                .expect("reverse_index")
+                .keys()
+                .collect();
+            assert_eq!(got_keys, want_keys, "{name} reverse_index keys");
+            for (to, froms) in reverse.as_object().expect("reverse_index") {
+                assert_eq!(
+                    sorted(&graph["reverse_index"][to]),
+                    sorted(froms),
+                    "{name} {to}"
+                );
+            }
+        }
+        assert_eq!(
+            graph["unsupported"],
+            Value::Array(Vec::new()),
+            "{name} unsupported"
+        );
+    }
+}
+
+fn imports(f: &FileExtraction) -> Vec<(u32, ImportSpec)> {
+    f.imports.iter().map(|i| (i.line, i.spec.clone())).collect()
+}
+
+fn js_spec(specifier: &str, form: JsForm, symbols: &[&str]) -> ImportSpec {
+    ImportSpec::Js {
+        specifier: specifier.to_owned(),
+        form,
+        symbols: symbols.iter().map(|s| (*s).to_owned()).collect(),
+    }
+}
+
+fn reasons(f: &FileExtraction) -> Vec<(Option<u32>, UnsupportedReason)> {
+    f.issues.iter().map(|i| (i.line, i.reason)).collect()
+}
+
+#[test]
+fn javascript_forms_and_non_literal_specifiers() {
+    let src = r#"import def, * as ns from "./a";
+import "./side";
+export * from "./b";
+export { x as y, z } from "./c";
+const fs = require("fs");
+const dyn = require(name);
+async function f() { return import(`./tpl/${n}`); }
+// import("./in-comment");
+const s = "require('./in-string')";
+export default class Widget {}
+"#;
+    let f = extract_file("src/a.js", src).expect("js");
+    assert_eq!(
+        imports(&f),
+        vec![
+            (1, js_spec("./a", JsForm::Static, &["default", "*"])),
+            (2, js_spec("./side", JsForm::Static, &[])),
+            (3, js_spec("./b", JsForm::Reexport, &["*"])),
+            (4, js_spec("./c", JsForm::Reexport, &["x", "z"])),
+            (5, js_spec("fs", JsForm::Static, &[])),
+        ]
+    );
+    assert_eq!(
+        reasons(&f),
+        vec![
+            (Some(6), UnsupportedReason::NonLiteralSpecifier),
+            (Some(7), UnsupportedReason::NonLiteralSpecifier),
+        ]
+    );
+    let symbols: Vec<_> = f
+        .symbols
+        .iter()
+        .map(|s| (s.name.as_str(), s.exported))
+        .collect();
+    assert_eq!(
+        symbols,
+        vec![
+            ("fs", false),
+            ("dyn", false),
+            ("f", false),
+            ("s", false),
+            ("Widget", true)
+        ]
+    );
+}
+
+#[test]
+fn typescript_declarations_and_tsx() {
+    let src = "export interface Props { a: string }\nexport type Id = string;\nenum Mode { A }\nexport abstract class Base {}\nlet [a, b] = pair;\n";
+    let f = extract_file("src/types.ts", src).expect("ts");
+    let symbols: Vec<_> = f
+        .symbols
+        .iter()
+        .map(|s| (s.name.as_str(), s.kind, s.exported))
+        .collect();
+    assert_eq!(
+        symbols,
+        vec![
+            ("Props", SymbolKind::Interface, true),
+            ("Id", SymbolKind::Type, true),
+            ("Mode", SymbolKind::Enum, false),
+            ("Base", SymbolKind::Class, true),
+        ]
+    );
+    let tsx = extract_file(
+        "src/App.tsx",
+        "import { Card } from \"./Card\";\nexport const App = () => <Card />;\n",
+    )
+    .expect("tsx");
+    assert!(tsx.issues.is_empty(), "{:?}", tsx.issues);
+    assert_eq!(
+        imports(&tsx),
+        vec![(1, js_spec("./Card", JsForm::Static, &["Card"]))]
+    );
+}
+
+#[test]
+fn python_nested_aliased_and_wildcard_imports() {
+    let src = "import os.path as p, json\nfrom ..core.base import Thing as T, other\nfrom .x import *\ntry:\n    import ujson\nexcept ImportError:\n    pass\n\n@decorator\ndef handler():\n    from . import late\n\nclass _Private:\n    pass\n\nVALUE = 1\n";
+    let f = extract_file("pkg/sub/mod.py", src).expect("py");
+    assert_eq!(
+        imports(&f),
+        vec![
+            (
+                1,
+                ImportSpec::PyImport {
+                    module: "os.path".into()
+                }
+            ),
+            (
+                1,
+                ImportSpec::PyImport {
+                    module: "json".into()
+                }
+            ),
+            (
+                2,
+                ImportSpec::PyFrom {
+                    level: 2,
+                    module: Some("core.base".into()),
+                    names: vec!["Thing".into(), "other".into()],
+                }
+            ),
+            (
+                3,
+                ImportSpec::PyFrom {
+                    level: 1,
+                    module: Some("x".into()),
+                    names: vec!["*".into()]
+                }
+            ),
+            (
+                5,
+                ImportSpec::PyImport {
+                    module: "ujson".into()
+                }
+            ),
+            (
+                11,
+                ImportSpec::PyFrom {
+                    level: 1,
+                    module: None,
+                    names: vec!["late".into()]
+                }
+            ),
+        ]
+    );
+    let symbols: Vec<_> = f
+        .symbols
+        .iter()
+        .map(|s| (s.name.as_str(), s.kind, s.line, s.exported))
+        .collect();
+    assert_eq!(
+        symbols,
+        vec![
+            ("handler", SymbolKind::Function, 10, true),
+            ("_Private", SymbolKind::Class, 13, false),
+            ("VALUE", SymbolKind::Variable, 16, true),
+        ]
+    );
+}
+
+#[test]
+fn rust_use_trees_and_items() {
+    let src = "use crate::a::{self, b::C as D, e::*};\npub use super::f;\nextern crate alloc;\nmod g;\n#[path = \"x.rs\"]\nmod h;\nmod inline { use crate::nope; }\npub(crate) fn hidden() {}\npub struct S;\nmacro_rules! m { () => {} }\n";
+    let f = extract_file("src/lib.rs", src).expect("rs");
+    let path = |p: &str| p.split("::").map(str::to_owned).collect::<Vec<_>>();
+    assert_eq!(
+        imports(&f),
+        vec![
+            (
+                1,
+                ImportSpec::RustUse {
+                    path: path("crate::a::self"),
+                    public: false
+                }
+            ),
+            (
+                1,
+                ImportSpec::RustUse {
+                    path: path("crate::a::b::C"),
+                    public: false
+                }
+            ),
+            (
+                1,
+                ImportSpec::RustUse {
+                    path: path("crate::a::e::*"),
+                    public: false
+                }
+            ),
+            (
+                2,
+                ImportSpec::RustUse {
+                    path: path("super::f"),
+                    public: true
+                }
+            ),
+            (
+                3,
+                ImportSpec::RustExternCrate {
+                    name: "alloc".into()
+                }
+            ),
+            (4, ImportSpec::RustMod { name: "g".into() }),
+        ]
+    );
+    assert_eq!(
+        reasons(&f),
+        vec![(Some(6), UnsupportedReason::UnresolvedModule)]
+    );
+    let symbols: Vec<_> = f
+        .symbols
+        .iter()
+        .map(|s| (s.name.as_str(), s.kind, s.exported))
+        .collect();
+    assert_eq!(
+        symbols,
+        vec![
+            ("hidden", SymbolKind::Function, false),
+            ("S", SymbolKind::Struct, true),
+            ("m", SymbolKind::Macro, false),
+        ]
+    );
+}
+
+#[test]
+fn syntax_errors_keep_partial_extraction() {
+    let f = extract_file(
+        "src/broken.ts",
+        "import { a } from \"./a\";\nfunction (( {\nexport const ok = 1;\n",
+    )
+    .expect("ts");
+    assert_eq!(f.issues[0].reason, UnsupportedReason::SyntaxError);
+    assert!(f.issues[0].line.is_some());
+    assert_eq!(imports(&f)[0], (1, js_spec("./a", JsForm::Static, &["a"])));
+}
+
+#[test]
+fn limits_stop_parsing_without_results() {
+    assert_eq!(extract_file("README.md", "# hi"), None);
+    let big = "x = 1\n".repeat(200_000);
+    let limits = Limits {
+        max_bytes: 1024,
+        timeout: Duration::from_secs(2),
+    };
+    let f = extract_file_with("big.py", &big, limits).expect("py");
+    assert_eq!(f.issues[0].detail.as_deref(), Some("size_limit"));
+    let f = extract_file_with(
+        "big.py",
+        &big,
+        Limits {
+            max_bytes: usize::MAX,
+            timeout: Duration::ZERO,
+        },
+    )
+    .expect("py");
+    assert_eq!(reasons(&f), vec![(None, UnsupportedReason::ParseAborted)]);
+    assert_eq!(f.issues[0].detail.as_deref(), Some("timeout"));
+    assert!(f.symbols.is_empty() && f.imports.is_empty());
+}
+
+#[test]
+fn deep_nesting_does_not_overflow() {
+    let depth = 20_000;
+    let rust = format!("use a::{}x{};\n", "{".repeat(depth), "}".repeat(depth));
+    let f = extract_file("src/lib.rs", &rust).expect("rs");
+    assert!(f.imports.len() <= 1);
+    assert!(
+        f.issues
+            .iter()
+            .any(|i| i.detail.as_deref() == Some("use_tree_limit"))
+    );
+    let js = format!("const v = {}1{};\n", "(".repeat(depth), ")".repeat(depth));
+    let f = extract_file("a.js", &js).expect("js");
+    assert_eq!(f.symbols.len(), 1);
+}
+
+#[test]
+fn local_export_clauses_mark_symbols_exported() {
+    let src = "const handler = () => {};\nfunction helper() {}\nimport { other } from \"./o\";\nexport { handler as GET, helper, other };\nconst main = 1;\nexport default main;\n";
+    let f = extract_file("app/api/route.ts", src).expect("ts");
+    let symbols: Vec<_> = f
+        .symbols
+        .iter()
+        .map(|s| (s.name.as_str(), s.line, s.exported))
+        .collect();
+    assert_eq!(
+        symbols,
+        vec![
+            ("handler", 1, false),
+            ("helper", 2, true),
+            ("main", 5, false),
+            ("GET", 1, true),
+            ("default", 5, true),
+        ]
+    );
+}
+
+#[test]
+fn rust_path_attribute_is_found_among_stacked_attributes() {
+    let src = "#[path = \"actual.rs\"]\n#[cfg(feature = \"x\")]\n/// docs\nmod wrong;\n#[cfg_attr(test, path = \"t.rs\")]\nmod other;\n#[cfg(test)]\nmod tests;\n";
+    let f = extract_file("src/lib.rs", src).expect("rs");
+    assert_eq!(
+        imports(&f),
+        vec![(
+            8,
+            ImportSpec::RustMod {
+                name: "tests".into()
+            }
+        )]
+    );
+    assert_eq!(
+        reasons(&f),
+        vec![
+            (Some(4), UnsupportedReason::UnresolvedModule),
+            (Some(6), UnsupportedReason::UnresolvedModule),
+        ]
+    );
+}
+
+#[test]
+fn constant_templates_resolve_and_wide_use_lists_are_bounded() {
+    let f = extract_file("a.js", "const m = import(`./lazy`);\n").expect("js");
+    assert_eq!(
+        imports(&f),
+        vec![(1, js_spec("./lazy", JsForm::Dynamic, &[]))]
+    );
+
+    let names: Vec<String> = (0..2000).map(|i| format!("n{i}")).collect();
+    let rs = format!("use a::{{{}}};\n", names.join(", "));
+    let f = extract_file("src/lib.rs", &rs).expect("rs");
+    assert_eq!(f.imports.len(), 1024);
+    assert_eq!(
+        reasons(&f),
+        vec![(Some(1), UnsupportedReason::ParseAborted)]
+    );
+    assert_eq!(f.issues[0].detail.as_deref(), Some("use_tree_limit"));
+}

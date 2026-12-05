@@ -56,7 +56,8 @@ const neighbors = (view: ProjectOverviewView, id: string) =>
 
 /**
  * Visible nodes per column. The scope (focus + 1-hop, or every feature) comes first and the
- * selection's 1-hop is appended after it, so selecting never moves a scope node.
+ * selection's 1-hop is appended after it, so selecting never moves a scope node. Focus and
+ * selection are reserved first, so a full scope never drops them.
  */
 export function atlasColumns(view: ProjectOverviewView, focus: string | null, sel: string | null) {
   const byName = (a: AtlasNode, b: AtlasNode) => a.name.localeCompare(b.name, "ko", { numeric: true }) || a.id.localeCompare(b.id);
@@ -64,11 +65,18 @@ export function atlasColumns(view: ProjectOverviewView, focus: string | null, se
   const pick = (ids: string[]) => ids.flatMap((id) => known.get(id) ?? []).sort(byName);
   const scope = focus && known.has(focus) ? [known.get(focus), ...pick(neighbors(view, focus))] : view.nodes.filter((n) => n.kind === "feature").sort(byName);
   const near = sel && sel !== focus ? [known.get(sel), ...pick(neighbors(view, sel))] : [];
-  const seen = new Set<string>();
-  const columns: Record<NodeKind, AtlasNode[]> = { feature: [], technology: [], module: [] };
+  // Focus and selection always get a slot; neighbors fill what is left of the cap.
+  const seen = new Set([focus, sel].filter((id): id is string => id !== null && known.has(id)));
   for (const n of [...scope, ...near]) {
-    if (n && !seen.has(n.id) && seen.size < CAP.nodes) {
+    if (n && seen.size < CAP.nodes) {
       seen.add(n.id);
+    }
+  }
+  const columns: Record<NodeKind, AtlasNode[]> = { feature: [], technology: [], module: [] };
+  const placed = new Set<string>();
+  for (const n of [...scope, ...near]) {
+    if (n && seen.has(n.id) && !placed.has(n.id)) {
+      placed.add(n.id);
       columns[n.kind].push(n);
     }
   }

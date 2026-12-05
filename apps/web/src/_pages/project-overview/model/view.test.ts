@@ -26,6 +26,15 @@ test("focus scopes to the node and its neighbors; an unknown focus falls back to
   assert.deepEqual(ids(atlasColumns(view, "missing", null)), ["f-a", "f-b"]);
 });
 
+test("a selection is kept when the scope already fills the cap", () => {
+  const features = Array.from({ length: 40 }, (_, i) => node(`f-${String(i).padStart(2, "0")}`, "feature"));
+  const full = { ...view, nodes: [...features, node("m", "module")], edges: [] };
+  const picked = atlasColumns(full, null, "m");
+  assert.equal(picked.count, 40);
+  assert.deepEqual(picked.columns.module.map((n) => n.id), ["m"]);
+  assert.equal(picked.columns.feature.length, 39);
+});
+
 test("path progress matches progress.rs: next waits for prerequisites", () => {
   const modules = [
     { concept: "a", role: "evidenced" as const, prerequisites: [] },

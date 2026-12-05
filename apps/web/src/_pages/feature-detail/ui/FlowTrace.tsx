@@ -24,7 +24,7 @@ export function FlowTrace({ flow, base, query, back, lessonBase }: {
   flow: FeatureFlow; base: string; query: Record<string, string | string[] | undefined>; back: string; lessonBase: string;
 }) {
   const { steps, targetSha } = flow;
-  const { dir, trace, selected, pos, index } = flowSelection(steps, query);
+  const { dir, trace, selected, pos, index } = flowSelection(flow, query);
   const path = trace?.path ?? [];
   const traced = trace ? { start: path[0].id, dir } : undefined;
   const link = (step: FlowStep) => flowHref(base, query, step.id, path.includes(step) ? traced : undefined);
@@ -47,6 +47,8 @@ export function FlowTrace({ flow, base, query, back, lessonBase }: {
             const stopsHere = trace?.boundary && at === path.length - 1;
             const evidence = stepEvidence(flow, step);
             const first = usableRefs(flow, step).ok.at(0);
+            // Selected background is tinted; muted small text falls below 4.5:1 on it.
+            const small = `text-sm ${isSelected ? "text-text" : ""}`;
             return (
               <li key={step.id} id={`step-${step.id}`} className="scroll-mt-4">
                 {stopsHere && dir === "backward" ? <Boundary dir={dir} /> : null}
@@ -57,14 +59,14 @@ export function FlowTrace({ flow, base, query, back, lessonBase }: {
                 ) : null}
                 {step.asyncBefore ? <p className="my-2 border-0 border-y-4 border-double border-muted py-2 text-sm">‖ 비동기 경계 — {step.asyncBefore}</p> : null}
                 <div className={`rounded p-4 ${LINE[evidence]} ${at >= 0 ? "border-4 border-text" : isSelected ? "border-2 border-primary" : "border border-border"} ${isSelected ? "bg-selected" : "bg-elevated"}`}>
-                  <p className="m-0 text-sm">
+                  <p className={`m-0 ${small}`}>
                     {i + 1}. {ROLE_TEXT[step.role]} · {EVIDENCE_TEXT[evidence]}{at >= 0 ? ` · 추적 ${at + 1}/${path.length}` : ""}{isSelected ? " · 선택됨" : ""}
                   </p>
                   <Link className="font-semibold underline" href={link(step)} replace scroll={false} aria-current={isSelected ? "step" : undefined}>{step.title}</Link>
-                  <p className="m-0 text-sm">{first ? <><code>{first.path}</code> · {lines(first.startLine, first.endLine)}</> : "연결된 코드 근거 없음 — 미해결 단계"}</p>
-                  {step.loop ? <p className="m-0 mt-2 text-sm">↻ 반복 경계(접힘): {step.loop} — 한 번의 구조만 표시</p> : null}
+                  <p className={`m-0 ${small}`}>{first ? <><code>{first.path}</code> · {lines(first.startLine, first.endLine)}</> : "연결된 코드 근거 없음 — 미해결 단계"}</p>
+                  {step.loop ? <p className={`m-0 mt-2 ${small}`}>↻ 반복 경계(접힘): {step.loop} — 한 번의 구조만 표시</p> : null}
                   {step.branches?.length ? (
-                    <ul aria-label="분기" className="mt-2 mb-0 list-none pl-0 text-sm">
+                    <ul aria-label="분기" className={`mt-2 mb-0 list-none pl-0 ${small}`}>
                       {step.branches.map((b) => <li key={b.condition}>◇ 분기 조건: {b.condition} → {b.outcome}</li>)}
                     </ul>
                   ) : null}

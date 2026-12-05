@@ -58,16 +58,18 @@ export function stepEvidence(flow: FeatureFlow, step: FlowStep): Evidence {
   return usableRefs(flow, step).ok.length ? step.evidence : "unresolved";
 }
 
-// Follow the ordered relations from a start step; an unresolved edge or a stopAfter boundary ends the
-// trace instead of guessing a path.
-export function tracePath(steps: readonly FlowStep[], startId: string, dir: TraceDir) {
+// Follow the ordered relations from a start step. Stop instead of guessing a path at a stopAfter
+// boundary, a missing or unresolved edge, or a step without verified references (either direction).
+export function tracePath(flow: FeatureFlow, startId: string, dir: TraceDir) {
+  const { steps } = flow;
   const start = steps.findIndex((step) => step.id === startId);
   if (start < 0) {return null;}
   const path = [steps[start]];
   const delta = dir === "forward" ? 1 : -1;
   for (let i = start + delta; i >= 0 && i < steps.length; i += delta) {
     const [before, after] = dir === "forward" ? [steps[i - 1], steps[i]] : [steps[i], steps[i + 1]];
-    if (before.stopAfter || after.edgeIn?.evidence === "unresolved") {return { path, boundary: true };}
+    const edge = after.edgeIn?.evidence;
+    if (before.stopAfter || !edge || edge === "unresolved" || stepEvidence(flow, steps[i]) === "unresolved") {return { path, boundary: true };}
     path.push(steps[i]);
   }
   return { path, boundary: false };
@@ -78,9 +80,10 @@ const one = (value: string | string[] | undefined) => (Array.isArray(value) ? va
 const KEEP = ["from", "snapshot", "focus", "trail", "exp", "kind", "ev", "scale"] as const;
 
 /** URL state (sel, trace, dir) → selection and trace; unknown IDs fall back to the first step. */
-export function flowSelection(steps: readonly FlowStep[], query: Query) {
+export function flowSelection(flow: FeatureFlow, query: Query) {
+  const { steps } = flow;
   const dir: TraceDir = one(query.dir) === "backward" ? "backward" : "forward";
-  const trace = tracePath(steps, one(query.trace) ?? "", dir);
+  const trace = tracePath(flow, one(query.trace) ?? "", dir);
   const fromSel = steps.find((step) => step.id === one(query.sel));
   const selected = trace ? (trace.path.find((step) => step === fromSel) ?? trace.path[0]) : (fromSel ?? steps[0]);
   return { dir, trace, selected, pos: trace ? trace.path.indexOf(selected) : -1, index: steps.indexOf(selected) };

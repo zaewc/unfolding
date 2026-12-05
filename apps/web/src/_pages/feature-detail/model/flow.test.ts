@@ -15,11 +15,20 @@ const steps = [
 const flow: FeatureFlow = { featureName: "f", projectName: "p", branch: "main", snapshotId: "s", targetSha: "a1", scope: "", steps };
 
 test("trace stops at unresolved boundaries in both directions", () => {
-  assert.deepEqual(tracePath(steps, "a", "forward")?.path.map((s) => s.id), ["a", "b", "c"]);
-  assert.equal(tracePath(steps, "a", "forward")?.boundary, true);
-  assert.deepEqual(tracePath(steps, "d", "backward"), { path: [steps[3]], boundary: true });
-  assert.deepEqual(tracePath(steps, "c", "backward"), { path: [steps[2], steps[1], steps[0]], boundary: false });
-  assert.equal(tracePath(steps, "missing", "forward"), null);
+  assert.deepEqual(tracePath(flow, "a", "forward")?.path.map((s) => s.id), ["a", "b", "c"]);
+  assert.equal(tracePath(flow, "a", "forward")?.boundary, true);
+  assert.deepEqual(tracePath(flow, "d", "backward"), { path: [steps[3]], boundary: true });
+  assert.deepEqual(tracePath(flow, "c", "backward"), { path: [steps[2], steps[1], steps[0]], boundary: false });
+  assert.equal(tracePath(flow, "missing", "forward"), null);
+});
+
+test("trace stops at a step whose references are not verified, and at a missing edge", () => {
+  const stale = { ...flow, steps: [steps[0], step("b", { edgeIn: steps[1].edgeIn, refs: [{ ...ref, commitSha: "old" }] }), step("c", { edgeIn: steps[1].edgeIn })] };
+  assert.deepEqual(tracePath(stale, "a", "forward"), { path: [stale.steps[0]], boundary: true });
+  assert.deepEqual(tracePath(stale, "c", "backward"), { path: [stale.steps[2]], boundary: true });
+  const noEdge = { ...flow, steps: [steps[0], step("b")] };
+  assert.deepEqual(tracePath(noEdge, "a", "forward"), { path: [noEdge.steps[0]], boundary: true });
+  assert.deepEqual(tracePath(noEdge, "b", "backward"), { path: [noEdge.steps[1]], boundary: true });
 });
 
 test("mixed-SHA and broken references are rejected and leave the step unresolved", () => {
@@ -30,10 +39,10 @@ test("mixed-SHA and broken references are rejected and leave the step unresolved
 });
 
 test("selection follows the trace and links keep only D4 context", () => {
-  const sel = flowSelection(steps, { trace: "a", dir: "forward", sel: "d" });
+  const sel = flowSelection(flow, { trace: "a", dir: "forward", sel: "d" });
   assert.equal(sel.selected.id, "a");
-  assert.equal(flowSelection(steps, { trace: "a", sel: "c" }).pos, 2);
-  assert.equal(flowSelection(steps, { sel: "nope" }).selected.id, "a");
+  assert.equal(flowSelection(flow, { trace: "a", sel: "c" }).pos, 2);
+  assert.equal(flowSelection(flow, { sel: "nope" }).selected.id, "a");
   assert.equal(flowHref("/projects/p/features/f", { from: "/projects/p", code: "x", sel: "a" }, "b", { start: "a", dir: "backward" }),
     "/projects/p/features/f?from=%2Fprojects%2Fp&sel=b&trace=a&dir=backward");
 });

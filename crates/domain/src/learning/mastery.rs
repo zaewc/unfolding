@@ -171,7 +171,7 @@ impl ConceptMastery {
 }
 
 /// 다른 문항을 0보다 크고 `min_gap` 이상인 간격 뒤에 맞혔다.
-fn spaced(earlier: &Observation, later: &Observation, min_gap: Duration) -> bool {
+pub(super) fn spaced(earlier: &Observation, later: &Observation, min_gap: Duration) -> bool {
     let gap = later.at.duration_since(earlier.at);
     earlier.item != later.item && gap.is_ok_and(|gap| !gap.is_zero() && gap >= min_gap)
 }

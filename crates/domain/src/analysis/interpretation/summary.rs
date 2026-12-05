@@ -52,6 +52,18 @@ impl SourceFile {
             _ => None,
         }
     }
+
+    pub(super) fn path(&self) -> &str {
+        &self.path
+    }
+
+    pub(super) fn blob_sha(&self) -> &str {
+        &self.blob_sha
+    }
+
+    pub(super) fn masked_content(&self) -> &str {
+        &self.masked_content
+    }
 }
 
 /// 캐시를 재사용할 수 있는 권한 경계.

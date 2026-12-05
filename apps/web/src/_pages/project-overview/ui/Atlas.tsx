@@ -3,7 +3,7 @@
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { EVIDENCE_LABEL } from "@/entities/analysis-review";
-import { atlasColumns, KIND_LABEL, KINDS, type AtlasEdge, type ProjectOverviewView } from "../model/view";
+import { atlasColumns, KIND_LABEL, KINDS, labelOffsets, resolveContext, type AtlasEdge, type ProjectOverviewView } from "../model/view";
 
 const RELATION: Record<AtlasEdge["relation"], string> = { uses: "사용", learns: "학습", prerequisite: "선수" };
 const W = 200;
@@ -11,7 +11,9 @@ const H = 72;
 const at = (col: number, row: number) => ({ x: 24 + col * 280, y: 24 + row * 96 });
 const button = "min-h-11 rounded border border-muted bg-elevated px-3 text-sm font-semibold text-text hover:bg-selected";
 
-const wideQuery = "(min-width: 768px)";
+// em in a media query follows the browser's text size, so enlarging text fires a change event
+// (48em = 768px at the default 16px; at 200% text the map needs 1536px).
+const wideQuery = "(min-width: 48em)";
 const subscribe = (fn: () => void) => {
   const mq = matchMedia(wideQuery);
   mq.addEventListener("change", fn);
@@ -23,19 +25,16 @@ export function Atlas({ view }: { view: ProjectOverviewView }) {
   const pathname = usePathname();
   const params = useSearchParams();
   // Auto mode: the list on narrow screens or enlarged text, where fixed map slots would overflow.
-  const wide = useSyncExternalStore(subscribe, () => matchMedia(wideQuery).matches && parseFloat(getComputedStyle(document.documentElement).fontSize) <= 20, () => true);
+  const wide = useSyncExternalStore(subscribe, () => matchMedia(wideQuery).matches, () => true);
   const [mode, setMode] = useState<"map" | "list" | null>(null);
   // Viewport is component state: URL selection changes re-render without remounting, so it stays.
   const [vp, setVp] = useState({ x: 0, y: 0, zoom: 1 });
   const drag = useRef<{ x: number; y: number } | null>(null);
-  const pushed = useRef(0);
+  // URLs this Atlas pushed for focus; collapse goes back only while the current URL is the top one.
+  const pushed = useRef<string[]>([]);
 
   const known = new Map(view.nodes.map((n) => [n.id, n]));
-  const valid = (key: string) => { const id = params.get(key); return id && known.has(id) ? id : null; };
-  const focus = valid("focus");
-  const sel = valid("sel");
-  const missing = (params.has("focus") && !focus) || (params.has("sel") && !sel);
-  const trail = (params.get("trail") ?? "").split(",").filter((id) => known.has(id));
+  const { focus, sel, trail, notice } = resolveContext(view, new URLSearchParams(params.toString()));
   const { columns, edges, count } = atlasColumns(view, focus, sel);
   const slot = new Map(KINDS.flatMap((k, col) => columns[k].map((n, row) => [n.id, at(col, row)] as const)));
   const shown = KINDS.flatMap((k) => columns[k]);
@@ -53,18 +52,23 @@ export function Atlas({ view }: { view: ProjectOverviewView }) {
   // D4: selection is replace, focus is push; neither touches the viewport.
   const select = (id: string) => { router.replace(href({ sel: id }), { scroll: false }); };
   const focusOn = (id: string) => {
-    pushed.current += 1;
-    router.push(href({ sel: id, focus: id, trail: [...trail, ...(focus ? [focus] : [])].join(",") || null }), { scroll: false });
+    const to = href({ sel: id, focus: id, trail: [...trail, ...(focus ? [focus] : [])].join(",") || null });
+    pushed.current.push(to);
+    router.push(to, { scroll: false });
   };
   const parent = trail.at(-1) ?? null;
   const collapse = () => {
-    if (pushed.current > 0) {
-      pushed.current -= 1;
+    // After browser Back the current URL is no longer the last push: replace instead of leaving.
+    if (pushed.current.at(-1) === `${pathname}?${params}`) {
+      pushed.current.pop();
       router.back();
     } else {
+      pushed.current = [];
       router.replace(href({ sel: focus, focus: parent, trail: trail.slice(0, -1).join(",") || null }), { scroll: false });
     }
   };
+  const farOf = (e: AtlasEdge) => (e.from === sel || (e.to !== sel && e.from === focus) ? e.to : e.from);
+  const labelY = labelOffsets(edges.map(farOf), H);
   const pan = (dx: number, dy: number) => { setVp((v) => ({ ...v, x: v.x + dx, y: v.y + dy })); };
   const zoom = (z: number) => { setVp((v) => ({ ...v, zoom: Math.min(2, Math.max(0.5, z)) })); };
 
@@ -86,7 +90,7 @@ export function Atlas({ view }: { view: ProjectOverviewView }) {
       <div className="min-w-0">
         <h2 id="atlas-title" className="px-4">지식 지도</h2>
         <p className="m-0 px-4 text-sm">초점: 전체 기능{[...trail, ...(focus ? [focus] : [])].map((id) => ` › ${name(id)}`).join("")} · 표시 {count}개</p>
-        {missing && <p role="status" className="m-0 px-4 text-sm">요청한 대상이 이 snapshot에 없어 전체 기능 범위로 표시합니다.</p>}
+        {notice && <p role="status" className="m-0 px-4 text-sm">{notice}</p>}
         <div role="group" aria-label="지도 조작" className="flex flex-wrap gap-2 border-b border-border px-4 py-2">
           <button type="button" className={button} aria-pressed={current === "map"} onClick={() => { setMode("map"); }}>지도</button>
           <button type="button" className={button} aria-pressed={current === "list"} onClick={() => { setMode("list"); }}>목록</button>
@@ -121,7 +125,7 @@ export function Atlas({ view }: { view: ProjectOverviewView }) {
             <div className="absolute left-0 top-0 origin-top-left transition-transform duration-150 motion-reduce:transition-none"
               style={{ transform: `translate(${vp.x}px, ${vp.y}px) scale(${vp.zoom})` }}>
               <svg width={1} height={1} className="absolute left-0 top-0 overflow-visible" aria-hidden="true">
-                {edges.map((e) => {
+                {edges.map((e, i) => {
                   const a = slot.get(e.from);
                   const b = slot.get(e.to);
                   if (!a || !b) { return null; }
@@ -129,13 +133,13 @@ export function Atlas({ view }: { view: ProjectOverviewView }) {
                   const x1 = l.x + W;
                   const x2 = l.x === r.x ? r.x + W : r.x;
                   const bow = l.x === r.x ? x1 + 48 : (x1 + x2) / 2;
-                  const far = e.from === sel || (e.to !== sel && e.from === focus) ? b : a;
+                  const far = farOf(e) === e.to ? b : a;
                   return (
                     <g key={`${e.from}-${e.to}`}>
                       <path d={`M${x1},${l.y + H / 2} C${bow},${l.y + H / 2} ${bow},${r.y + H / 2} ${x2},${r.y + H / 2}`}
                         fill="none" stroke="var(--color-muted)" strokeWidth={2} strokeDasharray={e.verified ? undefined : "8 5"} />
-                      {/* Label above the far node: every node has its own slot, so labels never collide. */}
-                      <text x={far.x + W / 2} y={far.y - 6} textAnchor="middle" fontSize={12}
+                      {/* Each far node has its own label slots, so labels sharing a node never overlap. */}
+                      <text x={far.x + W / 2} y={far.y + (labelY[i] ?? -6)} textAnchor="middle" fontSize={12}
                         fill="var(--color-text)" stroke="var(--color-surface)" strokeWidth={4} paintOrder="stroke">
                         {RELATION[e.relation]} · {e.verified ? "근거 확인" : "추론"}
                       </text>

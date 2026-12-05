@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { atlasColumns, pathProgress, type AtlasNode, type ProjectOverviewView } from "./view.ts";
+import { atlasColumns, labelOffsets, pathProgress, resolveContext, type AtlasNode, type ProjectOverviewView } from "./view.ts";
 
 const node = (id: string, kind: AtlasNode["kind"]): AtlasNode => ({ id, kind, name: id, summary: "", evidence: "direct", references: 1 });
 const view: ProjectOverviewView = {
@@ -43,4 +43,22 @@ test("path progress matches progress.rs: next waits for prerequisites", () => {
   assert.deepEqual(pathProgress(modules, new Set()), { completed: 0, total: 2, next: "a" });
   assert.deepEqual(pathProgress(modules, new Set(["a"])), { completed: 1, total: 2, next: "b" });
   assert.deepEqual(pathProgress(modules, new Set(["a", "b"])), { completed: 2, total: 2, next: null });
+});
+
+test("an unknown selection keeps a valid focus and says only the selection was cleared", () => {
+  const r = resolveContext(view, new URLSearchParams("focus=t&sel=missing"));
+  assert.equal(r.focus, "t");
+  assert.equal(r.sel, null);
+  assert.match(r.notice ?? "", /선택을 해제/);
+});
+
+test("an unknown focus falls back to all features with a matching notice", () => {
+  const r = resolveContext(view, new URLSearchParams("focus=missing&sel=f-a&trail=t"));
+  assert.deepEqual([r.focus, r.sel, r.trail], [null, null, []]);
+  assert.match(r.notice ?? "", /전체 기능/);
+  assert.equal(resolveContext(view, new URLSearchParams("focus=t&sel=m")).notice, null);
+});
+
+test("labels sharing a far node get separate slots", () => {
+  assert.deepEqual(labelOffsets(["m", "t", "m"], 72), [-6, -6, 88]);
 });

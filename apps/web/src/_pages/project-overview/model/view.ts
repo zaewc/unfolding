@@ -84,6 +84,32 @@ export function atlasColumns(view: ProjectOverviewView, focus: string | null, se
   return { columns, edges, count: seen.size };
 }
 
+/**
+ * D4 context from the URL. An unknown focus drops back to all features (and the selection with
+ * it, since its 1-hop no longer has a scope); an unknown selection only clears the selection.
+ */
+export function resolveContext(view: ProjectOverviewView, q: URLSearchParams) {
+  const known = new Set(view.nodes.map((n) => n.id));
+  const read = (key: string) => { const id = q.get(key); return id && known.has(id) ? id : null; };
+  const focusMissing = q.has("focus") && !read("focus");
+  const selMissing = q.has("sel") && !read("sel");
+  const trail = (q.get("trail") ?? "").split(",").filter((id) => known.has(id));
+  if (focusMissing) {
+    return { focus: null, sel: null, trail: [], notice: "요청한 초점이 이 snapshot에 없어 전체 기능 범위로 표시합니다." };
+  }
+  return { focus: read("focus"), sel: read("sel"), trail, notice: selMissing ? "요청한 선택 대상이 이 snapshot에 없어 선택을 해제했습니다." : null };
+}
+
+/** Label slots per far node: the first label sits above the node, the rest below it. */
+export function labelOffsets(fars: readonly string[], height: number) {
+  const seen = new Map<string, number>();
+  return fars.map((id) => {
+    const i = seen.get(id) ?? 0;
+    seen.set(id, i + 1);
+    return i === 0 ? -6 : height + 2 + i * 14;
+  });
+}
+
 /** progress.rs path_progress: completed modules and the first one whose prerequisites are done. */
 export function pathProgress(modules: readonly PathModule[], completed: ReadonlySet<string>) {
   return {

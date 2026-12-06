@@ -85,10 +85,17 @@ impl Rubric {
         {
             return Err(RubricError::Invalid);
         }
+        // 검사한 텍스트를 그대로 보낸다.
         Ok(Self {
-            question,
+            question: question.trim().into(),
             code,
-            criteria,
+            criteria: criteria
+                .into_iter()
+                .map(|c| Criterion {
+                    id: c.id,
+                    description: c.description.trim().into(),
+                })
+                .collect(),
         })
     }
 }
@@ -257,9 +264,14 @@ pub async fn grade(
     )
     .await
     .map_err(GradingError::Stage)?;
+    // 검증한 근거와 같은 값을 돌려준다.
+    let mut criteria = reply.criteria;
+    for result in &mut criteria {
+        result.evidence = result.evidence.trim().into();
+    }
     Ok(Grade {
-        outcome: outcome(&reply.criteria),
-        criteria: reply.criteria,
+        outcome: outcome(&criteria),
+        criteria,
         feedback: reply.feedback.trim().into(),
         version: GRADING_VERSION,
     })

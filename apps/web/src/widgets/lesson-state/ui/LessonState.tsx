@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useTransition } from "react";
-import { LESSON_COPY, type LessonState as State } from "../model/lesson";
+import { LESSON_COPY, type LessonState as State, returnLabel } from "../model/lesson";
 
 export function LessonState({ state, back, retry }: { state: State; back?: string; retry?: () => void }) {
   const router = useRouter();
@@ -34,7 +34,7 @@ export function LessonState({ state, back, retry }: { state: State; back?: strin
         )}
       </section>
       <p className="note">모듈·레슨 버전·코드 근거와 학습 단계는 접근 권한과 실제 데이터를 확인한 뒤 표시합니다. 방문만으로 학습 성취가 기록되지는 않습니다.</p>
-      <Link className="button max-w-full break-keep text-center" href={overview}>프로젝트 지식 지도로 돌아가기</Link>
+      <Link className="button max-w-full break-keep text-center" href={overview}>{returnLabel(overview)}</Link>
     </main>
   );
 }

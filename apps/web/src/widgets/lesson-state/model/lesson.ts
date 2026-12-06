@@ -13,3 +13,7 @@ export const LESSON_COPY = {
   revoked: { title: "권한 회수", body: "저장소 접근 권한을 확인할 수 없어 레슨과 코드 근거에 접근할 수 없습니다. 저장소 연결과 권한을 다시 확인해 주세요." },
   deleting: { title: "삭제 진행 중", body: "삭제가 완료될 때까지 레슨과 코드 근거에 접근할 수 없습니다." },
 } satisfies Record<LessonState, { readonly title: string; readonly body: string }>;
+
+export function returnLabel(back: string): string {
+  return /^\/projects\/[^/?]+\/features\//.test(back) ? "기능 흐름으로 돌아가기" : "프로젝트 지식 지도로 돌아가기";
+}

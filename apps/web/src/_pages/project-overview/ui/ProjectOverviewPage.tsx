@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { readSession, SESSION_COOKIE } from "@/shared/api";
 import { readProjectOverview } from "../model/overview";
 import { OverviewState } from "@/widgets/project-overview-state";
+import { OverviewContent } from "./OverviewContent";
 
 const CONTEXT_KEYS = ["snapshot", "focus", "sel", "trail", "exp", "kind", "ev", "scale", "trace", "dir", "from"] as const;
 
@@ -27,5 +28,5 @@ export async function ProjectOverviewPage({ searchParams }: {
   }
   // D4 context stays in the URL; no restore, redirect or ID claim before authorized data exists.
   const result = await readProjectOverview();
-  return <OverviewState state={result.kind} />;
+  return result.kind === "ready" ? <OverviewContent view={result.view} context={context} /> : <OverviewState state={result.kind} />;
 }

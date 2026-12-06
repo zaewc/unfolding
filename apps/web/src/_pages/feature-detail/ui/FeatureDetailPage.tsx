@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { readSession, SESSION_COOKIE } from "@/shared/api";
 import { FeatureDetailState } from "@/widgets/feature-detail-state";
 import { featureReturn, readFeatureDetail } from "../model/feature";
+import { FlowTrace } from "./FlowTrace";
 
 export async function FeatureDetailPage({ params, searchParams }: {
   params: Promise<{ projectId: string; featureId: string }>;
@@ -10,7 +11,7 @@ export async function FeatureDetailPage({ params, searchParams }: {
 }) {
   const jar = await cookies();
   const session = await readSession(jar.get(SESSION_COOKIE)?.value);
-  const { projectId } = await params;
+  const { projectId, featureId } = await params;
   const raw = await searchParams;
   const back = featureReturn(projectId, raw.from);
   switch (session.kind) {
@@ -19,5 +20,8 @@ export async function FeatureDetailPage({ params, searchParams }: {
     case "signed-in": break;
   }
   const result = await readFeatureDetail();
-  return <FeatureDetailState state={result.kind} back={back} />;
+  if (result.kind !== "ready") {return <FeatureDetailState state={result.kind} back={back} />;}
+  if (!result.flow.steps.length) {return <FeatureDetailState state="empty" back={back} />;}
+  const base = `/projects/${encodeURIComponent(projectId)}/features/${encodeURIComponent(featureId)}`;
+  return <FlowTrace flow={result.flow} base={base} query={raw} back={back} lessonBase={`/projects/${encodeURIComponent(projectId)}/lesson/`} />;
 }

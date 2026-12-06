@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { lessonReturn, readLesson } from "./lesson.ts";
+import { type LessonStep, type LessonView, lessonReturn, lessonSteps, parseReference, readLesson, STEP_ORDER } from "./lesson.ts";
 
 test("an unavailable lesson source is not presented as an empty lesson", async () => {
   assert.equal((await readLesson()).kind, "not-connected");
@@ -13,4 +13,26 @@ test("lesson return preserves overview context without following external or oth
     assert.equal(lessonReturn("p-1", from), "/projects/p-1");
   }
   assert.equal(lessonReturn("p-1", ["/projects/p-1?sel=first&sel=second", "//evil.test"]), "/projects/p-1?sel=first");
+});
+
+const section = (step: LessonStep, references: string[] = []) => ({ step, body: `${step} 본문`, references });
+const lesson = (sections: LessonView["sections"]): LessonView => ({
+  title: "주문 상태 전이", version: "lv-1", snapshotSha: "0123456789abcdef", minutes: 6, sections,
+  progress: { stage: "learning", needsReverification: false },
+});
+
+test("code references follow the domain path:start-end rule and are never repaired", () => {
+  assert.deepEqual(parseReference("src/a:b.ts:3-9"), { path: "src/a:b.ts", start: 3, end: 9 });
+  for (const bad of ["src/a.ts", "src/a.ts:9-3", "src/a.ts:0-2", "src/a.ts:1-", "src/a.ts:-1-2", ":1-2", "src/a.ts:1-2 "]) {
+    assert.equal(parseReference(bad), null, bad);
+  }
+});
+
+test("lesson steps render only the five published steps in order", () => {
+  const full = STEP_ORDER.map((step) => section(step, step === "understand" ? ["src/order.ts:10-24"] : []));
+  assert.deepEqual(lessonSteps(lesson(full))?.[1].references, [{ path: "src/order.ts", start: 10, end: 24 }]);
+  assert.equal(lessonSteps(lesson(full.slice(0, 4))), null);
+  assert.equal(lessonSteps(lesson([full[1], full[0], ...full.slice(2)])), null);
+  assert.equal(lessonSteps(lesson([{ ...full[0], body: "  " }, ...full.slice(1)])), null);
+  assert.equal(lessonSteps(lesson([full[0], section("understand", ["src/order.ts"]), ...full.slice(2)])), null);
 });

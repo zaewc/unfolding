@@ -2,7 +2,8 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { readSession, SESSION_COOKIE } from "@/shared/api";
 import { LessonState } from "@/widgets/lesson-state";
-import { lessonReturn, readLesson } from "../model/lesson";
+import { lessonReturn, lessonSteps, readLesson } from "../model/lesson";
+import { LessonContent } from "./LessonContent";
 
 export async function LessonPage({ params, searchParams }: {
   params: Promise<{ projectId: string; lessonId: string }>;
@@ -19,5 +20,7 @@ export async function LessonPage({ params, searchParams }: {
     case "signed-in": break;
   }
   const result = await readLesson();
-  return <LessonState state={result.kind} back={back} />;
+  if (result.kind !== "ready") {return <LessonState state={result.kind} back={back} />;}
+  const steps = lessonSteps(result.lesson);
+  return steps ? <LessonContent lesson={result.lesson} steps={steps} back={back} /> : <LessonState state="partial" back={back} />;
 }

@@ -1,6 +1,6 @@
 //! #56 live rubric agreement. Ignored by default: it calls JEB (an external transfer) with
 //! synthetic answers only. Needs `UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED=true` and
-//! `UNFOLDING_JEB_EVAL_TOKEN`; set `UNFOLDING_JEB_EVAL_MODEL` to the model to measure.
+//! `UNFOLDING_JEB_EVAL_TOKEN`. The model defaults to `flash-next`; set `UNFOLDING_JEB_EVAL_MODEL` to measure another.
 //!
 //! `cargo test -p unfolding-adapters --test grading_agreement -- --ignored --nocapture`
 
@@ -67,7 +67,8 @@ async fn measure_rubric_agreement_with_human_labels() {
         "external AI transfer is off"
     );
     let token = std::env::var("UNFOLDING_JEB_EVAL_TOKEN").expect("UNFOLDING_JEB_EVAL_TOKEN");
-    let model = std::env::var("UNFOLDING_JEB_EVAL_MODEL").expect("UNFOLDING_JEB_EVAL_MODEL");
+    // The only chat model JEB listed on 2026-12-07 (`/api/services`); override to measure another.
+    let model = std::env::var("UNFOLDING_JEB_EVAL_MODEL").unwrap_or_else(|_| "flash-next".into());
     let http = unfolding_adapters::github_oauth::http_client().unwrap();
     let provider = Jeb::new(http, JEB_URL, token);
     let rubric = Rubric::new(

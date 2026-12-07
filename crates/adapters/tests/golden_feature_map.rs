@@ -81,35 +81,70 @@ fn config() -> Config {
     }
 }
 
-/// `.git`(worktree에서는 파일)을 뺀 파일을 `/` 구분 상대 경로순으로 읽는다.
-/// UTF-8이 아닌 파일은 분석하지 않는다.
-fn read_tree(root: &Path) -> Vec<(String, String)> {
+/// 골든 디렉터리 안의 합성 사례 파일을 `/` 구분 상대 경로로 나열한다.
+fn walk(root: &Path) -> Vec<String> {
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
         for entry in std::fs::read_dir(&dir).expect("읽을 수 있는 디렉터리") {
             let path: PathBuf = entry.expect("디렉터리 항목").path();
-            if path.file_name().is_some_and(|name| name == ".git") {
+            if std::fs::symlink_metadata(&path)
+                .expect("파일 정보")
+                .is_dir()
+            {
+                stack.push(path);
                 continue;
             }
-            let kind = std::fs::symlink_metadata(&path)
-                .expect("파일 정보")
-                .file_type();
-            if kind.is_dir() {
-                stack.push(path);
-            } else if kind.is_file() {
-                let relative = path.strip_prefix(root).expect("checkout 안의 경로");
-                let relative: Vec<_> = relative
-                    .components()
-                    .map(|part| part.as_os_str().to_string_lossy().into_owned())
-                    .collect();
-                if let Ok(content) = String::from_utf8(std::fs::read(&path).expect("파일 읽기"))
-                {
-                    out.push((relative.join("/"), content));
-                }
-            }
+            let relative: Vec<_> = path
+                .strip_prefix(root)
+                .expect("checkout 안의 경로")
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                .collect();
+            out.push(relative.join("/"));
         }
     }
+    out
+}
+
+/// 외부 checkout에서 커밋된 파일만 나열한다. 무시된 로컬 파일은 `git status`에 나오지 않으므로
+/// 작업 트리를 훑지 않는다.
+fn tracked(root: &Path) -> Vec<String> {
+    git(root, &["ls-files", "-z"])
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// 경로·크기로 inventory 제외를 먼저 판단하고, 남은 UTF-8 파일만 읽는다.
+fn read_files(root: &Path, paths: Vec<String>, config: &Config) -> Vec<(String, String)> {
+    let mut out: Vec<_> = paths
+        .into_iter()
+        .filter_map(|path| {
+            let full = root.join(&path);
+            let meta = std::fs::symlink_metadata(&full).expect("파일 정보");
+            let entry_type = if meta.is_symlink() {
+                EntryType::Symlink
+            } else if meta.is_dir() {
+                // ls-files는 submodule을 디렉터리 경로로 돌려준다.
+                EntryType::Submodule
+            } else {
+                EntryType::File
+            };
+            let probe = Entry {
+                path: &path,
+                size_bytes: meta.len(),
+                entry_type,
+                content: None,
+            };
+            if let Outcome::Exclude(_) = inventory(&probe, config) {
+                return None;
+            }
+            let content = String::from_utf8(std::fs::read(&full).expect("파일 읽기")).ok()?;
+            Some((path, content))
+        })
+        .collect();
     out.sort();
     out
 }
@@ -117,12 +152,13 @@ fn read_tree(root: &Path) -> Vec<(String, String)> {
 async fn map_repository(
     provider: &impl Provider,
     root: &Path,
+    paths: Vec<String>,
     model: &str,
     call_id: &str,
 ) -> Mapping {
     let config = config();
     // 제품처럼 inventory(#35)를 통과한 파일만 그래프와 모델 입력에 쓴다.
-    let included: Vec<_> = read_tree(root)
+    let included: Vec<_> = read_files(root, paths, &config)
         .into_iter()
         .filter_map(|(path, content)| {
             let entry = Entry {
@@ -238,7 +274,8 @@ async fn synthetic_golden_case_keeps_only_existing_references() {
         { "name": "Cluster", "evidence": ["app.py:7#Kubernetes", "k8s.yaml:1"] },
     ]});
     let source = Path::new(GOLDEN).join("injection");
-    let mapping = map_repository(&Fixed(reply.to_string()), &source, "model", "mock").await;
+    let paths = walk(&source);
+    let mapping = map_repository(&Fixed(reply.to_string()), &source, paths, "model", "mock").await;
     assert_eq!(mapping.verified.removed, 1);
     assert_eq!(
         golden_result("synthetic", &mapping),
@@ -248,6 +285,35 @@ async fn synthetic_golden_case_keeps_only_existing_references() {
             "technologies": [],
         })
     );
+}
+
+#[test]
+fn external_checkouts_list_only_tracked_files() {
+    let root = std::env::temp_dir().join(format!("golden-tracked-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("node_modules")).expect("임시 디렉터리");
+    for (path, content) in [
+        (".gitignore", "local.py\n"),
+        ("app.py", "print(1)\n"),
+        ("local.py", "SECRET = 1\n"),
+        ("untracked.py", "x = 1\n"),
+        ("node_modules/lib.js", "x\n"),
+    ] {
+        std::fs::write(root.join(path), content).expect("파일 쓰기");
+    }
+    git(&root, &["init", "-q"]);
+    git(
+        &root,
+        &["add", ".gitignore", "app.py", "node_modules/lib.js"],
+    );
+    let paths = tracked(&root);
+    assert_eq!(paths, [".gitignore", "app.py", "node_modules/lib.js"]);
+    let read: Vec<_> = read_files(&root, paths, &config())
+        .into_iter()
+        .map(|(path, _)| path)
+        .collect();
+    assert_eq!(read, [".gitignore", "app.py"]);
+    std::fs::remove_dir_all(&root).expect("임시 디렉터리 정리");
 }
 
 #[tokio::test]
@@ -285,8 +351,12 @@ async fn write_golden_feature_results() {
             serde_json::from_str(&std::fs::read_to_string(&path).expect("골든 읽기"))
                 .expect("골든 JSON");
         let commit = golden["commit"].as_str().expect("골든 commit").to_string();
-        let source = match golden["local"].as_str() {
-            Some(local) => Path::new(GOLDEN).join(local),
+        let (source, paths) = match golden["local"].as_str() {
+            Some(local) => {
+                let source = Path::new(GOLDEN).join(local);
+                let paths = walk(&source);
+                (source, paths)
+            }
             None => {
                 let source = checkouts.join(&name);
                 assert_eq!(
@@ -298,10 +368,11 @@ async fn write_golden_feature_results() {
                     git(&source, &["status", "--porcelain"]).is_empty(),
                     "{name}: 변경이 있다"
                 );
-                source
+                let paths = tracked(&source);
+                (source, paths)
             }
         };
-        runs.push((name, commit, source));
+        runs.push((name, commit, source, paths));
     }
 
     let provider = Jeb::new(
@@ -310,8 +381,9 @@ async fn write_golden_feature_results() {
         token,
     );
     std::fs::create_dir_all(&results).expect("결과 디렉터리");
-    for (name, commit, source) in runs {
-        let mapping = map_repository(&provider, &source, &model, &format!("golden-{name}")).await;
+    for (name, commit, source, paths) in runs {
+        let call_id = format!("golden-{name}");
+        let mapping = map_repository(&provider, &source, paths, &model, &call_id).await;
         println!(
             "{name}: features={} removed={} omitted_files={}",
             mapping.verified.features.len(),

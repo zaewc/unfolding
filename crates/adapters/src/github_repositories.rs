@@ -85,15 +85,32 @@ impl<P: InstallationTokenProvider + Sync> Lister<P> {
             return Err(Error::NotFound);
         }
         let access = self.authorize(user_id, integration_id).await?;
+        self.find_repository(&access, repository_id).await?;
+        self.branch_exists(&access, repository_id, branch).await
+    }
+
+    /// Re-verifies, without a branch, that `repository_id` is still selectable for this
+    /// user's Integration right now (#287 read recheck). Same checks and errors as
+    /// `verify_selection`; the user access snapshot must still be within the window.
+    pub async fn verify_repository(
+        &self,
+        user_id: Uuid,
+        integration_id: Uuid,
+        repository_id: i64,
+    ) -> Result<(), Error> {
+        let access = self.authorize(user_id, integration_id).await?;
+        self.find_repository(&access, repository_id).await
+    }
+
+    async fn find_repository(&self, access: &Access, repository_id: i64) -> Result<(), Error> {
         let mut number = 1;
         loop {
-            let page = self.page(&access, number).await?;
+            let page = self.page(access, number).await?;
             if page.repositories.iter().any(|r| r.id == repository_id) {
-                break;
+                return Ok(());
             }
             number = page.next_page.ok_or(Error::NotFound)?;
         }
-        self.branch_exists(&access, repository_id, branch).await
     }
 
     async fn authorize(&self, user_id: Uuid, integration_id: Uuid) -> Result<Access, Error> {

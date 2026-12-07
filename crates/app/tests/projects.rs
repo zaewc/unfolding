@@ -586,3 +586,82 @@ async fn revoked_and_cleaning_projects_are_blocked_without_content(pool: PgPool)
     sqlx::query(DENY).bind(0_i64).execute(&pool).await.unwrap();
     assert_eq!(get(&app, Some(&a), &second).await.0, StatusCode::FORBIDDEN);
 }
+
+async fn read_status(app: &axum::Router, cookie: &str, uri: &str) -> (StatusCode, Option<String>) {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(uri)
+                .header(header::COOKIE, cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let retry = response
+        .headers()
+        .get(header::RETRY_AFTER)
+        .map(|v| v.to_str().unwrap().to_owned());
+    (response.status(), retry)
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn a_read_rechecks_current_access_and_holds_when_the_provider_cannot_answer(pool: PgPool) {
+    let app_ok = app(&pool, "one").await;
+    let [(a, a_id), _] = fixture(&pool, [&[1, 2], &[1]]).await;
+    let (_, created) = create(&app_ok, &a, a_id, 1, "main").await;
+    let uri = format!("/projects/{}", created["project_id"].as_str().unwrap());
+    assert_eq!(read_status(&app_ok, &a, &uri).await.0, StatusCode::OK);
+
+    // GitHub cannot answer: hold with 503, never a state change or a false revocation.
+    let down = read_status(&app(&pool, "down").await, &a, &uri).await;
+    assert_eq!(down, (StatusCode::SERVICE_UNAVAILABLE, None));
+    let rate = read_status(&app(&pool, "rate").await, &a, &uri).await;
+    assert_eq!(
+        rate,
+        (StatusCode::SERVICE_UNAVAILABLE, Some("60".to_owned()))
+    );
+    let stored: (String, i64) =
+        sqlx::query_as("SELECT connection_state, generation FROM projects LIMIT 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        stored,
+        ("active".to_owned(), created["generation"].as_i64().unwrap())
+    );
+    assert_eq!(read_status(&app_ok, &a, &uri).await.0, StatusCode::OK);
+
+    // The user's access snapshot no longer covers the repository: revoked, no webhook needed.
+    sqlx::query("UPDATE github_integrations SET accessible_repository_ids = '{2}' WHERE id = $1")
+        .bind(a_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, body) = get(&app_ok, Some(&a), &uri).await;
+    assert_eq!(
+        (status, &body["error"]["code"]),
+        (StatusCode::FORBIDDEN, &json!("forbidden"))
+    );
+    assert!(body.get("project_id").is_none());
+    sqlx::query("UPDATE github_integrations SET accessible_repository_ids = '{1,2}' WHERE id = $1")
+        .bind(a_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(read_status(&app_ok, &a, &uri).await.0, StatusCode::OK);
+
+    // A user access check older than the window must be repeated (re-authorize).
+    sqlx::query(
+        "UPDATE github_integrations SET verified_at = now() - interval '16 minutes' WHERE id = $1",
+    )
+    .bind(a_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        read_status(&app_ok, &a, &uri).await.0,
+        StatusCode::FORBIDDEN
+    );
+}

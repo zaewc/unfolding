@@ -1,13 +1,15 @@
 //! #43 기능 후보의 근거 검증. 모델이 낸 참조를 snapshot에서 모델에 보낸 범위와
 //! 대조해, 없는 참조는 버리고 근거가 남지 않은 후보는 제거한다.
 //!
-//! 참조의 실재만 확인한다. 그 줄이 주장을 뒷받침하는지는 판단하지 않는다.
+//! 참조의 실재와, 심볼 표(#37)에 있는 선언을 가리키는지만 확인한다.
+//! 그 줄이 주장을 뒷받침하는지는 판단하지 않는다.
 
 use std::fmt;
 
 use serde::Deserialize;
 
 use crate::ai::output::line_range;
+use crate::analysis::extraction::graph::ModuleGraph;
 use crate::analysis::review::EvidenceLevel;
 
 /// 모델에 실제로 보낸 마스킹 발췌. 한 snapshot의 온전한 줄들이어야 한다.
@@ -54,6 +56,8 @@ pub struct Reference {
     /// 양끝을 포함하는 줄 범위.
     pub lines: (u32, u32),
     pub symbol: Option<String>,
+    /// `symbol`이 그 파일 심볼 표의 이름이고 선언 줄이 범위 안에 있다.
+    pub declaration: bool,
 }
 
 /// `symbol`은 저장소 코드의 글자라 출력하지 않는다.
@@ -64,6 +68,7 @@ impl fmt::Debug for Reference {
             .field("blob_sha", &self.blob_sha)
             .field("lines", &self.lines)
             .field("has_symbol", &self.symbol.is_some())
+            .field("declaration", &self.declaration)
             .finish()
     }
 }
@@ -71,7 +76,7 @@ impl fmt::Debug for Reference {
 #[derive(Clone, PartialEq, Eq)]
 pub struct Feature {
     pub name: String,
-    /// 선언·호출 확인(`Direct`)은 #37의 심볼 추출 전에는 주지 않는다.
+    /// `Direct`는 남은 근거가 모두 심볼 표의 선언을 가리킬 때만 준다. 호출 관계는 확인하지 않는다.
     pub level: EvidenceLevel,
     /// 비어 있지 않다.
     pub evidence: Vec<Reference>,
@@ -100,14 +105,18 @@ pub struct Verified {
     pub removed: usize,
 }
 
-pub fn verify(candidates: Vec<Candidate>, excerpts: &[Excerpt<'_>]) -> Verified {
+pub fn verify(
+    candidates: Vec<Candidate>,
+    excerpts: &[Excerpt<'_>],
+    graph: &ModuleGraph,
+) -> Verified {
     let mut verified = Verified::default();
     for candidate in candidates {
         let mut dropped = 0;
         let mut check = |references: &[String]| {
             let found: Vec<_> = references
                 .iter()
-                .filter_map(|reference| resolve(reference, excerpts))
+                .filter_map(|reference| resolve(reference, excerpts, graph))
                 .collect();
             dropped += references.len() - found.len();
             found
@@ -122,6 +131,8 @@ pub fn verify(candidates: Vec<Candidate>, excerpts: &[Excerpt<'_>]) -> Verified 
             .all(|found| is_declaration_only(&found.path))
         {
             EvidenceLevel::Insufficient
+        } else if evidence.iter().all(|found| found.declaration) {
+            EvidenceLevel::Direct
         } else {
             EvidenceLevel::Partial
         };
@@ -149,7 +160,8 @@ pub fn verify(candidates: Vec<Candidate>, excerpts: &[Excerpt<'_>]) -> Verified 
 
 /// 경로는 정확히 같아야 하고, 범위는 발췌 하나에 모두 들어야 한다.
 // shortcut: 이어지는 두 청크에 걸친 참조는 버린다. 실제로 잃는 근거가 보이면 합쳐서 본다.
-fn resolve(reference: &str, excerpts: &[Excerpt<'_>]) -> Option<Reference> {
+// shortcut: 심볼 표를 참조마다 선형 탐색한다. 느려지면 파일별 색인을 만든다.
+fn resolve(reference: &str, excerpts: &[Excerpt<'_>], graph: &ModuleGraph) -> Option<Reference> {
     let (path, rest) = reference.split_once(':')?;
     let (range, symbol) = match rest.split_once('#') {
         Some((range, symbol)) => (range, Some(symbol)),
@@ -181,6 +193,13 @@ fn resolve(reference: &str, excerpts: &[Excerpt<'_>]) -> Option<Reference> {
             blob_sha: excerpt.blob_sha.into(),
             lines: (start, end),
             symbol: symbol.map(Into::into),
+            declaration: symbol.is_some_and(|symbol| {
+                graph.symbols.iter().any(|declared| {
+                    declared.file == path
+                        && declared.name == symbol
+                        && (start..=end).contains(&declared.line)
+                })
+            }),
         })
 }
 

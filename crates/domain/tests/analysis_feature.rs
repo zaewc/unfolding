@@ -1,3 +1,4 @@
+use unfolding_domain::analysis::extraction::graph::{GraphSymbol, ModuleGraph, SymbolKind};
 use unfolding_domain::analysis::interpretation::feature::{
     Candidate, Excerpt, Step, Verified, verify,
 };
@@ -23,7 +24,11 @@ fn candidate(name: &str, evidence: &[&str]) -> Candidate {
 }
 
 fn one(reference: &str, excerpts: &[Excerpt<'_>]) -> Verified {
-    verify(vec![candidate("feature", &[reference])], excerpts)
+    verify(
+        vec![candidate("feature", &[reference])],
+        excerpts,
+        &ModuleGraph::default(),
+    )
 }
 
 #[test]
@@ -87,6 +92,7 @@ fn partly_wrong_evidence_is_trimmed_and_nameless_claims_are_removed() {
             candidate("No evidence", &[]),
         ],
         &[excerpt("app.py", 1, APP)],
+        &ModuleGraph::default(),
     );
     assert_eq!(verified.removed, 2);
     assert_eq!(verified.features.len(), 1);
@@ -111,6 +117,7 @@ fn documents_and_manifests_alone_are_insufficient() {
             candidate("Used", &["README.md:1", "app.py:7"]),
         ],
         &excerpts,
+        &ModuleGraph::default(),
     );
     assert_eq!(verified.features[0].level, EvidenceLevel::Insufficient);
     assert_eq!(verified.features[1].level, EvidenceLevel::Partial);
@@ -129,7 +136,11 @@ fn flow_steps_without_evidence_leave_a_gap() {
         step(" ", "app.py:8"),
         step("respond", "app.py:10"),
     ];
-    let verified = verify(vec![health], &[excerpt("app.py", 1, APP)]);
+    let verified = verify(
+        vec![health],
+        &[excerpt("app.py", 1, APP)],
+        &ModuleGraph::default(),
+    );
     let feature = &verified.features[0];
     let steps: Vec<_> = feature
         .flow
@@ -166,4 +177,48 @@ fn debug_output_hides_repository_text() {
     let verified = one("app.py:9#/health", &[excerpt("app.py", 1, APP)]);
     let printed = format!("{verified:?} {:?}", verified.features[0].evidence);
     assert!(!printed.contains("/health"), "{printed}");
+}
+
+fn declared(file: &str, name: &str, line: u32) -> GraphSymbol {
+    GraphSymbol {
+        file: file.into(),
+        name: name.into(),
+        kind: SymbolKind::Function,
+        line,
+        exported: true,
+    }
+}
+
+#[test]
+fn only_references_to_declared_symbols_are_direct() {
+    let excerpts = [excerpt(
+        "a.py",
+        1,
+        "# login helper
+def login():
+login()
+",
+    )];
+    let graph = ModuleGraph {
+        symbols: vec![declared("a.py", "login", 2)],
+        ..ModuleGraph::default()
+    };
+    let level = |references: &[&str]| {
+        let verified = verify(vec![candidate("f", references)], &excerpts, &graph);
+        verified.features[0].level
+    };
+    assert_eq!(level(&["a.py:2-3#login"]), EvidenceLevel::Direct);
+    // 범위가 선언 줄을 포함하지 않는다.
+    assert_eq!(level(&["a.py:3#login"]), EvidenceLevel::Partial);
+    // 주석에만 있는 식별자는 존재는 확인되지만 선언이 아니다.
+    assert_eq!(level(&["a.py:1#helper"]), EvidenceLevel::Partial);
+    // 식별자가 없는 참조가 섞이면 부분이다.
+    assert_eq!(level(&["a.py:2#login", "a.py:3"]), EvidenceLevel::Partial);
+    // 다른 파일의 같은 이름은 선언이 아니다.
+    let other = ModuleGraph {
+        symbols: vec![declared("b.py", "login", 2)],
+        ..ModuleGraph::default()
+    };
+    let verified = verify(vec![candidate("f", &["a.py:2#login"])], &excerpts, &other);
+    assert_eq!(verified.features[0].level, EvidenceLevel::Partial);
 }

@@ -5,6 +5,7 @@ use std::time::Duration;
 use unfolding_domain::ai::budget::Limits;
 use unfolding_domain::ai::output::check_reference;
 use unfolding_domain::ai::*;
+use unfolding_domain::analysis::extraction::graph::{Edge, EdgeKind, ModuleGraph};
 use unfolding_domain::analysis::extraction::inventory::{Config, Entry, EntryType, inventory};
 use unfolding_domain::analysis::interpretation::mapper::*;
 use unfolding_domain::analysis::interpretation::summary::{FileSummary, SourceFile};
@@ -77,6 +78,23 @@ async fn run(
     files: &[SourceFile],
     summaries: &[FileSummary],
 ) -> Result<Mapping, unfolding_domain::ai::output::StageError> {
+    run_with(
+        provider,
+        max_input_bytes,
+        files,
+        summaries,
+        &ModuleGraph::default(),
+    )
+    .await
+}
+
+async fn run_with(
+    provider: &Fixed,
+    max_input_bytes: usize,
+    files: &[SourceFile],
+    summaries: &[FileSummary],
+    graph: &ModuleGraph,
+) -> Result<Mapping, unfolding_domain::ai::output::StageError> {
     let context = CallContext {
         account: "account",
         service: "service",
@@ -108,6 +126,7 @@ async fn run(
         &settings,
         files,
         summaries,
+        graph,
     )
     .await
 }
@@ -209,4 +228,56 @@ async fn no_missing_reference_survives_on_the_synthetic_golden_case() {
             }
         }
     }
+}
+
+fn edge(from: &str, to: &str) -> Edge {
+    Edge {
+        from: from.into(),
+        line: 1,
+        to: to.into(),
+        kind: EdgeKind::Static,
+        symbols: vec![],
+    }
+}
+
+#[tokio::test]
+async fn most_imported_files_are_sent_first_with_their_import_edges() {
+    let provider = Fixed::new(serde_json::json!({ "features": [] }));
+    let files = [
+        file(
+            "a.rs",
+            "fn a() {}
+",
+        ),
+        file(
+            "lib.rs",
+            "fn lib() {}
+",
+        ),
+        file(
+            "z.rs",
+            "fn z() {}
+",
+        ),
+    ];
+    let graph = ModuleGraph {
+        edges: vec![edge("a.rs", "lib.rs"), edge("a.rs", "missing.rs")],
+        reverse_index: [("lib.rs".to_string(), vec!["a.rs".to_string()])].into(),
+        ..ModuleGraph::default()
+    };
+    // 파일 둘만 들어가는 한도: 가장 많이 import되는 lib.rs가 먼저 들어간다.
+    let mapping = run_with(&provider, 50, &files, &[], &graph).await.unwrap();
+    assert_eq!(mapping.omitted, ["z.rs"]);
+    let sent = provider.requests.lock().unwrap()[0].clone();
+    let request: serde_json::Value = serde_json::from_str(&sent).unwrap();
+    let paths: Vec<_> = request["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|file| file["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(paths, ["lib.rs", "a.rs"]);
+    // 보내지 않은 파일로 가는 간선은 넣지 않는다.
+    assert_eq!(request["imports"].as_array().unwrap().len(), 1);
+    assert_eq!(request["imports"][0]["to"], "lib.rs");
 }

@@ -72,7 +72,9 @@ python3 scripts/eval_golden.py --results <dir> --source <dir>  # 분석 결과 �
 ```
 
 **[제안]** 기능 결과는 아래 테스트가 JEB를 호출해 만든다(외부 전송이므로 별도 승인 후 실행한다).
-기술 목록은 #44 범위라 비워 두므로 기술 지표는 실패로 나오고, #43은 `missing_references`만 본다.
+근거 부족 기능은 게시하지 않으므로 결과에서 빼고, 기술 목록은 #44 범위라 비워 두므로 기술 지표는 실패로 나온다.
+#43은 `missing_references`만 본다. 호출 전에 checkout이 고정 commit이고 변경이 없는지 확인한다.
+#42 요약은 넘기지 않으므로 입력 한도(100,000바이트)를 넘는 파일은 모델이 보지 못한다.
 
 ```sh
 # UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED=true, UNFOLDING_JEB_EVAL_TOKEN을 환경 변수로 둔다.

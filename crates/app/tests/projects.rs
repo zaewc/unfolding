@@ -1,0 +1,487 @@
+//! Project creation (#286) with the real router and database. GitHub is a local
+//! synthetic fixture and the token port is fake; no live calls.
+
+use std::time::{Duration, SystemTime};
+
+use axum::body::Body;
+use axum::extract::State;
+use axum::http::{Request, StatusCode, Uri, header};
+use serde_json::{Value, json};
+use sqlx::{PgPool, types::Uuid};
+use tower::ServiceExt;
+use unfolding_adapters::github_integrations::*;
+use unfolding_adapters::github_repositories::Lister;
+use unfolding_adapters::sessions::{self, Policy};
+use unfolding_app::http::router_with;
+use unfolding_app::projects::{ProjectState, routes};
+use unfolding_domain::github_integration::*;
+use unfolding_domain::installation_token::{InstallationTokenProvider, IssuedToken, TokenError};
+use unfolding_domain::source::InstallationToken;
+
+const TOKEN: &str = "ghs_synthetic_secret";
+const ORIGIN: &str = "https://web.example";
+
+struct Tokens;
+
+impl InstallationTokenProvider for Tokens {
+    async fn installation_token(&self, id: u64, _: &[u64]) -> Result<IssuedToken, TokenError> {
+        assert_eq!(id, 20);
+        Ok(IssuedToken {
+            token: InstallationToken::new(TOKEN),
+            expires_at: SystemTime::now() + Duration::from_secs(600),
+        })
+    }
+}
+
+fn repo(id: i64) -> Value {
+    json!({"id": id, "name": format!("synthetic-{id}"), "private": false,
+           "default_branch": "main"})
+}
+
+/// Installation repositories 1, 2, 3; branches `main` and `feature/x` exist everywhere.
+async fn github(
+    State(mode): State<&'static str>,
+    uri: Uri,
+) -> (
+    StatusCode,
+    [(&'static str, &'static str); 1],
+    axum::Json<Value>,
+) {
+    let remaining = [(
+        "x-ratelimit-remaining",
+        if mode == "rate" { "0" } else { "9" },
+    )];
+    match mode {
+        "rate" => return (StatusCode::FORBIDDEN, remaining, axum::Json(json!({}))),
+        "down" => return (StatusCode::BAD_GATEWAY, remaining, axum::Json(json!({}))),
+        _ => {}
+    }
+    let path = uri.path();
+    if let Some(branch) = path
+        .split_once("/branches/")
+        .map(|(_, branch)| branch.to_owned())
+    {
+        return match branch.as_str() {
+            "main" | "feature/x" => (
+                StatusCode::OK,
+                remaining,
+                axum::Json(json!({"name": branch})),
+            ),
+            _ => (StatusCode::NOT_FOUND, remaining, axum::Json(json!({}))),
+        };
+    }
+    (
+        StatusCode::OK,
+        remaining,
+        axum::Json(json!({"total_count": 3, "repositories": [repo(1), repo(2), repo(3)]})),
+    )
+}
+
+async fn app(pool: &PgPool, mode: &'static str) -> axum::Router {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api_base = format!("http://{}", listener.local_addr().unwrap());
+    let fixture = axum::Router::new().fallback(github).with_state(mode);
+    tokio::spawn(async move { axum::serve(listener, fixture).await.unwrap() });
+    router_with(routes(ProjectState {
+        pool: pool.clone(),
+        policy: Policy::default(),
+        web_origin: ORIGIN.into(),
+        lister: Lister {
+            pool: pool.clone(),
+            tokens: Tokens,
+            http: unfolding_adapters::github_oauth::http_client().unwrap(),
+            api_base,
+        },
+    }))
+}
+
+/// One organization installation (id 20) shared by two verified users.
+async fn fixture(pool: &PgPool, access: [&[i64]; 2]) -> [(String, Uuid); 2] {
+    let installation = record_installation(
+        pool,
+        &Installation {
+            app_id: 10,
+            environment: Environment::Development,
+            installation_id: 20,
+            account_id: 30,
+            account_type: AccountType::Organization,
+            repository_selection: RepositorySelection::Selected,
+            contents_read: true,
+            metadata_read: true,
+        },
+    )
+    .await
+    .unwrap();
+    assert!(verify_installation(pool, installation).await.unwrap());
+    let mut out = Vec::new();
+    for (n, ids) in access.into_iter().enumerate() {
+        let user_id: Uuid = sqlx::query_scalar("INSERT INTO users DEFAULT VALUES RETURNING id")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        let link = UserIntegration {
+            user_id,
+            installation_id: installation,
+            github_user_id: 40 + n as i64,
+        };
+        let id = record_integration(pool, &link).await.unwrap();
+        let live = SystemTime::now() + Duration::from_secs(60);
+        assert!(
+            verify_integration(pool, user_id, id, live, ids)
+                .await
+                .unwrap()
+        );
+        let token = sessions::issue(pool, user_id, Policy::default())
+            .await
+            .unwrap()
+            .token;
+        out.push((format!("unfolding_session={token}"), id));
+    }
+    out.try_into().unwrap()
+}
+
+/// (status, Retry-After, body); asserts no token or provider detail reaches a body.
+async fn post(
+    app: &axum::Router,
+    cookie: Option<&str>,
+    origin: Option<&str>,
+    body: &str,
+) -> (StatusCode, Option<String>, Value) {
+    let mut request = Request::builder()
+        .method("POST")
+        .uri("/projects")
+        .header(header::CONTENT_TYPE, "application/json");
+    if let Some(cookie) = cookie {
+        request = request.header(header::COOKIE, cookie);
+    }
+    if let Some(origin) = origin {
+        request = request.header(header::ORIGIN, origin);
+    }
+    let response = app
+        .clone()
+        .oneshot(request.body(Body::from(body.to_owned())).unwrap())
+        .await
+        .unwrap();
+    let (status, retry) = (
+        response.status(),
+        response.headers().get(header::RETRY_AFTER).cloned(),
+    );
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    let text = String::from_utf8(bytes.to_vec()).unwrap();
+    assert!(!text.contains(TOKEN) && !text.contains("synthetic-"));
+    (
+        status,
+        retry.map(|v| v.to_str().unwrap().into()),
+        serde_json::from_str(&text).unwrap(),
+    )
+}
+
+fn request(integration: Uuid, repository: i64, branch: &str) -> String {
+    json!({"integration_id": integration.to_string(), "repository_id": repository, "branch": branch})
+        .to_string()
+}
+
+async fn create(
+    app: &axum::Router,
+    cookie: &str,
+    integration: Uuid,
+    repository: i64,
+    branch: &str,
+) -> (StatusCode, Value) {
+    let (status, _, body) = post(
+        app,
+        Some(cookie),
+        Some(ORIGIN),
+        &request(integration, repository, branch),
+    )
+    .await;
+    (status, body)
+}
+
+async fn count(pool: &PgPool) -> (i64, i64) {
+    (
+        sqlx::query_scalar("SELECT count(*) FROM projects")
+            .fetch_one(pool)
+            .await
+            .unwrap(),
+        sqlx::query_scalar("SELECT count(*) FROM project_members")
+            .fetch_one(pool)
+            .await
+            .unwrap(),
+    )
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn creates_once_and_an_identical_request_returns_the_same_project(pool: PgPool) {
+    let app = app(&pool, "one").await;
+    let [(a, a_id), _] = fixture(&pool, [&[1, 2], &[1]]).await;
+    let (status, created) = create(&app, &a, a_id, 1, "feature/x").await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(created["repository_id"], 1);
+    assert_eq!(created["branch"], "feature/x");
+    assert_eq!(created["connection_state"], "active");
+    assert_eq!(created["generation"], 1);
+    assert_eq!(created.as_object().unwrap().len(), 5);
+    let (status, again) = create(&app, &a, a_id, 1, "feature/x").await;
+    assert_eq!((status, &again), (StatusCode::OK, &created));
+    assert_eq!(count(&pool).await, (1, 1));
+    // Another branch of the same repository is another Project.
+    assert_eq!(
+        create(&app, &a, a_id, 1, "main").await.0,
+        StatusCode::CREATED
+    );
+    assert_eq!(count(&pool).await, (2, 2));
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn concurrent_identical_submits_resolve_to_one_created_and_the_rest_existing(pool: PgPool) {
+    let app = app(&pool, "one").await;
+    let [(a, a_id), _] = fixture(&pool, [&[1], &[1]]).await;
+    let tasks: Vec<_> = (0..8)
+        .map(|_| {
+            let (app, a) = (app.clone(), a.clone());
+            tokio::spawn(async move { create(&app, &a, a_id, 1, "main").await })
+        })
+        .collect();
+    let mut results = Vec::new();
+    for task in tasks {
+        results.push(task.await.unwrap());
+    }
+    let created = results
+        .iter()
+        .filter(|(s, _)| *s == StatusCode::CREATED)
+        .count();
+    let existing = results.iter().filter(|(s, _)| *s == StatusCode::OK).count();
+    assert_eq!((created, existing), (1, 7));
+    assert!(
+        results
+            .iter()
+            .all(|(_, b)| b["project_id"] == results[0].1["project_id"])
+    );
+    assert_eq!(count(&pool).await, (1, 1));
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn origin_session_and_body_are_checked_before_anything_is_created(pool: PgPool) {
+    let app = app(&pool, "one").await;
+    let [(a, a_id), _] = fixture(&pool, [&[1], &[1]]).await;
+    let ok = request(a_id, 1, "main");
+    for origin in [None, Some("https://evil.example"), Some("null")] {
+        assert_eq!(
+            post(&app, Some(&a), origin, &ok).await.0,
+            StatusCode::FORBIDDEN
+        );
+    }
+    assert_eq!(
+        post(&app, None, Some(ORIGIN), &ok).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        post(&app, Some("unfolding_session=bogus"), Some(ORIGIN), &ok)
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    let bad = [
+        "not json".to_owned(),
+        "{}".to_owned(),
+        json!({"integration_id": "x", "repository_id": 1, "branch": "main"}).to_string(),
+        json!({"integration_id": a_id.to_string(), "repository_id": 0, "branch": "main"}).to_string(),
+        json!({"integration_id": a_id.to_string(), "repository_id": "1", "branch": "main"}).to_string(),
+        json!({"integration_id": a_id.to_string(), "repository_id": 1, "branch": "main", "owner_id": a_id.to_string()})
+            .to_string(),
+        request(a_id, 1, ""),
+        request(a_id, 1, " main"),
+        request(a_id, 1, "a//b"),
+        request(a_id, 1, "../main"),
+        request(a_id, 1, "ma\nin"),
+        request(a_id, 1, &"b".repeat(256)),
+        format!("{{\"pad\":\"{}\"}}", "x".repeat(5000)),
+    ];
+    for body in bad {
+        assert_eq!(
+            post(&app, Some(&a), Some(ORIGIN), &body).await.0,
+            StatusCode::BAD_REQUEST,
+            "{body:.60}"
+        );
+    }
+    assert_eq!(count(&pool).await, (0, 0));
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn forged_or_unselectable_targets_are_a_uniform_not_found(pool: PgPool) {
+    let app = app(&pool, "one").await;
+    let [(a, a_id), (_, b_id)] = fixture(&pool, [&[1, 2], &[1, 3]]).await;
+    let missing = create(&app, &a, Uuid::new_v4(), 1, "main").await;
+    assert_eq!(missing.0, StatusCode::NOT_FOUND);
+    for (integration, repository, branch) in [
+        (b_id, 1, "main"),    // another user's Integration
+        (a_id, 3, "main"),    // installation-only: the user cannot access it
+        (a_id, 99, "main"),   // unknown repository
+        (a_id, 1, "missing"), // branch GitHub does not know
+    ] {
+        let got = create(&app, &a, integration, repository, branch).await;
+        assert_eq!(got.0, StatusCode::NOT_FOUND);
+        assert_eq!(got.1["error"]["code"], "not_found");
+        assert_eq!(
+            got.1["error"].as_object().unwrap().len(),
+            missing.1["error"].as_object().unwrap().len()
+        );
+    }
+    // Access removed after the user listed repositories: refused, nothing created.
+    sqlx::query("UPDATE github_integrations SET accessible_repository_ids = '{1}' WHERE id = $1")
+        .bind(a_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        create(&app, &a, a_id, 2, "main").await.0,
+        StatusCode::NOT_FOUND
+    );
+    // A repository denial hides the repository, even if the access snapshot still lists it.
+    sqlx::query(DENY).bind(1_i64).execute(&pool).await.unwrap();
+    assert_eq!(
+        create(&app, &a, a_id, 1, "main").await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(count(&pool).await, (0, 0));
+}
+
+const DENY: &str = "INSERT INTO github_installation_denials
+    (app_id, environment, installation_id, repository_id) VALUES (10, 'development', 20, $1)";
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn an_unusable_own_integration_is_forbidden_and_provider_trouble_is_unavailable(
+    pool: PgPool,
+) {
+    let [(a, a_id), _] = fixture(&pool, [&[1], &[1]]).await;
+    let app_ok = app(&pool, "one").await;
+    sqlx::query(
+        "UPDATE github_integrations SET verified_at = now() - interval '16 minutes' WHERE id = $1",
+    )
+    .bind(a_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        create(&app_ok, &a, a_id, 1, "main").await.0,
+        StatusCode::FORBIDDEN
+    );
+    sqlx::query("UPDATE github_integrations SET verified_at = now() WHERE id = $1")
+        .bind(a_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, retry, body) = post(
+        &app(&pool, "down").await,
+        Some(&a),
+        Some(ORIGIN),
+        &request(a_id, 1, "main"),
+    )
+    .await;
+    assert_eq!(
+        (status, retry, &body["error"]["code"]),
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            None,
+            &json!("provider_unavailable")
+        )
+    );
+    let (status, retry, _) = post(
+        &app(&pool, "rate").await,
+        Some(&a),
+        Some(ORIGIN),
+        &request(a_id, 1, "main"),
+    )
+    .await;
+    assert_eq!(
+        (status, retry.as_deref()),
+        (StatusCode::SERVICE_UNAVAILABLE, Some("60"))
+    );
+    sqlx::query(DENY).bind(0_i64).execute(&pool).await.unwrap();
+    assert_eq!(
+        create(&app_ok, &a, a_id, 1, "main").await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(count(&pool).await, (0, 0));
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn an_existing_project_of_another_integration_or_state_is_not_found_not_returned(
+    pool: PgPool,
+) {
+    let app = app(&pool, "one").await;
+    let [(a, a_id), _] = fixture(&pool, [&[1], &[1]]).await;
+    // The same owner reaches repository 1 through a second installation's Integration.
+    let second = record_installation(
+        &pool,
+        &Installation {
+            app_id: 10,
+            environment: Environment::Development,
+            installation_id: 21,
+            account_id: 31,
+            account_type: AccountType::Organization,
+            repository_selection: RepositorySelection::Selected,
+            contents_read: true,
+            metadata_read: true,
+        },
+    )
+    .await
+    .unwrap();
+    assert!(verify_installation(&pool, second).await.unwrap());
+    let owner: Uuid = sqlx::query_scalar("SELECT user_id FROM github_integrations WHERE id = $1")
+        .bind(a_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let other = record_integration(
+        &pool,
+        &UserIntegration {
+            user_id: owner,
+            installation_id: second,
+            github_user_id: 40,
+        },
+    )
+    .await
+    .unwrap();
+    assert!(
+        verify_integration(
+            &pool,
+            owner,
+            other,
+            SystemTime::now() + Duration::from_secs(60),
+            &[1]
+        )
+        .await
+        .unwrap()
+    );
+    let seeded = unfolding_adapters::projects::create_project(
+        &pool,
+        &unfolding_adapters::projects::NewProject {
+            owner_id: owner,
+            integration_id: other,
+            repository_id: 1,
+            selected_branch: "main".into(),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(seeded.is_some());
+    assert_eq!(
+        create(&app, &a, a_id, 1, "main").await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(count(&pool).await, (1, 1));
+    // The same Integration, once the Project is no longer active, is not handed back either.
+    sqlx::query("UPDATE projects SET integration_id = $1, connection_state = 'suspended'")
+        .bind(a_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        create(&app, &a, a_id, 1, "main").await.0,
+        StatusCode::NOT_FOUND
+    );
+}

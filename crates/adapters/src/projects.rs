@@ -86,6 +86,77 @@ pub async fn create_project(
     Ok(Some(id))
 }
 
+pub enum Ensured {
+    Created(Project),
+    /// Same owner, repository, branch and integration, still active.
+    Existing(Project),
+}
+
+/// Idempotent `create_project` for the HTTP route (#286). Requires independently verified
+/// current repository access. None means the Integration/installation/repository is not
+/// available, or the owner already has a Project for this repository and branch that
+/// belongs to another Integration or is not active (indistinguishable to the caller).
+/// Concurrent identical calls serialize on the unique key: one creates, the others wait
+/// for its commit and return the same Project, never a unique violation.
+pub async fn ensure_project(
+    pool: &PgPool,
+    record: &NewProject,
+) -> Result<Option<Ensured>, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let available: Option<Uuid> = sqlx::query_scalar(concat!(
+        "SELECT g.id FROM github_integrations g
+         JOIN github_installations i ON i.id = g.installation_id
+         WHERE g.id = $1 AND g.user_id = $2 AND g.status = 'active'
+           AND g.verified_at IS NOT NULL AND i.status = 'active'
+           AND i.verified_at IS NOT NULL AND i.contents_read AND i.metadata_read",
+        not_denied!("$3"),
+        " FOR SHARE OF g, i"
+    ))
+    .bind(record.integration_id)
+    .bind(record.owner_id)
+    .bind(record.repository_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if available.is_none() {
+        return Ok(None);
+    }
+    let created: Option<Project> = sqlx::query_as(
+        "INSERT INTO projects (owner_id, integration_id, repository_id, selected_branch)
+         VALUES ($1,$2,$3,$4)
+         ON CONFLICT (owner_id, repository_id, selected_branch) DO NOTHING RETURNING *",
+    )
+    .bind(record.owner_id)
+    .bind(record.integration_id)
+    .bind(record.repository_id)
+    .bind(&record.selected_branch)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(project) = created {
+        sqlx::query("INSERT INTO project_members (project_id, user_id) VALUES ($1,$2)")
+            .bind(project.id)
+            .bind(record.owner_id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        return Ok(Some(Ensured::Created(project)));
+    }
+    // The conflicting row is committed (DO NOTHING waited for any concurrent insert).
+    let existing: Option<Project> = sqlx::query_as(
+        "SELECT p.* FROM projects p
+         JOIN project_members m ON m.project_id = p.id AND m.user_id = p.owner_id
+         WHERE p.owner_id = $1 AND p.repository_id = $2 AND p.selected_branch = $3
+           AND p.integration_id = $4 AND p.connection_state = 'active' AND m.role = 'owner'",
+    )
+    .bind(record.owner_id)
+    .bind(record.repository_id)
+    .bind(&record.selected_branch)
+    .bind(record.integration_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(existing.map(Ensured::Existing))
+}
+
 /// Active metadata only. ID alone, blocked connections, installation or repository
 /// denials and absent membership fail closed.
 pub async fn read_project(

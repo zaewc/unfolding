@@ -145,6 +145,25 @@ async fn serve_api(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                         api_base: "https://api.github.com".into(),
                     },
                 }));
+                // Project creation re-verifies the selection with the same credentials (#286).
+                if let Some(credentials) =
+                    unfolding_adapters::github_installation_token::GithubAppCredentials::from_env()?
+                {
+                    tracing::info!("github_project_routes_enabled");
+                    extra = extra.merge(unfolding_app::projects::routes(
+                        unfolding_app::projects::ProjectState {
+                            pool: pool.clone(),
+                            policy: Default::default(),
+                            web_origin: config.web_origin.clone(),
+                            lister: unfolding_adapters::github_repositories::Lister {
+                                pool: pool.clone(),
+                                tokens: unfolding_adapters::github_installation_token::GithubAppTokenProvider::new(credentials),
+                                http: unfolding_adapters::github_oauth::http_client()?,
+                                api_base: "https://api.github.com".into(),
+                            },
+                        },
+                    ));
+                }
             }
             extra = extra.merge(unfolding_app::auth::routes(AuthState {
                 pool: pool.clone(),

@@ -1,14 +1,14 @@
 # GitHub 연결 계약
 
-> **[확인]** 2026-12-04 #279의 설치·사용자 Integration, #285의 Project 영속화(설치·저장소 차단 반영)와 #280 설치 webhook 수신·live reconciliation, #281 연결 시 사용자 접근 검증, #282 설치 시작·setup·재인증 callback, #284 선택 가능 저장소 목록, #321 차단 기록의 Project 제한 계약이다.
+> **[확인]** 2026-12-08 #286 `POST /projects`를 포함한 #279의 설치·사용자 Integration, #285의 Project 영속화(설치·저장소 차단 반영)와 #280 설치 webhook 수신·live reconciliation, #281 연결 시 사용자 접근 검증, #282 설치 시작·setup·재인증 callback, #284 선택 가능 저장소 목록, #321 차단 기록의 Project 제한, #286 Project 생성 route 계약이다.
 > 근거: `crates/domain/src/github_integration.rs`, `crates/adapters/src/github_integrations.rs`,
 > `crates/adapters/migrations/20261201154000_create_github_integrations.sql`, `crates/adapters/src/projects.rs`,
 > `crates/adapters/migrations/20261201170000_create_projects.sql`, `crates/adapters/src/github_user_access.rs`, `crates/app/src/github_connect.rs`,
 > `crates/adapters/src/connection_states.rs`, `crates/adapters/src/github_repositories.rs`, `crates/app/src/github_repositories.rs`,
 > `crates/adapters/migrations/20261204140000_add_integration_repository_access.sql`,
-> `crates/adapters/src/installation_events.rs`, `crates/adapters/src/installation_reconcile.rs`.
-> 범위: Integration·Project 합성 메타데이터 저장소와 기존 `POST /webhooks/github`의 설치 이벤트 수신과 `development_event.process` worker(#280), 연결 시 접근 검증 adapter(#281), 선택 가능 저장소 목록 endpoint(#284).
-> HTTP endpoint는 `POST /integrations/github/install`·`GET /integrations/github/setup`·`GET /integrations/github/reauthorize`(#282 절), `GET /integrations/github/{integration_id}/repositories`(#284 절)와 webhook('설치 webhook 수신' 절)이다.
+> `crates/adapters/src/installation_events.rs`, `crates/adapters/src/installation_reconcile.rs`, `crates/app/src/projects.rs`.
+> 범위: Integration·Project 합성 메타데이터 저장소와 기존 `POST /webhooks/github`의 설치 이벤트 수신과 `development_event.process` worker(#280), 연결 시 접근 검증 adapter(#281), 선택 가능 저장소 목록 endpoint(#284), Project 생성 endpoint(#286).
+> HTTP endpoint는 `POST /integrations/github/install`·`GET /integrations/github/setup`·`GET /integrations/github/reauthorize`(#282 절), `GET /integrations/github/{integration_id}/repositories`(#284 절), `POST /projects`(#286 절)와 webhook('설치 webhook 수신' 절)이다.
 
 **[확인]** 설치 내부 ID와 Integration ID는 UUID다. 설치 외부 식별자는
 `app_id + environment(development/production) + installation_id`로 유일하다.
@@ -267,3 +267,31 @@ GitHub 로그인과 App 자격 증명(`UNFOLDING_GITHUB_APP_ID`·`UNFOLDING_GITH
 `Retry-After: 60`이 붙은 provider_unavailable/503이다. budget_exceeded로 매핑하지 않는다. DB 실패는 internal_error/500이다.
 **[확인]** 2026-12-04 `apps/web/src/shared/api/projects.ts`(#314)의 `listRepositories`가 쓰는 경로·`cursor` query·필드명(`repositories[].id/name/private/default_branch`, `next_cursor`, `complete`, `stale`)과 일치한다.
 웹은 403·404를 같은 '권한 없음'으로 보이므로 404/403 구분은 서버 계약에만 남는다.
+
+## #286 Project 생성
+
+**[확인]** 2026-12-08 근거: `crates/app/src/projects.rs`, `crates/adapters/src/projects.rs`(`ensure_project`),
+`crates/adapters/src/github_repositories.rs`(`Lister::verify_selection`), `crates/app/tests/projects.rs`
+(`cargo test -p unfolding-app --test projects`, 로컬 Postgres·합성 토큰 포트·로컬 HTTP fixture, 작성자 로컬 실행 2026-12-08 통과).
+저장소 목록과 같은 조건(GitHub 로그인 + App 자격 증명)일 때만 route를 연다. Project 조회(`GET /projects/{project_id}`)는 아직 없다([미결정]: #287 범위의 후속 PR이며 이 PR을 막지 않는다).
+
+**[확인]** `POST /projects` JSON `{"integration_id": UUID, "repository_id": 양의 정수, "branch": 문자열}`.
+알 수 없는 필드는 거부하고 본문은 4 KiB까지다. `Origin`이 웹 origin과 다르거나 없으면 forbidden/403, 세션 없음·무효는 unauthorized/401,
+잘못된 JSON·UUID·ID·branch는 invalid_request/400이며 이 순서로 검사한다. branch는 1~255바이트, 제어 문자·앞뒤 공백·빈 `/` 구간·`.`/`..` 구간이 없어야 한다([제안] 설계 한도, 존재 여부는 GitHub가 정한다).
+성공은 `{"project_id","repository_id","branch","connection_state","generation"}`와 `Cache-Control: no-store`다. 새 Project는 201이고 `connection_state=active`, `generation=1`이다.
+대상 SHA·저장소 이름·토큰·내용은 응답과 로그에 없다. 생성은 소스를 가져오지 않고 AI를 부르지 않으며 분석 성공을 뜻하지 않는다.
+Project의 대상 SHA는 저장하지 않으며(컬럼 없음) 분석이 고정할 때까지 없는 것으로 본다. #45는 이 응답을 '분석 전 Project'로 받는다.
+
+**[확인]** 서버 재검증: 클라이언트 값은 신뢰하지 않고 `Lister::verify_selection`이 #284와 같은 검사(소유 Integration·활성·15분 이내 사용자 접근 스냅샷·설치 토큰·설치 저장소 목록과 사용자 접근 ID의 교집합·차단)로
+저장소가 지금 선택 가능한지 최대 10쪽까지 확인하고, 설치 토큰으로 `GET /repositories/{repository_id}/branches/{branch}`를 호출해 branch 존재와 이름 일치를 확인한다([추론] 이 branch 경로 형태는 로컬 fixture로만 확인했고 GitHub 문서로 확인하지 못했다).
+그 뒤 한 트랜잭션에서 Integration·설치 상태와 차단을 `FOR SHARE`로 다시 확인하고 Project와 owner 멤버십을 함께 만든다(`ensure_project`). 따라서 목록 이후 바뀐 접근은 만들지 못한다.
+100개 쪽 10개 안에 없는 저장소는 선택할 수 없다(#284와 같은 한도).
+
+**[제안]** 중복 규칙(이슈 #286은 '정책 승인 후'라고 하며 승인 기록이 아직 없다): 같은 소유자·저장소·branch 중복은 새로 만들지 않는다.
+같은 Integration의 active Project가 이미 있으면 200으로 그 Project를 돌려주고(멱등), 새로 만들면 201이다. 동시에 같은 요청이 여러 번 와도 `ON CONFLICT DO NOTHING`이 유일 키에서 직렬화해
+정확히 하나가 201이고 나머지는 같은 Project를 200으로 받는다(유일성 오류가 응답으로 나가지 않는다). 충돌 코드(409)는 만들지 않는다(이슈 문구). 이 규칙은 승인 전 제안이며 승인 결과가 다르면 `ensure_project`의 이 분기만 바꾼다.
+같은 소유자·저장소·branch의 Project가 다른 Integration의 것이거나 active가 아니면(정지·해제·삭제 중) 새로 만들지도 돌려주지도 않고 not_found/404다(구분 불가). 이 상태의 재활성화 경로는 #287 후속이다([미결정]: 별도 결정 이슈는 아직 없고 이 PR을 막지 않으며, 그동안 404로 닫혀 있다).
+
+**[확인]** 그 밖의 ApiError: 없는 Integration, 다른 사용자의 Integration, 사용자가 접근할 수 없거나 차단된 저장소, 없는 저장소·branch는 같은 본문의 not_found/404.
+자기 Integration이 active가 아니거나 설치 전체 차단·정지·회수, 15분이 지난 사용자 검증은 forbidden/403(재연결로 해결, #284와 같음).
+GitHub·토큰 provider 오류는 provider_unavailable/503이고 rate limit만 `Retry-After: 60`을 붙인다. DB 실패는 internal_error/500이다. deletion_pending/503은 Project 조회(#287)에서 다룬다.

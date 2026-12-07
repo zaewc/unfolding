@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { atlasColumns, filterParam, KINDS, labelOffsets, parseFilter, passes, pathProgress, resolveContext, searchNodes, type AtlasNode, type ProjectOverviewView } from "./view.ts";
+import { atlasColumns, collapseExpansion, filterParam, KINDS, labelOffsets, parseFilter, passes, pathProgress, resolveContext, searchNodes, type AtlasNode, type ProjectOverviewView } from "./view.ts";
 
 const node = (id: string, kind: AtlasNode["kind"]): AtlasNode => ({ id, kind, name: id, summary: "", evidence: "direct", references: 1 });
 const view: ProjectOverviewView = {
@@ -91,4 +91,36 @@ test("search matches name or kind, sorted by name", () => {
   assert.deepEqual(searchNodes(view, " F- ").map((n) => n.id), ["f-a", "f-b"]);
   assert.deepEqual(searchNodes(view, "모듈").map((n) => n.id), ["m"]);
   assert.deepEqual(searchNodes(view, "  "), []);
+});
+
+test("expansion goes past the 40 cap and keeps every node already shown in its row", () => {
+  const features = Array.from({ length: 38 }, (_, i) => node(`f-${String(i).padStart(2, "0")}`, "feature"));
+  const modules = Array.from({ length: 5 }, (_, i) => node(`m-${i}`, "module"));
+  const wide = { ...view, nodes: [...features, ...modules], edges: modules.map((m) => ({ from: "f-00", to: m.id, relation: "learns" as const, verified: true })) };
+  const before = atlasColumns(wide, null, "f-00");
+  assert.deepEqual(before.columns.module.map((n) => n.id), ["m-0", "m-1"]);
+  const after = atlasColumns(wide, null, "f-00", undefined, ["f-00"]);
+  assert.deepEqual(after.columns.feature, before.columns.feature);
+  assert.deepEqual(after.columns.module.map((n) => n.id), ["m-0", "m-1", "m-2", "m-3", "m-4"]);
+  assert.equal(after.edges.length, 5);
+});
+
+test("an expansion stays after the selection moves; a filter-hidden neighbor stays hidden", () => {
+  assert.deepEqual(ids(atlasColumns(view, null, "f-b", undefined, ["t"])), ["f-a", "f-b", "t", "m"]);
+  const noModule = parseFilter(new URLSearchParams("kind=feature,technology"));
+  assert.deepEqual(ids(atlasColumns(view, null, null, (n) => passes(noModule, n), ["t"])), ["f-a", "f-b", "t"]);
+});
+
+test("collapse hides only what that expansion exposed and moves a hidden selection to its parent", () => {
+  assert.deepEqual(collapseExpansion(view, null, "m", ["t", "m"], "t"), { exp: ["m"], sel: "m", moved: false });
+  assert.deepEqual(collapseExpansion(view, null, "m", ["t"], "t"), { exp: [], sel: "t", moved: true });
+  assert.deepEqual(collapseExpansion(view, null, "f-a", ["t"], "t"), { exp: [], sel: "f-a", moved: false });
+  assert.equal(atlasColumns(view, null, null, undefined, ["m"]).visible.has("t"), true);
+});
+
+test("exp drops unknown and repeated IDs with a notice", () => {
+  const r = resolveContext(view, new URLSearchParams("exp=t,missing,t"));
+  assert.deepEqual(r.exp, ["t"]);
+  assert.match(r.notice ?? "", /확장 대상/);
+  assert.equal(resolveContext(view, new URLSearchParams("exp=t")).notice, null);
 });

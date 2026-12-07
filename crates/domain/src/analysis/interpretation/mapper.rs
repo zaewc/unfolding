@@ -152,13 +152,14 @@ pub async fn map_features(
         .filter(|edge| seen.insert((edge.from.as_str(), edge.to.as_str(), edge.kind)))
         .take(MAX_EDGES)
     {
-        let size = edge.from.len() + edge.to.len();
+        let item = serde_json::json!({ "from": edge.from, "to": edge.to, "kind": edge.kind });
+        let size = edge.from.len() + edge.to.len() + item["kind"].as_str().map_or(0, str::len);
         match edge_room.checked_sub(size) {
             Some(left) => edge_room = left,
             None => break,
         }
         room -= size;
-        imports.push(serde_json::json!({ "from": edge.from, "to": edge.to, "kind": edge.kind }));
+        imports.push(item);
     }
     let mut context_only = Vec::new();
     for item in summaries.iter().filter(|item| omitted.contains(&item.path)) {

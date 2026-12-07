@@ -301,3 +301,19 @@ async fn import_edges_leave_room_for_summaries() {
     assert_eq!(request["imports"].as_array().unwrap().len(), 1);
     assert_eq!(request["summaries"][0]["summary"], "z role");
 }
+
+#[tokio::test]
+async fn import_edge_budget_counts_the_kind() {
+    let graph = ModuleGraph {
+        edges: vec![edge("a.rs", "lib.rs")],
+        ..ModuleGraph::default()
+    };
+    // 파일 둘이 들어가고 31바이트가 남는다. 절반(15)은 간선 하나(`a.rs`+`lib.rs`+`static`=16)보다 작다.
+    let provider = Fixed::new(serde_json::json!({ "features": [] }));
+    run_with(&provider, 69, &graph_files(), &[], &graph)
+        .await
+        .unwrap();
+    let sent = provider.requests.lock().unwrap()[0].clone();
+    let request: serde_json::Value = serde_json::from_str(&sent).unwrap();
+    assert!(request["imports"].as_array().unwrap().is_empty());
+}

@@ -4,7 +4,7 @@
 > **[확인]** 2026-11-28 #24의 Axum API·환경 설정·요청 ID·오류·JSON 로그와 정상 종료를 로컬에서 검증했다.
 > 범위: 개발 환경과 로컬 실행·검증 기록(툴체인, API, DB·작업 큐·세션, GitHub 로그인, 합성 소스 수집 HTTP, 웹 로그인 화면, 웹훅 수신, 웹 린트, 커밋 훅, 접근성 자동 검사).
 > 저장소 연결·분석·AI 호출·배포 검증은 포함하지 않는다.
-> **[미결정]** 실제 데이터 보관·외부 전송 승인은 #101·#99의 경계를 유지한다.
+> **[확인]** #99는 2026-12-07 조건부 승인됐다(마스킹된 발췌만). **[미결정]** 실사용자 데이터 개방은 서면 출처 보관·법률 검토 후이며 #101의 경계를 유지한다.
 
 ## 로컬 실행 요약 — #157
 
@@ -235,7 +235,7 @@ ID·시크릿 쌍 검증은 단위 테스트가 확인하고, 데이터베이스
 | `POST /consents/{item}/grant` | 본문 `{scope, notice_version}`. 선행 항목이 없으면 400. `ai_text`·`ai_image`는 아래 플래그가 꺼져 있으면 403. `storage`는 `third_party_attested: true`와 `age_14_plus_confirmed: true`도 필요하고 하나라도 없거나 거짓이면 400 `attestation_required`(#304; 알 수 없는 필드는 거절, 생년월일·나이는 받지 않음) |
 | `POST /consents/{item}/withdraw` | 즉시 철회(뒤따르는 항목도 함께), generation 증가 |
 
-`UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED`(`true`/`false`, 기본 `false`)가 꺼져 있으면 기록이 있어도 C3·C4는 항상 사용 불가다. #99 서면 근거와 법률 검토가 끝나기 전에는 켜지 않는다.
+`UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED`(`true`/`false`, 기본 `false`)가 꺼져 있으면 기록이 있어도 C3·C4는 항상 사용 불가다. **[확인]** 2026-12-07 #99 소유자 조건부 승인(마스킹된 발췌만, 문서 개인정보 제외)이 기록됐다. 실사용자 환경에서는 서면 출처 보관과 법률 검토가 끝나기 전에는 켜지 않는다.
 
 쿠키는 HttpOnly·SameSite=Lax이고 웹 origin이 https이면 Secure가 붙는다(콜백은 github.com에서 오는 최상위 GET이라 Lax로 충분하다).
 `state` 쿠키는 성공·state 불일치·GitHub 거절·잘못된 쿼리(중복 파라미터 포함)를 가리지 않고 콜백이 한 번 처리되면 만료시킨다. 응답은 `no-store`다.

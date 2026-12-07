@@ -157,6 +157,55 @@ pub async fn ensure_project(
     Ok(existing.map(Ensured::Existing))
 }
 
+/// Why an owner's read of one Project is or is not allowed (#287).
+pub enum Access {
+    Granted(Project),
+    /// The owner's Project exists but is suspended, disconnected or no longer passes the
+    /// stored installation/integration/denial checks. Metadata-only status, no content.
+    Revoked,
+    /// Cleanup is running (`deleting`); retry later.
+    DeletionPending,
+    /// Unknown, another user's, or already `deleted` (indistinguishable).
+    NotFound,
+}
+
+/// Owner-only read through `guard_project` in one transaction. The generation read here
+/// is the one the guard then pins under a share lock, so a denial committed in between
+/// makes the guard refuse (`Revoked`) rather than return stale metadata. Stored state
+/// only: current user access is not rechecked (#287 follow-up).
+pub async fn access_project(
+    pool: &PgPool,
+    owner_id: Uuid,
+    id: Uuid,
+) -> Result<Access, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let found: Option<Project> = sqlx::query_as(
+        "SELECT p.* FROM projects p
+         JOIN project_members m ON m.project_id = p.id AND m.user_id = p.owner_id
+         WHERE p.id = $1 AND p.owner_id = $2 AND m.role = 'owner'",
+    )
+    .bind(id)
+    .bind(owner_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let access = match found {
+        None => Access::NotFound,
+        Some(p) => match p.connection_state {
+            ConnectionState::Deleted => Access::NotFound,
+            ConnectionState::Deleting => Access::DeletionPending,
+            ConnectionState::Suspended | ConnectionState::Disconnected => Access::Revoked,
+            ConnectionState::Active => {
+                match guard_project(&mut tx, owner_id, id, p.generation).await? {
+                    Some(project) => Access::Granted(project),
+                    None => Access::Revoked,
+                }
+            }
+        },
+    };
+    tx.commit().await?;
+    Ok(access)
+}
+
 /// Active metadata only. ID alone, blocked connections, installation or repository
 /// denials and absent membership fail closed.
 pub async fn read_project(

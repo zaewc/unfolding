@@ -1,4 +1,4 @@
-//! `POST /projects` (#286).
+//! `POST /projects` (#286) and `GET /projects/{project_id}` (#287).
 //!
 //! Session cookie and `Origin` equal to the web origin required. Body
 //! `{integration_id, repository_id, branch}` (unknown fields rejected, at most 4 KiB).
@@ -11,20 +11,27 @@
 //! unselectable repository or branch, or a Project owned by another Integration
 //! (indistinguishable), 503 provider failure (`Retry-After` only for a rate limit),
 //! 500 store failure. Nothing is fetched from the repository and no analysis starts.
+//!
+//! `GET /projects/{project_id}`: session cookie, owner only, same 200 body through
+//! `projects::guard_project`. 400 bad ID, 401 no session, 404 unknown, another user's or
+//! deleted, 403 the owner's Project is revoked (suspended, disconnected or denied),
+//! 503 `deletion_pending` while cleanup runs, 500 store failure. Never any content.
 use std::sync::Arc;
 
 use axum::{
     Extension, Json, Router,
     body::Bytes,
-    extract::{DefaultBodyLimit, State, rejection::BytesRejection},
+    extract::{DefaultBodyLimit, Path, State, rejection::BytesRejection},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::post,
+    routing::{get, post},
 };
 use serde::{Deserialize, Serialize};
 use unfolding_adapters::db::PgPool;
 use unfolding_adapters::github_repositories::{Error, Lister, valid_branch};
-use unfolding_adapters::projects::{ConnectionState, Ensured, NewProject, Project, ensure_project};
+use unfolding_adapters::projects::{
+    Access, ConnectionState, Ensured, NewProject, Project, access_project, ensure_project,
+};
 use unfolding_adapters::sessions;
 use unfolding_domain::installation_token::InstallationTokenProvider;
 use uuid::Uuid;
@@ -45,6 +52,7 @@ where
 {
     Router::new()
         .route("/projects", post(create::<P>))
+        .route("/projects/{project_id}", get(read::<P>))
         .layer(DefaultBodyLimit::max(4096))
         .with_state(Arc::new(state))
 }
@@ -139,6 +147,31 @@ async fn create<P: InstallationTokenProvider + Send + Sync + 'static>(
         Ensured::Existing(project) => (StatusCode::OK, project),
     };
     let mut response = (status, Json(ProjectView::from(project))).into_response();
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Ok(with_cookies(response, vec![]))
+}
+
+async fn read<P: InstallationTokenProvider + Send + Sync + 'static>(
+    State(state): State<Arc<ProjectState<P>>>,
+    Extension(id): Extension<RequestId>,
+    headers: HeaderMap,
+    Path(project): Path<String>,
+) -> Result<Response, ApiError> {
+    let fail = |kind| ApiError::new(kind, id.clone());
+    let project = Uuid::parse_str(&project).map_err(|_| fail(ErrorKind::InvalidRequest))?;
+    let user = signed_in_user(&state.pool, state.policy, &headers, &id).await?;
+    let project = match access_project(&state.pool, user, project)
+        .await
+        .map_err(|_| fail(ErrorKind::Internal))?
+    {
+        Access::Granted(project) => project,
+        Access::Revoked => return Err(fail(ErrorKind::Forbidden)),
+        Access::DeletionPending => return Err(fail(ErrorKind::DeletionPending)),
+        Access::NotFound => return Err(fail(ErrorKind::NotFound)),
+    };
+    let mut response = Json(ProjectView::from(project)).into_response();
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));

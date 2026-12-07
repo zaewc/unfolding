@@ -485,3 +485,104 @@ async fn an_existing_project_of_another_integration_or_state_is_not_found_not_re
         StatusCode::NOT_FOUND
     );
 }
+
+async fn get(app: &axum::Router, cookie: Option<&str>, uri: &str) -> (StatusCode, Value) {
+    let mut request = Request::builder().uri(uri);
+    if let Some(cookie) = cookie {
+        request = request.header(header::COOKIE, cookie);
+    }
+    let response = app
+        .clone()
+        .oneshot(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    let text = String::from_utf8(bytes.to_vec()).unwrap();
+    assert!(!text.contains(TOKEN) && !text.contains("synthetic-"));
+    (status, serde_json::from_str(&text).unwrap())
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn only_the_owner_reads_an_active_project_and_others_see_a_uniform_not_found(pool: PgPool) {
+    let app = app(&pool, "one").await;
+    let [(a, a_id), (b, _)] = fixture(&pool, [&[1], &[1]]).await;
+    let (_, created) = create(&app, &a, a_id, 1, "main").await;
+    let uri = format!("/projects/{}", created["project_id"].as_str().unwrap());
+    assert_eq!(get(&app, Some(&a), &uri).await, (StatusCode::OK, created));
+    let foreign = get(&app, Some(&b), &uri).await;
+    let unknown = get(&app, Some(&b), &format!("/projects/{}", Uuid::new_v4())).await;
+    assert_eq!(foreign.0, StatusCode::NOT_FOUND);
+    assert_eq!(foreign.1["error"]["code"], "not_found");
+    assert_eq!(unknown.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        foreign.1["error"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .collect::<Vec<_>>(),
+        unknown.1["error"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(get(&app, None, &uri).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        get(&app, Some(&a), "/projects/not-a-uuid").await.0,
+        StatusCode::BAD_REQUEST
+    );
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn revoked_and_cleaning_projects_are_blocked_without_content(pool: PgPool) {
+    let app = app(&pool, "one").await;
+    let [(a, a_id), _] = fixture(&pool, [&[1, 2], &[1]]).await;
+    let (_, first) = create(&app, &a, a_id, 1, "main").await;
+    let (_, second) = create(&app, &a, a_id, 2, "main").await;
+    let first = format!("/projects/{}", first["project_id"].as_str().unwrap());
+    let second = format!("/projects/{}", second["project_id"].as_str().unwrap());
+    assert_eq!(get(&app, Some(&a), &first).await.0, StatusCode::OK);
+    // A stored repository denial blocks the read even before the Project row is fenced.
+    sqlx::query(DENY).bind(1_i64).execute(&pool).await.unwrap();
+    let (status, body) = get(&app, Some(&a), &first).await;
+    assert_eq!(
+        (status, &body["error"]["code"]),
+        (StatusCode::FORBIDDEN, &json!("forbidden"))
+    );
+    assert!(body.get("project_id").is_none() && body["error"].get("branch").is_none());
+    assert_eq!(get(&app, Some(&a), &second).await.0, StatusCode::OK); // unrelated repo isolated
+    // Fenced by the lifecycle: suspended and disconnected are revoked, deleting is pending.
+    for (state, expected, code) in [
+        ("suspended", StatusCode::FORBIDDEN, "forbidden"),
+        ("disconnected", StatusCode::FORBIDDEN, "forbidden"),
+        (
+            "deleting",
+            StatusCode::SERVICE_UNAVAILABLE,
+            "deletion_pending",
+        ),
+        ("deleted", StatusCode::NOT_FOUND, "not_found"),
+    ] {
+        sqlx::query("UPDATE projects SET connection_state = $1, generation = generation + 1 WHERE repository_id = 2")
+            .bind(state)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (status, body) = get(&app, Some(&a), &second).await;
+        assert_eq!(
+            (status, &body["error"]["code"]),
+            (expected, &json!(code)),
+            "{state}"
+        );
+        assert!(body.get("project_id").is_none());
+    }
+    // An installation-wide denial blocks an active Project too.
+    sqlx::query("UPDATE projects SET connection_state = 'active'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(DENY).bind(0_i64).execute(&pool).await.unwrap();
+    assert_eq!(get(&app, Some(&a), &second).await.0, StatusCode::FORBIDDEN);
+}

@@ -311,4 +311,4 @@ ApiError: 잘못된 ID는 invalid_request/400, 세션 없음은 unauthorized/401
 
 **[미결정]** 이 PR은 #287을 닫지 않는다. 남은 후속: (1) 사용자의 현재 GitHub 접근을 설치 이벤트와 별개로 재확인하고 실패하면 provider_unavailable/503으로 안전하게 보류하는 처리,
 (2) worker·source fetch·publish 경로의 `guard_project` 연결과 stale job 거부, (3) 정지 해제·저장소 재추가 후 재활성화 흐름과 non-active Project의 재생성 규칙,
-(4) 캐시 무효화와 #34/#67 삭제 인계. 이 전까지 실제 사용을 위한 backend route 활성화는 이슈의 의존 조건에 따라 허용되지 않는다.
+(4) 캐시 무효화와 #34/#67 삭제 인계. route는 #286과 같은 조건(GitHub 로그인 + App 자격 증명 설정)에서만 열린다. #287 이슈는 이 후속이 끝나기 전까지 실제 데이터 사용을 위한 활성화를 막으라고 하므로(#287 Dependencies), 후속 완료 전에는 실제 사용자 데이터로 켜지 않는다. 별도 `type:decision` 이슈는 없다. 현재 GitHub 접근 재확인(1)이 없어 저장소 접근이 제거돼도 webhook 차단이 오기 전까지는 200이 나갈 수 있다([추론] 이 간극은 합성 데이터 M1 개발 단계에서만 허용된다).

@@ -310,3 +310,24 @@ async fn a_job_past_its_wait_deadline_never_starts_again(pool: PgPool) {
         .unwrap();
     assert_eq!(stored, ("failed".into(), "ai_budget_wait".into()));
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_retryable_failure_after_a_cancel_request_ends_cancelled(pool: PgPool) {
+    jobs::enqueue(&pool, &NewJob::new("test", json!({})))
+        .await
+        .unwrap();
+    let a = jobs::claim(&pool, &kinds(), LEASE).await.unwrap().unwrap();
+    assert!(jobs::cancel(&pool, a.id).await.unwrap());
+    let outcome = jobs::fail(&pool, a.id, a.fence, "boom", true, Duration::ZERO)
+        .await
+        .unwrap();
+    assert_eq!(outcome, FailOutcome::Cancelled);
+    let (state, finished): (String, bool) =
+        sqlx::query_as("SELECT state, finished_at IS NOT NULL FROM jobs WHERE id = $1")
+            .bind(a.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!((state.as_str(), finished), ("cancelled", true));
+    assert!(jobs::claim(&pool, &kinds(), LEASE).await.unwrap().is_none());
+}

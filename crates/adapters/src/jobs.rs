@@ -66,6 +66,8 @@ pub enum Lease {
 pub enum FailOutcome {
     Retrying,
     DeadLettered,
+    /// A cancellation was requested, so the job ended `cancelled` instead of retrying.
+    Cancelled,
     /// The fence was stale; nothing changed.
     Lost,
 }
@@ -165,7 +167,8 @@ pub async fn complete(pool: &PgPool, id: Uuid, fence: i64) -> Result<bool, sqlx:
 }
 
 /// Records a failure. Retries after `retry_in` while attempts remain, else
-/// dead-letters (`failed`). `error` is a short code, never user data or secrets.
+/// dead-letters (`failed`). A job with a cancellation request ends `cancelled` rather than
+/// being requeued, since `claim` skips cancel-requested rows. `error` is a short code, never user data or secrets.
 pub async fn fail(
     pool: &PgPool,
     id: Uuid,
@@ -176,10 +179,13 @@ pub async fn fail(
 ) -> Result<FailOutcome, sqlx::Error> {
     let state = sqlx::query_scalar!(
         r#"UPDATE jobs SET
-               state = CASE WHEN $4 AND attempts < max_attempts THEN 'queued' ELSE 'failed' END,
-               run_at = CASE WHEN $4 AND attempts < max_attempts
+               state = CASE WHEN $4 AND attempts < max_attempts
+                            THEN (CASE WHEN cancel_requested THEN 'cancelled' ELSE 'queued' END)
+                            ELSE 'failed' END,
+               run_at = CASE WHEN $4 AND attempts < max_attempts AND NOT cancel_requested
                              THEN now() + $5::float8 * interval '1 second' ELSE run_at END,
-               finished_at = CASE WHEN $4 AND attempts < max_attempts THEN NULL ELSE now() END,
+               finished_at = CASE WHEN $4 AND attempts < max_attempts AND NOT cancel_requested
+                                  THEN NULL ELSE now() END,
                lease_until = NULL, last_error = $3, updated_at = now()
            WHERE id = $1 AND fence = $2 AND state = 'running'
            RETURNING state"#,
@@ -193,6 +199,7 @@ pub async fn fail(
     .await?;
     Ok(match state.as_deref() {
         Some("queued") => FailOutcome::Retrying,
+        Some("cancelled") => FailOutcome::Cancelled,
         Some(_) => FailOutcome::DeadLettered,
         None => FailOutcome::Lost,
     })

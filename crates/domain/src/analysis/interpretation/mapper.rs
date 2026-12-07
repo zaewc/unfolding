@@ -7,12 +7,11 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use crate::analysis::extraction::graph::ModuleGraph;
-
 use super::feature::{Candidate, Excerpt, Verified, verify};
 use super::summary::{FileSummary, SourceFile};
 use crate::ai::output::{StageError, complete_valid};
 use crate::ai::{CallContext, ChatRequest, Message, Provider, Role, UsageLedger};
+use crate::analysis::extraction::graph::ModuleGraph;
 
 /// 지시문이나 출력 형식을 바꾸면 올린다.
 pub const MAPPER_VERSION: &str = "feature-map-v2";
@@ -141,17 +140,24 @@ pub async fn map_features(
         });
     }
     let sent: HashSet<_> = excerpts.iter().map(|excerpt| excerpt.path).collect();
+    // 같은 파일 쌍을 여러 줄에서 import해도 한 번만 보낸다.
+    let mut seen = HashSet::new();
+    // 간선이 요약의 자리를 모두 쓰지 않도록 남은 자리의 절반까지만 쓴다.
+    let mut edge_room = room / 2;
     let mut imports = Vec::new();
     for edge in graph
         .edges
         .iter()
         .filter(|edge| sent.contains(edge.from.as_str()) && sent.contains(edge.to.as_str()))
+        .filter(|edge| seen.insert((edge.from.as_str(), edge.to.as_str(), edge.kind)))
         .take(MAX_EDGES)
     {
-        match room.checked_sub(edge.from.len() + edge.to.len()) {
-            Some(left) => room = left,
+        let size = edge.from.len() + edge.to.len();
+        match edge_room.checked_sub(size) {
+            Some(left) => edge_room = left,
             None => break,
         }
+        room -= size;
         imports.push(serde_json::json!({ "from": edge.from, "to": edge.to, "kind": edge.kind }));
     }
     let mut context_only = Vec::new();

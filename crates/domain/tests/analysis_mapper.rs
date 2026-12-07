@@ -240,33 +240,30 @@ fn edge(from: &str, to: &str) -> Edge {
     }
 }
 
+fn graph_files() -> [SourceFile; 3] {
+    [
+        file("a.rs", "fn a() {}\n"),
+        file("lib.rs", "fn lib() {}\n"),
+        file("z.rs", &"fn z() {}\n".repeat(5)),
+    ]
+}
+
 #[tokio::test]
 async fn most_imported_files_are_sent_first_with_their_import_edges() {
     let provider = Fixed::new(serde_json::json!({ "features": [] }));
-    let files = [
-        file(
-            "a.rs",
-            "fn a() {}
-",
-        ),
-        file(
-            "lib.rs",
-            "fn lib() {}
-",
-        ),
-        file(
-            "z.rs",
-            "fn z() {}
-",
-        ),
-    ];
     let graph = ModuleGraph {
-        edges: vec![edge("a.rs", "lib.rs"), edge("a.rs", "missing.rs")],
+        edges: vec![
+            edge("a.rs", "lib.rs"),
+            edge("a.rs", "lib.rs"),
+            edge("a.rs", "missing.rs"),
+        ],
         reverse_index: [("lib.rs".to_string(), vec!["a.rs".to_string()])].into(),
         ..ModuleGraph::default()
     };
     // 파일 둘만 들어가는 한도: 가장 많이 import되는 lib.rs가 먼저 들어간다.
-    let mapping = run_with(&provider, 50, &files, &[], &graph).await.unwrap();
+    let mapping = run_with(&provider, 70, &graph_files(), &[], &graph)
+        .await
+        .unwrap();
     assert_eq!(mapping.omitted, ["z.rs"]);
     let sent = provider.requests.lock().unwrap()[0].clone();
     let request: serde_json::Value = serde_json::from_str(&sent).unwrap();
@@ -277,7 +274,30 @@ async fn most_imported_files_are_sent_first_with_their_import_edges() {
         .map(|file| file["path"].as_str().unwrap())
         .collect();
     assert_eq!(paths, ["lib.rs", "a.rs"]);
-    // 보내지 않은 파일로 가는 간선은 넣지 않는다.
+    // 보내지 않은 파일로 가는 간선은 넣지 않고, 같은 쌍은 한 번만 보낸다.
     assert_eq!(request["imports"].as_array().unwrap().len(), 1);
     assert_eq!(request["imports"][0]["to"], "lib.rs");
+}
+
+#[tokio::test]
+async fn import_edges_leave_room_for_summaries() {
+    let provider = Fixed::new(serde_json::json!({ "features": [] }));
+    let graph = ModuleGraph {
+        edges: vec![edge("a.rs", "lib.rs")],
+        ..ModuleGraph::default()
+    };
+    let summaries = [FileSummary {
+        path: "z.rs".into(),
+        lines: (1, 5),
+        summary: "z role".into(),
+        cached: true,
+    }];
+    // 파일 둘이 들어가고 32바이트가 남는다. 간선은 그 절반까지만 쓰고 요약도 들어간다.
+    run_with(&provider, 70, &graph_files(), &summaries, &graph)
+        .await
+        .unwrap();
+    let sent = provider.requests.lock().unwrap()[0].clone();
+    let request: serde_json::Value = serde_json::from_str(&sent).unwrap();
+    assert_eq!(request["imports"].as_array().unwrap().len(), 1);
+    assert_eq!(request["summaries"][0]["summary"], "z role");
 }

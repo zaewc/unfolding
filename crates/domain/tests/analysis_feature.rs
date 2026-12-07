@@ -194,10 +194,7 @@ fn only_references_to_declared_symbols_are_direct() {
     let excerpts = [excerpt(
         "a.py",
         1,
-        "# login helper
-def login():
-login()
-",
+        "# login helper\ndef login():\nlogin()\n",
     )];
     let graph = ModuleGraph {
         symbols: vec![declared("a.py", "login", 2)],

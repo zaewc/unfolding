@@ -57,7 +57,7 @@ pub struct Reference {
     pub lines: (u32, u32),
     pub symbol: Option<String>,
     /// `symbol`이 그 파일 심볼 표의 이름이고 선언 줄이 범위 안에 있다.
-    pub declaration: bool,
+    pub cites_declaration: bool,
 }
 
 /// `symbol`은 저장소 코드의 글자라 출력하지 않는다.
@@ -68,7 +68,7 @@ impl fmt::Debug for Reference {
             .field("blob_sha", &self.blob_sha)
             .field("lines", &self.lines)
             .field("has_symbol", &self.symbol.is_some())
-            .field("declaration", &self.declaration)
+            .field("cites_declaration", &self.cites_declaration)
             .finish()
     }
 }
@@ -131,7 +131,7 @@ pub fn verify(
             .all(|found| is_declaration_only(&found.path))
         {
             EvidenceLevel::Insufficient
-        } else if evidence.iter().all(|found| found.declaration) {
+        } else if evidence.iter().all(|found| found.cites_declaration) {
             EvidenceLevel::Direct
         } else {
             EvidenceLevel::Partial
@@ -193,7 +193,7 @@ fn resolve(reference: &str, excerpts: &[Excerpt<'_>], graph: &ModuleGraph) -> Op
             blob_sha: excerpt.blob_sha.into(),
             lines: (start, end),
             symbol: symbol.map(Into::into),
-            declaration: symbol.is_some_and(|symbol| {
+            cites_declaration: symbol.is_some_and(|symbol| {
                 graph.symbols.iter().any(|declared| {
                     declared.file == path
                         && declared.name == symbol

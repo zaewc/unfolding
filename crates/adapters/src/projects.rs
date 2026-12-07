@@ -158,7 +158,8 @@ pub async fn transition_connection(
 /// increments the generation. Terminal (`deleting`, `deleted`) and already
 /// `disconnected` projects are untouched, repeated or out-of-order calls change nothing
 /// further, and nothing here reactivates a project. Queued jobs of a restricted project
-/// are cancelled; running ones are asked to stop.
+/// are cancelled; running ones are asked to stop. `guard_project` is not wired into a
+/// worker write path yet, so a running job can still publish until that follow-up lands.
 pub async fn fence_denials(
     tx: &mut Transaction<'_, Postgres>,
     scope: (i64, &str),
@@ -187,15 +188,20 @@ async fn restrict(
     repositories: &[i64],
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "WITH hit AS (
-           UPDATE projects p SET connection_state = $4, generation = p.generation + 1,
-               updated_at = now()
-           FROM github_integrations g JOIN github_installations i ON i.id = g.installation_id
-           WHERE g.id = p.integration_id AND i.app_id = $1 AND i.environment = $2
-             AND i.installation_id = $3
+        // Rows are locked in id order first, so concurrent fences cannot deadlock.
+        "WITH locked AS (
+           SELECT p.id FROM projects p
+           JOIN github_integrations g ON g.id = p.integration_id
+           JOIN github_installations i ON i.id = g.installation_id
+           WHERE i.app_id = $1 AND i.environment = $2 AND i.installation_id = $3
              AND (($4 = 'suspended' AND p.connection_state = 'active')
                OR ($4 = 'disconnected' AND p.connection_state IN ('active', 'suspended')
                    AND p.repository_id = ANY($5)))
+           ORDER BY p.id FOR UPDATE OF p),
+         hit AS (
+           UPDATE projects p SET connection_state = $4, generation = p.generation + 1,
+               updated_at = now()
+           FROM locked WHERE p.id = locked.id
            RETURNING p.id)
          UPDATE jobs SET
            state = CASE WHEN state = 'queued' THEN 'cancelled' ELSE state END,

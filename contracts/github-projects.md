@@ -1,11 +1,12 @@
 # GitHub 연결 계약
 
-> **[확인]** 2026-12-04 #279의 설치·사용자 Integration, #285의 Project 영속화(설치·저장소 차단 반영)와 #280 설치 webhook 수신·live reconciliation, #281 연결 시 사용자 접근 검증, #282 설치 시작·setup·재인증 callback, #284 선택 가능 저장소 목록 계약이다.
+> **[확인]** 2026-12-04 #279의 설치·사용자 Integration, #285의 Project 영속화(설치·저장소 차단 반영)와 #280 설치 webhook 수신·live reconciliation, #281 연결 시 사용자 접근 검증, #282 설치 시작·setup·재인증 callback, #284 선택 가능 저장소 목록, #321 차단 기록의 Project 제한 계약이다.
 > 근거: `crates/domain/src/github_integration.rs`, `crates/adapters/src/github_integrations.rs`,
 > `crates/adapters/migrations/20261201154000_create_github_integrations.sql`, `crates/adapters/src/projects.rs`,
 > `crates/adapters/migrations/20261201170000_create_projects.sql`, `crates/adapters/src/github_user_access.rs`, `crates/app/src/github_connect.rs`,
 > `crates/adapters/src/connection_states.rs`, `crates/adapters/src/github_repositories.rs`, `crates/app/src/github_repositories.rs`,
-> `crates/adapters/migrations/20261204140000_add_integration_repository_access.sql`.
+> `crates/adapters/migrations/20261204140000_add_integration_repository_access.sql`,
+> `crates/adapters/src/installation_events.rs`, `crates/adapters/src/installation_reconcile.rs`.
 > 범위: Integration·Project 합성 메타데이터 저장소와 기존 `POST /webhooks/github`의 설치 이벤트 수신과 `development_event.process` worker(#280), 연결 시 접근 검증 adapter(#281), 선택 가능 저장소 목록 endpoint(#284).
 > HTTP endpoint는 `POST /integrations/github/install`·`GET /integrations/github/setup`·`GET /integrations/github/reauthorize`(#282 절), `GET /integrations/github/{integration_id}/repositories`(#284 절)와 webhook('설치 webhook 수신' 절)이다.
 
@@ -63,7 +64,7 @@ suspended→active/disconnected/deleting, disconnected→deleting, deleting→de
 
 **[확인]** 2026-12-02 근거: `crates/adapters/src/projects.rs`, `crates/adapters/tests/projects.rs`(로컬 Postgres 통과).
 같은 App·환경·설치에 설치 차단(repository_id=0) 또는 Project의 repository_id 차단이 있으면
-`read_project`는 None, `create_project`는 None을 반환하고 `transition_connection`의 active 복귀는 false다.
+`read_project`는 None, `create_project`는 None을 반환하고 `transition_connection`의 active 복귀는 false다. (#321: active 복귀는 Integration·설치의 active·verified와 읽기 권한도 요구한다.)
 다른 저장소 차단은 이 Project를 숨기지 않는다. 해제·삭제 즉시 접근 차단(#31 소유자 답변, #101)에 따라
 연결 상태를 바꾸지 않고 차단 기록만으로 즉시 막는다.
 
@@ -73,7 +74,7 @@ repo/설치/Project 메타데이터도 해제·삭제 즉시 접근 차단, 주 
 HTTP·ApiError·분석 시작·회수 이벤트 처리·물리 삭제 실행은 이 슬라이스에 없다(#286/#287 후속).
 
 **[확인]** 2026-12-07 #321 근거: `crates/adapters/src/projects.rs`(`fence_denials`, `guard_project`), `crates/adapters/tests/projects.rs`
-(`cargo test -p unfolding-adapters --test projects`, 로컬 Postgres 18, 작성자 실행 통과).
+(`cargo test -p unfolding-adapters --test projects`, 로컬 Postgres 18, 작성자 실행 통과). 근거 파일에 `installation_events.rs`·`installation_reconcile.rs`(차단 기록과 같은 트랜잭션에서 `fence_denials` 호출)를 포함한다.
 차단 기록(webhook 수신·live reconciliation)과 같은 트랜잭션에서 기존 Project를 제한한다. 설치 전체 차단(repository 0)은 active Project를
 `suspended`로, 저장소 차단은 그 저장소의 active·suspended Project를 `disconnected`로 바꾸고 generation을 올린다. 제한된 Project의
 queued job은 `cancelled`, running job은 `cancel_requested`가 된다. 다른 설치·저장소의 Project, `disconnected`·`deleting`·`deleted` 상태는
@@ -81,6 +82,7 @@ queued job은 `cancelled`, running job은 `cancel_requested`가 된다. 다른 �
 `transition_connection`의 active 복귀는 차단 없음에 더해 Integration·설치가 active이고 verified이며 읽기 권한을 가질 때만 된다.
 `guard_project`는 호출자 트랜잭션에서 Project 행에 공유 잠금을 잡고 소유자·멤버십·generation·active 상태·저장된 접근 상태를 확인한다.
 저장된 메타데이터는 현재 GitHub 권한이 아니다. 독립적인 사용자 접근 검증, 공개 route, 정리 엔진은 #287 후속이다.
+**[미결정]** `guard_project`는 아직 worker의 쓰기 경로에 연결되지 않았다. 연결 전에는 실행 중 job이 `cancel_requested`를 보기 전까지 결과를 게시할 수 있다. 연결은 소스 가져오기·게시 후속 이슈에서 한다.
 
 ## 설치 webhook 수신 — #280 part A
 

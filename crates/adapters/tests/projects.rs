@@ -547,3 +547,39 @@ async fn a_signed_webhook_denial_restricts_the_project_in_the_same_commit(pool: 
     );
     assert_eq!(state_of(&pool, id).await, ("suspended".into(), 2));
 }
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn a_racing_reactivation_cannot_undo_a_denial(pool: PgPool) {
+    let record = fixture(&pool).await;
+    let id = create_project(&pool, &record).await.unwrap().unwrap();
+    let suspend = ConnectionTransition {
+        project_id: id,
+        owner_id: record.owner_id,
+        generation: 1,
+        target: ConnectionState::Suspended,
+    };
+    assert!(transition_connection(&pool, &suspend).await.unwrap());
+
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("INSERT INTO github_installation_denials VALUES (10,'development',20,50)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    fence_denials(&mut tx, (10, "development"), 20, &[50])
+        .await
+        .unwrap();
+    let racing = pool.clone();
+    let reactivate = tokio::spawn(async move {
+        let change = ConnectionTransition {
+            generation: 2,
+            target: ConnectionState::Active,
+            ..suspend
+        };
+        transition_connection(&racing, &change).await.unwrap()
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!reactivate.is_finished());
+    tx.commit().await.unwrap();
+    assert!(!reactivate.await.unwrap());
+    assert_eq!(state_of(&pool, id).await, ("disconnected".into(), 3));
+}

@@ -2,7 +2,7 @@
 
 > **[제안]** 고정 SHA 공개 저장소 3종과 합성 사례 1종의 기대 기능·기술, 결과 형식·채점 계약(#47). 원문 코드는 복사하지 않고
 > URL·SHA·경로·줄 범위만 저장한다. **[확인]** 라이선스와 근거 범위는 2026-11-28에 해당 SHA에서 확인했다.
-> 실제 분석기 결과는 아직 연결하지 않았다.
+> 기능 결과는 [Feature Mapper 측정 테스트](../../../crates/adapters/tests/golden_feature_map.rs)(#43)로 만든다. 실제 모델 측정 결과는 아직 없다.
 
 ## 저장소
 
@@ -69,6 +69,15 @@ python3 scripts/eval_golden.py --self-test
 # <dir>/<골든 파일 이름(확장자 제외)>에 각 저장소를 clone하고 commit을 checkout한 뒤
 python3 scripts/eval_golden.py --source <dir>                  # 골든 근거 검증
 python3 scripts/eval_golden.py --results <dir> --source <dir>  # 분석 결과 채점
+```
+
+**[제안]** 기능 결과는 아래 테스트가 JEB를 호출해 만든다(외부 전송이므로 별도 승인 후 실행한다).
+기술 목록은 #44 범위라 비워 두므로 기술 지표는 실패로 나오고, #43은 `missing_references`만 본다.
+
+```sh
+# UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED=true, UNFOLDING_JEB_EVAL_TOKEN을 환경 변수로 둔다.
+UNFOLDING_GOLDEN_SOURCE=<dir> UNFOLDING_GOLDEN_RESULTS=<out> cargo test -p unfolding-adapters --test golden_feature_map -- --ignored --nocapture
+python3 scripts/eval_golden.py --results <out> --source <dir>
 ```
 
 저장소 코드는 읽기만 하고 실행하지 않는다.

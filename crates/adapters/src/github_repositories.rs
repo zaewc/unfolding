@@ -10,6 +10,7 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, types::Uuid};
 use unfolding_domain::installation_token::{InstallationTokenProvider, TokenError};
+use unfolding_domain::source::InstallationToken;
 
 pub const PER_PAGE: usize = 100;
 pub const MAX_PAGE: u32 = 10;
@@ -66,6 +67,36 @@ impl<P: InstallationTokenProvider + Sync> Lister<P> {
         integration_id: Uuid,
         page: u32,
     ) -> Result<Page, Error> {
+        let access = self.authorize(user_id, integration_id).await?;
+        self.page(&access, page).await
+    }
+
+    /// Re-verifies that `repository_id` is selectable right now (same checks as `list`,
+    /// scanning at most `MAX_PAGE` pages) and that `branch` exists on it. Anything not
+    /// proven selectable is `NotFound`; the branch name never reaches a log.
+    pub async fn verify_selection(
+        &self,
+        user_id: Uuid,
+        integration_id: Uuid,
+        repository_id: i64,
+        branch: &str,
+    ) -> Result<(), Error> {
+        if !valid_branch(branch) {
+            return Err(Error::NotFound);
+        }
+        let access = self.authorize(user_id, integration_id).await?;
+        let mut number = 1;
+        loop {
+            let page = self.page(&access, number).await?;
+            if page.repositories.iter().any(|r| r.id == repository_id) {
+                break;
+            }
+            number = page.next_page.ok_or(Error::NotFound)?;
+        }
+        self.branch_exists(&access, repository_id, branch).await
+    }
+
+    async fn authorize(&self, user_id: Uuid, integration_id: Uuid) -> Result<Access, Error> {
         let store = |_| Error::Store;
         // (usable, installation id, app id, environment, access snapshot, snapshot age in seconds)
         type Row = (bool, i64, i64, String, Option<Vec<i64>>, f64);
@@ -91,6 +122,7 @@ impl<P: InstallationTokenProvider + Sync> Lister<P> {
         if !usable || access.is_none() || age > ACCESS_FRESH_SECS {
             return Err(Error::Forbidden);
         }
+        let allowed = access.unwrap_or_default();
         let token = match self
             .tokens
             .installation_token(installation_id.unsigned_abs(), &[])
@@ -105,6 +137,17 @@ impl<P: InstallationTokenProvider + Sync> Lister<P> {
             Err(TokenError::RateLimited) => return Err(Error::RateLimited),
             Err(_) => return Err(Error::ProviderUnavailable),
         };
+        Ok(Access {
+            installation_id,
+            app_id,
+            environment,
+            allowed,
+            token,
+        })
+    }
+
+    async fn page(&self, access: &Access, page: u32) -> Result<Page, Error> {
+        let store = |_| Error::Store;
         let response = self
             .http
             .get(format!(
@@ -114,7 +157,7 @@ impl<P: InstallationTokenProvider + Sync> Lister<P> {
             .timeout(Duration::from_secs(10))
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", "2022-11-28")
-            .bearer_auth(token.expose())
+            .bearer_auth(access.token.expose())
             .send()
             .await
             .map_err(|_| Error::ProviderUnavailable)?;
@@ -149,14 +192,14 @@ impl<P: InstallationTokenProvider + Sync> Lister<P> {
              WHERE app_id = $1 AND environment = $2 AND installation_id = $3
                AND repository_id = ANY($4)",
         )
-        .bind(app_id)
-        .bind(&environment)
-        .bind(installation_id)
+        .bind(access.app_id)
+        .bind(&access.environment)
+        .bind(access.installation_id)
         .bind(&ids)
         .fetch_all(&self.pool)
         .await
         .map_err(store)?;
-        let allowed = access.as_deref().unwrap_or_default();
+        let allowed = &access.allowed;
         let more = count == PER_PAGE;
         Ok(Page {
             repositories: reply
@@ -168,4 +211,75 @@ impl<P: InstallationTokenProvider + Sync> Lister<P> {
             complete: !more,
         })
     }
+
+    async fn branch_exists(
+        &self,
+        access: &Access,
+        repository_id: i64,
+        branch: &str,
+    ) -> Result<(), Error> {
+        let mut url =
+            reqwest::Url::parse(&self.api_base).map_err(|_| Error::ProviderUnavailable)?;
+        url.path_segments_mut()
+            .map_err(|()| Error::ProviderUnavailable)?
+            .extend(["repositories", &repository_id.to_string(), "branches"])
+            .extend(branch.split('/'));
+        let response = self
+            .http
+            .get(url)
+            .timeout(Duration::from_secs(10))
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .bearer_auth(access.token.expose())
+            .send()
+            .await
+            .map_err(|_| Error::ProviderUnavailable)?;
+        let limited = response.headers().contains_key("retry-after")
+            || response
+                .headers()
+                .get("x-ratelimit-remaining")
+                .is_some_and(|v| v == "0");
+        match response.status().as_u16() {
+            200 => {}
+            403 if limited => return Err(Error::RateLimited),
+            429 => return Err(Error::RateLimited),
+            404 => return Err(Error::NotFound),
+            403 => return Err(Error::Forbidden),
+            _ => return Err(Error::ProviderUnavailable),
+        }
+        #[derive(Deserialize)]
+        struct Branch {
+            name: String,
+        }
+        let found: Branch = response
+            .json()
+            .await
+            .map_err(|_| Error::ProviderUnavailable)?;
+        if found.name == branch {
+            Ok(())
+        } else {
+            Err(Error::NotFound)
+        }
+    }
+}
+
+struct Access {
+    installation_id: i64,
+    app_id: i64,
+    environment: String,
+    /// Repository IDs the user could access at the last #281 check.
+    allowed: Vec<i64>,
+    token: InstallationToken,
+}
+
+/// Selectable branch names: 1 to 255 bytes, no control characters, no empty or dot-only
+/// path segment and no surrounding whitespace (design bound; GitHub decides existence).
+pub fn valid_branch(branch: &str) -> bool {
+    !branch.is_empty()
+        && branch.len() <= 255
+        && branch == branch.trim()
+        && !branch.chars().any(char::is_control)
+        && branch
+            .split('/')
+            .all(|segment| !segment.is_empty() && segment != "." && segment != "..")
 }

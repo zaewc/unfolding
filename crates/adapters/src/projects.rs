@@ -1,5 +1,5 @@
 //! Owner-scoped persistence; current GitHub access must be checked by the caller.
-use sqlx::{PgPool, types::Uuid};
+use sqlx::{PgPool, Postgres, Transaction, types::Uuid};
 
 /// No denial for installation `i` as a whole (repository_id 0) or for `$repo`.
 macro_rules! not_denied {
@@ -135,7 +135,10 @@ pub async fn transition_connection(
              OR (p.connection_state = 'deleting' AND $1 = 'deleted'))
            AND ($1 <> 'active' OR EXISTS (SELECT 1 FROM github_integrations g
              JOIN github_installations i ON i.id = g.installation_id
-             WHERE g.id = p.integration_id",
+             WHERE g.id = p.integration_id AND g.user_id = p.owner_id
+               AND g.status = 'active' AND g.verified_at IS NOT NULL
+               AND i.status = 'active' AND i.verified_at IS NOT NULL
+               AND i.contents_read AND i.metadata_read",
         not_denied!("p.repository_id"),
         "))"
     ))
@@ -146,4 +149,97 @@ pub async fn transition_connection(
     .execute(pool)
     .await?;
     Ok(done.rows_affected() == 1)
+}
+
+/// Applies stored denials to existing projects inside the caller's transaction, so the
+/// denial rows, the project restriction and the job cancellation commit or roll back
+/// together. Repository 0 suspends every active project of the installation; a positive
+/// ID disconnects that repository's active or suspended projects. Each restriction
+/// increments the generation. Terminal (`deleting`, `deleted`) and already
+/// `disconnected` projects are untouched, repeated or out-of-order calls change nothing
+/// further, and nothing here reactivates a project. Queued jobs of a restricted project
+/// are cancelled; running ones are asked to stop.
+pub async fn fence_denials(
+    tx: &mut Transaction<'_, Postgres>,
+    scope: (i64, &str),
+    installation_id: i64,
+    repository_ids: &[i64],
+) -> Result<(), sqlx::Error> {
+    if repository_ids.contains(&0) {
+        restrict(tx, scope, installation_id, "suspended", &[]).await?;
+    }
+    let repositories: Vec<i64> = repository_ids
+        .iter()
+        .copied()
+        .filter(|id| *id > 0)
+        .collect();
+    if !repositories.is_empty() {
+        restrict(tx, scope, installation_id, "disconnected", &repositories).await?;
+    }
+    Ok(())
+}
+
+async fn restrict(
+    tx: &mut Transaction<'_, Postgres>,
+    scope: (i64, &str),
+    installation_id: i64,
+    target: &str,
+    repositories: &[i64],
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "WITH hit AS (
+           UPDATE projects p SET connection_state = $4, generation = p.generation + 1,
+               updated_at = now()
+           FROM github_integrations g JOIN github_installations i ON i.id = g.installation_id
+           WHERE g.id = p.integration_id AND i.app_id = $1 AND i.environment = $2
+             AND i.installation_id = $3
+             AND (($4 = 'suspended' AND p.connection_state = 'active')
+               OR ($4 = 'disconnected' AND p.connection_state IN ('active', 'suspended')
+                   AND p.repository_id = ANY($5)))
+           RETURNING p.id)
+         UPDATE jobs SET
+           state = CASE WHEN state = 'queued' THEN 'cancelled' ELSE state END,
+           finished_at = CASE WHEN state = 'queued' THEN now() ELSE finished_at END,
+           cancel_requested = true, updated_at = now()
+         WHERE project_id IN (SELECT id FROM hit) AND state IN ('queued', 'running')",
+    )
+    .bind(scope.0)
+    .bind(scope.1)
+    .bind(installation_id)
+    .bind(target)
+    .bind(repositories)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// Stored-state guard for future source and publication callers. Holds a share lock on
+/// the project for the caller's transaction, so a denial cannot be applied between the
+/// check and the work it protects. The owner, membership, `generation`, active state and
+/// stored installation/integration access must all hold; a stale generation, another
+/// user or a stored denial returns `None`. Stored metadata is not current GitHub
+/// authorization.
+pub async fn guard_project(
+    tx: &mut Transaction<'_, Postgres>,
+    owner_id: Uuid,
+    id: Uuid,
+    generation: i64,
+) -> Result<Option<Project>, sqlx::Error> {
+    sqlx::query_as(concat!(
+        "SELECT p.* FROM projects p
+         JOIN project_members m ON m.project_id = p.id AND m.user_id = p.owner_id
+         JOIN github_integrations g ON g.id = p.integration_id AND g.user_id = p.owner_id
+         JOIN github_installations i ON i.id = g.installation_id
+         WHERE p.id = $1 AND m.user_id = $2 AND m.role = 'owner' AND p.generation = $3
+           AND p.connection_state = 'active' AND g.status = 'active'
+           AND g.verified_at IS NOT NULL AND i.status = 'active'
+           AND i.verified_at IS NOT NULL AND i.contents_read AND i.metadata_read",
+        not_denied!("p.repository_id"),
+        " FOR SHARE OF p"
+    ))
+    .bind(id)
+    .bind(owner_id)
+    .bind(generation)
+    .fetch_optional(&mut **tx)
+    .await
 }

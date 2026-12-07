@@ -252,3 +252,298 @@ async fn installation_and_repository_denials_hide_projects(pool: PgPool) {
         .unwrap();
     assert!(transition_connection(&pool, &change).await.unwrap());
 }
+
+async fn job(pool: &PgPool, project: Uuid, state: &str) -> Uuid {
+    sqlx::query_scalar(
+        "INSERT INTO jobs (kind, project_id, state, lease_until)
+         VALUES ('x', $1, $2, CASE WHEN $2 = 'running' THEN now() + interval '1 hour' END)
+         RETURNING id",
+    )
+    .bind(project)
+    .bind(state)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+async fn state_of(pool: &PgPool, id: Uuid) -> (String, i64) {
+    sqlx::query_as("SELECT connection_state, generation FROM projects WHERE id = $1")
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+async fn job_of(pool: &PgPool, id: Uuid) -> (String, bool) {
+    sqlx::query_as("SELECT state, cancel_requested FROM jobs WHERE id = $1")
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// A second project of the same user on another repository, plus a project of another
+/// installation, to show what a denial must not touch.
+async fn siblings(pool: &PgPool, record: &NewProject) -> (Uuid, Uuid) {
+    let other_repo = NewProject {
+        repository_id: 51,
+        selected_branch: "main".into(),
+        ..*record
+    };
+    let same_installation = create_project(pool, &other_repo).await.unwrap().unwrap();
+    let installation: Uuid = sqlx::query_scalar(
+        "INSERT INTO github_installations (app_id, environment, installation_id, account_id,
+         account_type, repository_selection, contents_read, metadata_read, status, verified_at)
+         VALUES (10,'development',21,31,'User','all',true,true,'active',now()) RETURNING id",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let integration: Uuid = sqlx::query_scalar(
+        "INSERT INTO github_integrations (user_id, installation_id, github_user_id, status, verified_at)
+         VALUES ($1,$2,40,'active',now()) RETURNING id",
+    )
+    .bind(record.owner_id)
+    .bind(installation)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let unrelated = create_project(
+        pool,
+        &NewProject {
+            integration_id: integration,
+            repository_id: 60,
+            selected_branch: "main".into(),
+            ..*record
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    (same_installation, unrelated)
+}
+
+async fn fence(pool: &PgPool, installation: i64, repositories: &[i64]) {
+    let mut tx = pool.begin().await.unwrap();
+    fence_denials(&mut tx, (10, "development"), installation, repositories)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn installation_denial_suspends_projects_and_cancels_their_jobs_only(pool: PgPool) {
+    let record = fixture(&pool).await;
+    let id = create_project(&pool, &record).await.unwrap().unwrap();
+    let (sibling, unrelated) = siblings(&pool, &record).await;
+    let (queued, running, finished) = (
+        job(&pool, id, "queued").await,
+        job(&pool, id, "running").await,
+        job(&pool, id, "succeeded").await,
+    );
+    let other_job = job(&pool, unrelated, "queued").await;
+    let deleting = {
+        let extra = NewProject {
+            repository_id: 52,
+            selected_branch: "main".into(),
+            ..record
+        };
+        let deleting = create_project(&pool, &extra).await.unwrap().unwrap();
+        let change = ConnectionTransition {
+            project_id: deleting,
+            owner_id: record.owner_id,
+            generation: 1,
+            target: ConnectionState::Deleting,
+        };
+        assert!(transition_connection(&pool, &change).await.unwrap());
+        deleting
+    };
+
+    fence(&pool, 20, &[0]).await;
+    assert_eq!(state_of(&pool, id).await, ("suspended".into(), 2));
+    assert_eq!(state_of(&pool, sibling).await, ("suspended".into(), 2));
+    assert_eq!(state_of(&pool, unrelated).await, ("active".into(), 1));
+    assert_eq!(state_of(&pool, deleting).await, ("deleting".into(), 2));
+    assert_eq!(job_of(&pool, queued).await, ("cancelled".into(), true));
+    assert_eq!(job_of(&pool, running).await, ("running".into(), true));
+    assert_eq!(job_of(&pool, finished).await, ("succeeded".into(), false));
+    assert_eq!(job_of(&pool, other_job).await, ("queued".into(), false));
+
+    // Repeating the installation denial changes nothing; a later repository denial only
+    // tightens suspended to disconnected, and repeating that changes nothing either.
+    fence(&pool, 20, &[0]).await;
+    fence(&pool, 20, &[50]).await;
+    assert_eq!(state_of(&pool, id).await, ("disconnected".into(), 3));
+    fence(&pool, 20, &[50]).await;
+    assert_eq!(state_of(&pool, id).await, ("disconnected".into(), 3));
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn repository_denial_disconnects_only_that_repository(pool: PgPool) {
+    let record = fixture(&pool).await;
+    let id = create_project(&pool, &record).await.unwrap().unwrap();
+    let (sibling, unrelated) = siblings(&pool, &record).await;
+    let queued = job(&pool, id, "queued").await;
+    fence(&pool, 20, &[50]).await;
+    assert_eq!(state_of(&pool, id).await, ("disconnected".into(), 2));
+    assert_eq!(state_of(&pool, sibling).await, ("active".into(), 1));
+    assert_eq!(state_of(&pool, unrelated).await, ("active".into(), 1));
+    assert_eq!(job_of(&pool, queued).await, ("cancelled".into(), true));
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn restriction_rolls_back_with_the_transaction(pool: PgPool) {
+    let record = fixture(&pool).await;
+    let id = create_project(&pool, &record).await.unwrap().unwrap();
+    let queued = job(&pool, id, "queued").await;
+    let mut tx = pool.begin().await.unwrap();
+    fence_denials(&mut tx, (10, "development"), 20, &[0])
+        .await
+        .unwrap();
+    tx.rollback().await.unwrap();
+    assert_eq!(state_of(&pool, id).await, ("active".into(), 1));
+    assert_eq!(job_of(&pool, queued).await, ("queued".into(), false));
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn clearing_denials_never_resurrects_and_reactivation_needs_verified_access(pool: PgPool) {
+    let record = fixture(&pool).await;
+    let id = create_project(&pool, &record).await.unwrap().unwrap();
+    fence(&pool, 20, &[50]).await;
+    sqlx::query("DELETE FROM github_installation_denials")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(state_of(&pool, id).await, ("disconnected".into(), 2));
+    assert!(
+        read_project(&pool, record.owner_id, id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    let suspended = {
+        let other = NewProject {
+            repository_id: 51,
+            selected_branch: "main".into(),
+            ..record
+        };
+        let id = create_project(&pool, &other).await.unwrap().unwrap();
+        fence(&pool, 20, &[0]).await;
+        id
+    };
+    let change = ConnectionTransition {
+        project_id: suspended,
+        owner_id: record.owner_id,
+        generation: 2,
+        target: ConnectionState::Active,
+    };
+    for broken in [
+        "UPDATE github_installations SET status = 'pending', verified_at = NULL",
+        "UPDATE github_installations SET status = 'pending', verified_at = NULL,
+             contents_read = false",
+        "UPDATE github_integrations SET status = 'pending', verified_at = NULL",
+    ] {
+        sqlx::raw_sql(broken).execute(&pool).await.unwrap();
+        assert!(
+            !transition_connection(&pool, &change).await.unwrap(),
+            "{broken}"
+        );
+        sqlx::raw_sql(
+            "UPDATE github_installations SET status = 'active', verified_at = now(),
+                 contents_read = true, metadata_read = true;
+             UPDATE github_integrations SET status = 'active', verified_at = now()",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    assert!(transition_connection(&pool, &change).await.unwrap());
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn guard_accepts_only_the_current_generation_owner_and_stored_access(pool: PgPool) {
+    let record = fixture(&pool).await;
+    let id = create_project(&pool, &record).await.unwrap().unwrap();
+    let stranger: Uuid = sqlx::query_scalar("INSERT INTO users DEFAULT VALUES RETURNING id")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    assert!(
+        guard_project(&mut tx, record.owner_id, id, 1)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        guard_project(&mut tx, record.owner_id, id, 2)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        guard_project(&mut tx, stranger, id, 1)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    tx.rollback().await.unwrap();
+
+    // A held guard keeps a concurrent denial waiting until the protected work commits.
+    let mut work = pool.begin().await.unwrap();
+    assert!(
+        guard_project(&mut work, record.owner_id, id, 1)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    let denial_pool = pool.clone();
+    let denial = tokio::spawn(async move { fence(&denial_pool, 20, &[0]).await });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!denial.is_finished());
+    work.commit().await.unwrap();
+    denial.await.unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    assert!(
+        guard_project(&mut tx, record.owner_id, id, 1)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        guard_project(&mut tx, record.owner_id, id, 2)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn a_signed_webhook_denial_restricts_the_project_in_the_same_commit(pool: PgPool) {
+    use serde_json::json;
+    use unfolding_adapters::installation_events::InstallationEvent;
+    let record = fixture(&pool).await;
+    let id = create_project(&pool, &record).await.unwrap().unwrap();
+    let queued = job(&pool, id, "queued").await;
+    let body = json!({"action": "suspend", "installation": {"id": 20, "app_id": 10,
+        "account": {"id": 30, "type": "Organization"}, "repository_selection": "selected",
+        "permissions": {"contents": "read", "metadata": "read"}}});
+    let event = InstallationEvent::parse("installation", &body, (10, "development")).unwrap();
+    assert!(
+        event
+            .record(&pool, "delivery-1", "installation")
+            .await
+            .unwrap()
+    );
+    assert_eq!(state_of(&pool, id).await, ("suspended".into(), 2));
+    assert_eq!(job_of(&pool, queued).await, ("cancelled".into(), true));
+    // A replayed delivery is not fresh and does not restrict again.
+    assert!(
+        !event
+            .record(&pool, "delivery-1", "installation")
+            .await
+            .unwrap()
+    );
+    assert_eq!(state_of(&pool, id).await, ("suspended".into(), 2));
+}

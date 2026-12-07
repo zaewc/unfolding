@@ -72,6 +72,16 @@ repo/설치/Project 메타데이터도 해제·삭제 즉시 접근 차단, 주 
 게이트 전 합성/공개 저장소만 허용하며 실제 비공개 메타데이터도 제외한다.
 HTTP·ApiError·분석 시작·회수 이벤트 처리·물리 삭제 실행은 이 슬라이스에 없다(#286/#287 후속).
 
+**[확인]** 2026-12-07 #321 근거: `crates/adapters/src/projects.rs`(`fence_denials`, `guard_project`), `crates/adapters/tests/projects.rs`
+(`cargo test -p unfolding-adapters --test projects`, 로컬 Postgres 18, 작성자 실행 통과).
+차단 기록(webhook 수신·live reconciliation)과 같은 트랜잭션에서 기존 Project를 제한한다. 설치 전체 차단(repository 0)은 active Project를
+`suspended`로, 저장소 차단은 그 저장소의 active·suspended Project를 `disconnected`로 바꾸고 generation을 올린다. 제한된 Project의
+queued job은 `cancelled`, running job은 `cancel_requested`가 된다. 다른 설치·저장소의 Project, `disconnected`·`deleting`·`deleted` 상태는
+건드리지 않으며 반복·역순 데이터는 더 바꾸지 않는다. 차단 행을 지워도 Project는 되살아나지 않는다.
+`transition_connection`의 active 복귀는 차단 없음에 더해 Integration·설치가 active이고 verified이며 읽기 권한을 가질 때만 된다.
+`guard_project`는 호출자 트랜잭션에서 Project 행에 공유 잠금을 잡고 소유자·멤버십·generation·active 상태·저장된 접근 상태를 확인한다.
+저장된 메타데이터는 현재 GitHub 권한이 아니다. 독립적인 사용자 접근 검증, 공개 route, 정리 엔진은 #287 후속이다.
+
 ## 설치 webhook 수신 — #280 part A
 
 **[확인]** 2026-12-01 근거: `crates/app/src/webhook.rs`, `crates/adapters/src/installation_events.rs`,

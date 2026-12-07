@@ -110,6 +110,15 @@ impl InstallationEvent {
                 ON CONFLICT DO NOTHING")
                 .bind(self.app_id).bind(self.environment).bind(self.installation_id).bind(&self.denials)
                 .execute(&mut *tx).await?;
+            if !self.denials.is_empty() {
+                crate::projects::fence_denials(
+                    &mut tx,
+                    (self.app_id, self.environment),
+                    self.installation_id,
+                    &self.denials,
+                )
+                .await?;
+            }
         }
         sqlx::query(
             "INSERT INTO jobs (kind,dedupe_key,payload)

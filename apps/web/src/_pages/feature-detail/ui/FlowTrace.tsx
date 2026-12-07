@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { EVIDENCE_TEXT, type Evidence, type FeatureFlow, flowHref, flowSelection, type FlowStep, type Relation, ROLE_TEXT, stepEvidence, type TraceDir, usableRefs } from "../model/flow";
+import { FocusRescue } from "./FocusRescue";
 import { TraceNav } from "./TraceNav";
 
 // Line style carries evidence and the text repeats it; relation kind is written out. Never color alone.
@@ -78,7 +79,8 @@ export function FlowTrace({ flow, base, query, back, lessonBase }: {
           })}
         </ol>
         <aside aria-labelledby="panel-title" className="mt-8 self-start border-t border-border pt-4 lg:sticky lg:top-4 lg:mt-0 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-6">
-          <h2 id="panel-title">{index + 1}. {selected.title}</h2>
+          <FocusRescue target="panel-title" />
+          <h2 id="panel-title" tabIndex={-1}>{index + 1}. {selected.title}</h2>
           <a className="text-sm text-primary underline" href={`#step-${selected.id}`}>선택 단계로 이동</a>
           <p>{selected.does}</p>
           <Values label="입력" items={selected.inputs} />

@@ -68,7 +68,7 @@ graph hash·prompt/model 버전을 포함한다. 결과 캐시 hit와 공급자 
 돌려주고 #42 요약만 참고용으로 붙인다. 다른 파일이 많이 import하는 파일부터 보내고(같으면 입력 순서), 보낸 파일끼리의 import 간선을 함께 준다.
 간선은 같은 쌍을 한 번만, 남은 자리의 절반까지만 보내며 정적 import 관계라 실행을 증명하지 않는다. 근거가 없는 흐름 단계는 빈 자리로 남기며, 단계 사이의 호출 관계는 확인하지 않는다.
 존재하지 않는 참조 제거는 합성 골든 사례를 손으로 쓴 응답으로 [CI 테스트](../../crates/domain/tests/analysis_mapper.rs)가 확인한다.
-#38 Route 결과·기술 연결·정체성 match·graph hash를 포함한 결과 캐시·분석 job 연결과 실제 모델의 골든셋 3종 측정은 아직 없다.
+#38 Route 결과·기술 연결·정체성 match·graph hash를 포함한 결과 캐시·분석 job 연결은 아직 없다. 골든셋 측정 코드는 [측정 테스트](../../crates/adapters/tests/golden_feature_map.rs)에 있으나 실제 모델 측정 결과는 아직 없다.
 
 ## 증분 처리
 

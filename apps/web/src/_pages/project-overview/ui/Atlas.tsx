@@ -3,7 +3,8 @@
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { EVIDENCE_LABEL } from "@/entities/analysis-review";
-import { atlasColumns, KIND_LABEL, KINDS, labelOffsets, resolveContext, type AtlasEdge, type ProjectOverviewView } from "../model/view";
+import { atlasColumns, KIND_LABEL, KINDS, labelOffsets, LEVELS, parseFilter, passes, resolveContext, type AtlasEdge, type ProjectOverviewView } from "../model/view";
+import { AtlasFilters, AtlasSearch } from "./AtlasControls";
 
 const RELATION: Record<AtlasEdge["relation"], string> = { uses: "사용", learns: "학습", prerequisite: "선수" };
 const W = 200;
@@ -35,7 +36,9 @@ export function Atlas({ view }: { view: ProjectOverviewView }) {
 
   const known = new Map(view.nodes.map((n) => [n.id, n]));
   const { focus, sel, trail, notice } = resolveContext(view, new URLSearchParams(params.toString()));
-  const { columns, edges, count } = atlasColumns(view, focus, sel);
+  const filter = parseFilter(params);
+  const filtered = filter.kinds.size < KINDS.length || filter.levels.size < LEVELS.length;
+  const { columns, edges, count } = atlasColumns(view, focus, sel, (n) => passes(filter, n));
   const slot = new Map(KINDS.flatMap((k, col) => columns[k].map((n, row) => [n.id, at(col, row)] as const)));
   const shown = KINDS.flatMap((k) => columns[k]);
   const selected = sel ? known.get(sel) : undefined;
@@ -56,6 +59,9 @@ export function Atlas({ view }: { view: ProjectOverviewView }) {
     pushed.current.push(to);
     router.push(to, { scroll: false });
   };
+  // D4: filter changes are replace; a search result is a focus entry (push) and moves keyboard focus to the panel.
+  const setFilter = (next: Record<string, string | null>) => { router.replace(href(next), { scroll: false }); };
+  const enter = (id: string) => { if (id === focus) { select(id); } else { focusOn(id); } document.getElementById("atlas-panel")?.focus(); };
   const parent = trail.at(-1) ?? null;
   const collapse = () => {
     // After browser Back the current URL is no longer the last push: replace instead of leaving.
@@ -89,8 +95,14 @@ export function Atlas({ view }: { view: ProjectOverviewView }) {
     <section aria-labelledby="atlas-title" className="lg:grid lg:grid-cols-[1fr_320px]">
       <div className="min-w-0">
         <h2 id="atlas-title" className="px-4">지식 지도</h2>
-        <p className="m-0 px-4 text-sm">초점: 전체 기능{[...trail, ...(focus ? [focus] : [])].map((id) => ` › ${name(id)}`).join("")} · 표시 {count}개</p>
+        <p className="m-0 px-4 text-sm">초점: 전체 기능{[...trail, ...(focus ? [focus] : [])].map((id) => ` › ${name(id)}`).join("")} · 표시 {count}개{filtered ? " · 필터 적용 중" : ""}</p>
         {notice && <p role="status" className="m-0 px-4 text-sm">{notice}</p>}
+        {count === 0 && filtered && <p role="status" className="m-0 px-4 text-sm">현재 필터에 맞는 대상이 없습니다. 필터를 초기화하면 다시 표시됩니다.</p>}
+        <div className="flex flex-wrap items-end gap-x-4 gap-y-2 px-4 pt-2">
+          <a href="#atlas-panel" className="sr-only focus:not-sr-only">선택한 대상으로 건너뛰기</a>
+          <AtlasSearch view={view} filter={filter} onEnter={enter} />
+          <AtlasFilters filter={filter} onChange={setFilter} />
+        </div>
         <div role="group" aria-label="지도 조작" className="flex flex-wrap gap-2 border-b border-border px-4 py-2">
           <button type="button" className={button} aria-pressed={current === "map"} onClick={() => { setMode("map"); }}>지도</button>
           <button type="button" className={button} aria-pressed={current === "list"} onClick={() => { setMode("list"); }}>목록</button>
@@ -170,7 +182,7 @@ export function Atlas({ view }: { view: ProjectOverviewView }) {
           </div>
         )}
       </div>
-      <aside aria-labelledby="panel-title" className="border-t border-border p-4 lg:border-l lg:border-t-0">
+      <aside id="atlas-panel" tabIndex={-1} aria-labelledby="panel-title" className="border-t border-border p-4 lg:border-l lg:border-t-0">
         {!selected ? (
           <>
             <h2 id="panel-title">선택한 대상</h2>
@@ -180,6 +192,12 @@ export function Atlas({ view }: { view: ProjectOverviewView }) {
           <>
             <p className="m-0 text-sm">{KIND_LABEL[selected.kind]}</p>
             <h2 id="panel-title">{selected.name}</h2>
+            {!passes(filter, selected) && (
+              <p className="text-sm">
+                이 대상은 현재 필터 때문에 지도와 목록에서 숨겨져 있습니다.{" "}
+                <button type="button" className={button} onClick={() => { setFilter({ kind: null, ev: null }); }}>필터 해제</button>
+              </p>
+            )}
             <p>{selected.summary}</p>
             <p className="text-sm">{EVIDENCE_LABEL[selected.evidence]} · 코드 근거 {selected.references}개 · snapshot {view.project.snapshotId} 기준</p>
             <ul className="m-0 list-none space-y-2 p-0">

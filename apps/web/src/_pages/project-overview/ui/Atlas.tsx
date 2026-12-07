@@ -1,9 +1,9 @@
 "use client";
 
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { EVIDENCE_LABEL } from "@/entities/analysis-review";
-import { atlasColumns, KIND_LABEL, KINDS, labelOffsets, LEVELS, parseFilter, passes, resolveContext, type AtlasEdge, type ProjectOverviewView } from "../model/view";
+import { atlasColumns, collapseExpansion, KIND_LABEL, KINDS, labelOffsets, LEVELS, neighbors, parseFilter, passes, resolveContext, type AtlasEdge, type AtlasNode, type ProjectOverviewView } from "../model/view";
 import { AtlasFilters, AtlasSearch } from "./AtlasControls";
 
 const RELATION: Record<AtlasEdge["relation"], string> = { uses: "사용", learns: "학습", prerequisite: "선수" };
@@ -33,12 +33,24 @@ export function Atlas({ view }: { view: ProjectOverviewView }) {
   const drag = useRef<{ x: number; y: number } | null>(null);
   // URLs this Atlas pushed for focus; collapse goes back only while the current URL is the top one.
   const pushed = useRef<string[]>([]);
+  // Expand/collapse result, read out in a live region that stays mounted.
+  const [said, setSaid] = useState("");
+  const query = params.toString();
+  const lastQuery = useRef(query);
+  // A replace can unmount the focused control (a collapse button); the browser then drops focus to
+  // <body>. Move it to the panel. Only a query change triggers this, so arrival never takes focus.
+  useEffect(() => {
+    if (lastQuery.current === query) { return; }
+    lastQuery.current = query;
+    if (document.activeElement === document.body) { document.getElementById("atlas-panel")?.focus(); }
+  }, [query]);
 
   const known = new Map(view.nodes.map((n) => [n.id, n]));
-  const { focus, sel, trail, notice } = resolveContext(view, new URLSearchParams(params.toString()));
+  const { focus, sel, trail, exp, notice } = resolveContext(view, new URLSearchParams(query));
   const filter = parseFilter(params);
   const filtered = filter.kinds.size < KINDS.length || filter.levels.size < LEVELS.length;
-  const { columns, edges, count } = atlasColumns(view, focus, sel, (n) => passes(filter, n));
+  const pass = (n: AtlasNode) => passes(filter, n);
+  const { columns, edges, count } = atlasColumns(view, focus, sel, pass, exp);
   const slot = new Map(KINDS.flatMap((k, col) => columns[k].map((n, row) => [n.id, at(col, row)] as const)));
   const shown = KINDS.flatMap((k) => columns[k]);
   const selected = sel ? known.get(sel) : undefined;
@@ -53,9 +65,12 @@ export function Atlas({ view }: { view: ProjectOverviewView }) {
     return `${pathname}?${q}`;
   };
   // D4: selection is replace, focus is push; neither touches the viewport.
-  const select = (id: string) => { router.replace(href({ sel: id }), { scroll: false }); };
+  // Any other navigation clears the last expand/collapse message, so it never reads as current.
+  const select = (id: string) => { setSaid(""); router.replace(href({ sel: id }), { scroll: false }); };
   const focusOn = (id: string) => {
-    const to = href({ sel: id, focus: id, trail: [...trail, ...(focus ? [focus] : [])].join(",") || null });
+    // A new focus is a new scope: expansions stay in the pushed-from URL, so Back restores them.
+    const to = href({ sel: id, focus: id, trail: [...trail, ...(focus ? [focus] : [])].join(",") || null, exp: null });
+    setSaid("");
     pushed.current.push(to);
     router.push(to, { scroll: false });
   };
@@ -70,13 +85,36 @@ export function Atlas({ view }: { view: ProjectOverviewView }) {
       router.back();
     } else {
       pushed.current = [];
-      router.replace(href({ sel: focus, focus: parent, trail: trail.slice(0, -1).join(",") || null }), { scroll: false });
+      router.replace(href({ sel: focus, focus: parent, trail: trail.slice(0, -1).join(",") || null, exp: null }), { scroll: false });
     }
+  };
+  // D4: expansion is replace. All neighbors are in the view data, so there is nothing to load yet.
+  const expand = (id: string) => {
+    const next = [...exp, id];
+    // Count what the 200-node cap actually admits, and say how many it left out.
+    const after = atlasColumns(view, focus, sel, pass, next, false).visible;
+    const added = around.filter((n) => after.has(n.id) && !base.has(n.id)).length;
+    router.replace(href({ exp: next.join(",") }), { scroll: false });
+    setSaid(`‘${name(id)}’ 연결 ${added}개를 펼쳤습니다.${added < more ? ` 표시 상한 때문에 ${more - added}개는 표시하지 않았습니다.` : ""} 기존 대상의 위치는 그대로입니다.`);
+  };
+  const fold = (id: string) => {
+    const next = collapseExpansion(view, focus, sel, exp, id, pass);
+    router.replace(href({ exp: next.exp.join(",") || null, sel: next.sel }), { scroll: false });
+    setSaid(`‘${name(id)}’ 연결을 접었습니다.${next.moved ? ` 선택한 대상이 숨겨져 선택을 ‘${name(id)}’에 두었습니다.` : ""}`);
+    if (next.moved) { document.getElementById("atlas-panel")?.focus(); }
   };
   const farOf = (e: AtlasEdge) => (e.from === sel || (e.to !== sel && e.from === focus) ? e.to : e.from);
   const labelY = labelOffsets(edges.map(farOf), H);
   const pan = (dx: number, dy: number) => { setVp((v) => ({ ...v, x: v.x + dx, y: v.y + dy })); };
   const zoom = (z: number) => { setVp((v) => ({ ...v, zoom: Math.min(2, Math.max(0.5, z)) })); };
+
+  // Neighbors an expansion keeps on the map once the selection moves on, and those a filter hides.
+  const around = selected ? [...new Set(neighbors(view, selected.id))].flatMap((id) => known.get(id) ?? []) : [];
+  // Same selection reservation as the map, without the selection's automatic 1-hop.
+  const base = atlasColumns(view, focus, sel, pass, exp, false).visible;
+  const more = around.filter((n) => !base.has(n.id) && pass(n)).length;
+  const blocked = around.filter((n) => !pass(n)).length;
+  const open = selected !== undefined && exp.includes(selected.id);
 
   const nodeButton = (id: string, extra = "") => {
     const n = known.get(id);
@@ -97,6 +135,13 @@ export function Atlas({ view }: { view: ProjectOverviewView }) {
         <h2 id="atlas-title" className="px-4">지식 지도</h2>
         <p className="m-0 px-4 text-sm">초점: 전체 기능{[...trail, ...(focus ? [focus] : [])].map((id) => ` › ${name(id)}`).join("")} · 표시 {count}개{filtered ? " · 필터 적용 중" : ""}</p>
         {notice && <p role="status" className="m-0 px-4 text-sm">{notice}</p>}
+        <p role="status" className="m-0 px-4 text-sm">{said}</p>
+        {exp.length > 0 && (
+          <div role="group" aria-label="펼친 연결" className="flex flex-wrap items-center gap-2 px-4 pt-2 text-sm">
+            <span>펼친 연결 {exp.length}개:</span>
+            {exp.map((id) => <button key={id} type="button" className={button} onClick={() => { fold(id); }}>연결 접기 · {name(id)}</button>)}
+          </div>
+        )}
         {count === 0 && filtered && <p role="status" className="m-0 px-4 text-sm">현재 필터에 맞는 대상이 없습니다. 필터를 초기화하면 다시 표시됩니다.</p>}
         <div className="flex flex-wrap items-end gap-x-4 gap-y-2 px-4 pt-2">
           <a href="#atlas-panel" className="sr-only focus:not-sr-only">선택한 대상으로 건너뛰기</a>
@@ -212,6 +257,17 @@ export function Atlas({ view }: { view: ProjectOverviewView }) {
                 );
               })}
             </ul>
+            {passes(filter, selected) && (open || more > 0 || blocked > 0) && (
+              <p className="text-sm">
+                {/* One toggle keeps keyboard focus across expand and collapse. */}
+                {(open || more > 0) && (
+                  <button type="button" className={button} onClick={() => { if (open) { fold(selected.id); } else { expand(selected.id); } }}>
+                    {open ? "연결 접기" : `연결 더 보기 (${more}개)`}
+                  </button>
+                )}
+                {blocked > 0 && <span> 필터로 {blocked}개 숨김</span>}
+              </p>
+            )}
             {focus !== selected.id && <button type="button" className="button mt-4" onClick={() => { focusOn(selected.id); }}>이 대상으로 집중</button>}
           </>
         )}

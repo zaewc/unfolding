@@ -116,11 +116,30 @@ test("collapse hides only what that expansion exposed and moves a hidden selecti
   assert.deepEqual(collapseExpansion(view, null, "m", ["t"], "t"), { exp: [], sel: "t", moved: true });
   assert.deepEqual(collapseExpansion(view, null, "f-a", ["t"], "t"), { exp: [], sel: "f-a", moved: false });
   assert.equal(atlasColumns(view, null, null, undefined, ["m"]).visible.has("t"), true);
+  const noTech = parseFilter(new URLSearchParams("kind=feature,module"));
+  assert.deepEqual(collapseExpansion(view, null, "m", ["t"], "t", (n) => passes(noTech, n)), { exp: [], sel: "m", moved: false });
+  const noModule = parseFilter(new URLSearchParams("kind=feature,technology"));
+  assert.deepEqual(collapseExpansion(view, null, "m", ["t"], "t", (n) => passes(noModule, n)).moved, false);
 });
 
 test("exp drops unknown and repeated IDs with a notice", () => {
   const r = resolveContext(view, new URLSearchParams("exp=t,missing,t"));
   assert.deepEqual(r.exp, ["t"]);
   assert.match(r.notice ?? "", /확장 대상/);
+  assert.match(resolveContext(view, new URLSearchParams("exp=t,t")).notice ?? "", /확장 대상/);
   assert.equal(resolveContext(view, new URLSearchParams("exp=t")).notice, null);
+});
+
+test("a node an expansion admits never takes a row in an earlier block", () => {
+  const modules = Array.from({ length: 45 }, (_, i) => node(`m${String(i).padStart(2, "0")}`, "module"));
+  const edges = [...modules.map((m) => ({ from: "t", to: m.id, relation: "learns" as const, verified: true })),
+    { from: "m44", to: "m38", relation: "prerequisite" as const, verified: true }, { from: "m44", to: "m39", relation: "prerequisite" as const, verified: true }];
+  const hub = { ...view, nodes: [node("t", "technology"), ...modules], edges };
+  const before = atlasColumns(hub, "t", "m44").columns.module.map((n) => n.id);
+  assert.equal(before.at(-1), "m44");
+  const after = atlasColumns(hub, "t", "m44", undefined, ["m44"]).columns.module.map((n) => n.id);
+  assert.deepEqual(after.slice(0, before.length), before);
+  assert.deepEqual(after.slice(before.length), ["m38", "m39"]);
+  // The persistent base keeps the selection's slot, so m38 still counts as hidden.
+  assert.equal(atlasColumns(hub, "t", "m44", undefined, [], false).visible.has("m38"), false);
 });

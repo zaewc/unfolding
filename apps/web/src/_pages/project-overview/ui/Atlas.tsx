@@ -89,9 +89,13 @@ export function Atlas({ view }: { view: ProjectOverviewView }) {
     }
   };
   // D4: expansion is replace. All neighbors are in the view data, so there is nothing to load yet.
-  const expand = (id: string, more: number) => {
-    router.replace(href({ exp: [...exp, id].join(",") }), { scroll: false });
-    setSaid(`‘${name(id)}’ 연결 ${more}개를 펼쳤습니다. 기존 대상의 위치는 그대로입니다.`);
+  const expand = (id: string) => {
+    const next = [...exp, id];
+    // Count what the 200-node cap actually admits, and say how many it left out.
+    const after = atlasColumns(view, focus, sel, pass, next, false).visible;
+    const added = around.filter((n) => after.has(n.id) && !base.has(n.id)).length;
+    router.replace(href({ exp: next.join(",") }), { scroll: false });
+    setSaid(`‘${name(id)}’ 연결 ${added}개를 펼쳤습니다.${added < more ? ` 표시 상한 때문에 ${more - added}개는 표시하지 않았습니다.` : ""} 기존 대상의 위치는 그대로입니다.`);
   };
   const fold = (id: string) => {
     const next = collapseExpansion(view, focus, sel, exp, id, pass);
@@ -106,7 +110,8 @@ export function Atlas({ view }: { view: ProjectOverviewView }) {
 
   // Neighbors an expansion keeps on the map once the selection moves on, and those a filter hides.
   const around = selected ? [...new Set(neighbors(view, selected.id))].flatMap((id) => known.get(id) ?? []) : [];
-  const base = atlasColumns(view, focus, null, pass, exp).visible;
+  // Same selection reservation as the map, without the selection's automatic 1-hop.
+  const base = atlasColumns(view, focus, sel, pass, exp, false).visible;
   const more = around.filter((n) => !base.has(n.id) && pass(n)).length;
   const blocked = around.filter((n) => !pass(n)).length;
   const open = selected !== undefined && exp.includes(selected.id);
@@ -256,7 +261,7 @@ export function Atlas({ view }: { view: ProjectOverviewView }) {
               <p className="text-sm">
                 {/* One toggle keeps keyboard focus across expand and collapse. */}
                 {(open || more > 0) && (
-                  <button type="button" className={button} onClick={() => { if (open) { fold(selected.id); } else { expand(selected.id, more); } }}>
+                  <button type="button" className={button} onClick={() => { if (open) { fold(selected.id); } else { expand(selected.id); } }}>
                     {open ? "연결 접기" : `연결 더 보기 (${more}개)`}
                   </button>
                 )}

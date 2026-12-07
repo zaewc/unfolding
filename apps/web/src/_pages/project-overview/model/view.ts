@@ -92,7 +92,7 @@ export const neighbors = (view: ProjectOverviewView, id: string) =>
  * are reserved first, so a full scope never drops them.
  * ponytail: collapsing an earlier expansion shifts later blocks up; per-session slot memory fixes that.
  */
-export function atlasColumns(view: ProjectOverviewView, focus: string | null, sel: string | null, pass: (n: AtlasNode) => boolean = () => true, exp: readonly string[] = []) {
+export function atlasColumns(view: ProjectOverviewView, focus: string | null, sel: string | null, pass: (n: AtlasNode) => boolean = () => true, exp: readonly string[] = [], withNear = true) {
   const known = new Map(view.nodes.map((n) => [n.id, n]));
   const pick = (ids: string[]) => ids.flatMap((id) => known.get(id) ?? []).sort(byName);
   const ok = (id: string | null): id is string => { const n = id === null ? undefined : known.get(id); return n !== undefined && pass(n); };
@@ -100,23 +100,22 @@ export function atlasColumns(view: ProjectOverviewView, focus: string | null, se
   const scope = focus && known.has(focus) ? hub(focus) : view.nodes.filter((n) => n.kind === "feature").sort(byName);
   // A selection or expansion hidden by the filter brings no neighbors; the panel explains why.
   const hubs = exp.filter(ok);
-  const near = ok(sel) && sel !== focus ? hub(sel) : [];
+  const near = withNear && ok(sel) && sel !== focus ? hub(sel) : [];
   // #240: 40/80 by default, 200/400 after an explicit expansion. The 1-hop never goes past 40.
   const blocks = [{ list: scope, cap: CAP.nodes }, ...hubs.map((id) => ({ list: hub(id), cap: MAX.nodes })), { list: near, cap: CAP.nodes }];
   const seen = new Set([focus, sel].filter(ok));
-  for (const { list, cap } of blocks) {
-    for (const n of list) {
-      if (n && pass(n) && seen.size < cap) {
-        seen.add(n.id);
-      }
-    }
-  }
   const columns: Record<NodeKind, AtlasNode[]> = { feature: [], technology: [], module: [] };
   const placed = new Set<string>();
-  for (const n of blocks.flatMap((b) => b.list)) {
-    if (n && seen.has(n.id) && !placed.has(n.id)) {
-      placed.add(n.id);
-      columns[n.kind].push(n);
+  // One pass: a node is placed in the block that admits it, so a later block never inserts a
+  // node into an earlier block's rows. Reserved focus and selection sit where they first appear.
+  for (const { list, cap } of blocks) {
+    for (const n of list) {
+      if (!n || !pass(n)) { continue; }
+      if (seen.size < cap) { seen.add(n.id); }
+      if (seen.has(n.id) && !placed.has(n.id)) {
+        placed.add(n.id);
+        columns[n.kind].push(n);
+      }
     }
   }
   const ends = [focus, sel, ...hubs];
@@ -124,10 +123,15 @@ export function atlasColumns(view: ProjectOverviewView, focus: string | null, se
   return { columns, edges, count: seen.size, visible: seen as ReadonlySet<string>, hubs };
 }
 
-/** Collapse drops one expansion. A selection that only that expansion exposed moves to its parent. */
-export function collapseExpansion(view: ProjectOverviewView, focus: string | null, sel: string | null, exp: readonly string[], id: string, pass?: (n: AtlasNode) => boolean) {
+/**
+ * Collapse drops one expansion. A selection that only that expansion exposed moves to its parent.
+ * A filter-hidden expansion exposed nothing, and a filter-hidden selection is not on the map, so
+ * neither moves the selection.
+ */
+export function collapseExpansion(view: ProjectOverviewView, focus: string | null, sel: string | null, exp: readonly string[], id: string, pass: (n: AtlasNode) => boolean = () => true) {
   const next = exp.filter((x) => x !== id);
-  const keep = !sel || sel === id || atlasColumns(view, focus, null, pass, next).visible.has(sel);
+  const hidden = (x: string) => { const n = view.nodes.find((m) => m.id === x); return !n || !pass(n); };
+  const keep = !sel || sel === id || hidden(id) || hidden(sel) || atlasColumns(view, focus, null, pass, next).visible.has(sel);
   return { exp: next, sel: keep ? sel : id, moved: !keep };
 }
 
@@ -142,9 +146,9 @@ export function resolveContext(view: ProjectOverviewView, q: URLSearchParams) {
   const selMissing = q.has("sel") && !read("sel");
   const trail = (q.get("trail") ?? "").split(",").filter((id) => known.has(id));
   // [제안] `exp` is a comma list of expanded node IDs; unknown ones are dropped with a notice.
-  const asked = new Set((q.get("exp") ?? "").split(",").filter(Boolean));
-  const exp = [...asked].filter((id) => known.has(id));
-  const dropped = exp.length < asked.size ? "요청한 확장 대상 일부가 이 snapshot에 없어 제외했습니다." : null;
+  const asked = (q.get("exp") ?? "").split(",").filter(Boolean);
+  const exp = [...new Set(asked)].filter((id) => known.has(id));
+  const dropped = exp.length < asked.length ? "요청한 확장 대상 일부가 이 snapshot에 없어 제외했습니다." : null;
   const join = (...notes: (string | null)[]) => notes.filter(Boolean).join(" ") || null;
   if (focusMissing) {
     return { focus: null, sel: null, trail: [], exp, notice: join("요청한 초점이 이 snapshot에 없어 전체 기능 범위로 표시합니다.", dropped) };

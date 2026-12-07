@@ -1,1 +1,1 @@
-export { FeatureDetailPage } from "./ui/FeatureDetailPage";
+export { FeatureDetailPage, metadata } from "./ui/FeatureDetailPage";

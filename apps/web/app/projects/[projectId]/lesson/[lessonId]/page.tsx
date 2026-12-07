@@ -1,1 +1,1 @@
-export { LessonPage as default } from "@/_pages/lesson";
+export { LessonPage as default, metadata } from "@/_pages/lesson";

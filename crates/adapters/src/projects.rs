@@ -123,6 +123,23 @@ pub async fn transition_connection(
     pool: &PgPool,
     change: &ConnectionTransition,
 ) -> Result<bool, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    if change.target == ConnectionState::Active {
+        // Same lock as `fence_denials`, taken before the statement that reads denials.
+        let scope: Option<(i64, String, i64)> = sqlx::query_as(
+            "SELECT i.app_id, i.environment, i.installation_id FROM projects p
+             JOIN github_integrations g ON g.id = p.integration_id
+             JOIN github_installations i ON i.id = g.installation_id
+             WHERE p.id = $1 AND p.owner_id = $2",
+        )
+        .bind(change.project_id)
+        .bind(change.owner_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some((app_id, environment, installation_id)) = scope {
+            lock_installation(&mut tx, (app_id, &environment), installation_id).await?;
+        }
+    }
     let done = sqlx::query(concat!(
         "UPDATE projects p SET connection_state = $1, generation = generation + 1,
              updated_at = now()
@@ -146,8 +163,9 @@ pub async fn transition_connection(
     .bind(change.project_id)
     .bind(change.owner_id)
     .bind(change.generation)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(done.rows_affected() == 1)
 }
 
@@ -166,6 +184,7 @@ pub async fn fence_denials(
     installation_id: i64,
     repository_ids: &[i64],
 ) -> Result<(), sqlx::Error> {
+    lock_installation(tx, scope, installation_id).await?;
     if repository_ids.contains(&0) {
         restrict(tx, scope, installation_id, "suspended", &[]).await?;
     }
@@ -177,6 +196,24 @@ pub async fn fence_denials(
     if !repositories.is_empty() {
         restrict(tx, scope, installation_id, "disconnected", &repositories).await?;
     }
+    Ok(())
+}
+
+/// Serializes denial application with reactivation for one installation. Under READ
+/// COMMITTED a row lock alone would let a reactivation that started earlier miss a denial
+/// committed meanwhile; holding this lock until commit makes the later statement see it.
+async fn lock_installation(
+    tx: &mut Transaction<'_, Postgres>,
+    scope: (i64, &str),
+    installation_id: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!(
+            "github_installation_fence:{}:{}:{installation_id}",
+            scope.0, scope.1
+        ))
+        .execute(&mut **tx)
+        .await?;
     Ok(())
 }
 

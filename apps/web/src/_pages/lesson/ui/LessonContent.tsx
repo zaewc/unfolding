@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Stepper } from "@/widgets/lesson-stepper";
+import { returnLabel } from "@/widgets/lesson-state";
 import type { CodeReference, LessonStep, LessonView, ProgressStage } from "../model/lesson";
 
 const STEP_LABEL: Record<LessonStep, string> = { discover: "발견", understand: "이해", practice: "연습", apply: "적용", review: "복습" };
@@ -33,7 +34,7 @@ export function LessonContent({ lesson, steps, back }: {
   return (
     <main>
       <p className="action">
-        <Link className="button" href={back}>← 프로젝트 지식 지도로 돌아가기</Link>
+        <Link className="button" href={back}>← {returnLabel(back)}</Link>
       </p>
       <h1 className="[overflow-wrap:anywhere]">{lesson.title}</h1>
       <p className="flex flex-wrap gap-x-3 gap-y-1 text-sm [overflow-wrap:anywhere]">

@@ -58,7 +58,9 @@ export function lessonReturn(projectId: string, from: string | string[] | undefi
     return fallback;
   }
   const url = new URL(first, "https://unfolding.invalid");
-  if (url.origin !== "https://unfolding.invalid" || url.pathname !== fallback) {
+  const featurePrefix = `${fallback}/features/`;
+  const featureId = url.pathname.startsWith(featurePrefix) ? url.pathname.slice(featurePrefix.length) : "";
+  if (url.origin !== "https://unfolding.invalid" || (url.pathname !== fallback && !/^[A-Za-z0-9_-]+$/.test(featureId))) {
     return fallback;
   }
   const context = new URLSearchParams();
@@ -66,7 +68,13 @@ export function lessonReturn(projectId: string, from: string | string[] | undefi
     const value = url.searchParams.get(key);
     if (value !== null) {context.set(key, value);}
   }
-  // Preserve D4 hints, not authorization or verified IDs; the overview validates before restoring.
+  // A feature detail may carry its own overview return; keep it one level deep so returns cannot nest.
+  const nestedFrom = url.searchParams.get("from");
+  if (featureId && nestedFrom) {
+    const nested = lessonReturn(projectId, nestedFrom);
+    if (new URL(nested, "https://unfolding.invalid").pathname === fallback) {context.set("from", nested);}
+  }
+  // Preserve D4 hints, not authorization or verified IDs; the destination validates before restoring.
   const query = context.toString();
-  return query ? `${fallback}?${query}` : fallback;
+  return query ? `${url.pathname}?${query}` : url.pathname;
 }

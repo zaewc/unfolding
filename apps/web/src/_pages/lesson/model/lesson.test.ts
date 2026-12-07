@@ -15,6 +15,18 @@ test("lesson return preserves overview context without following external or oth
   assert.equal(lessonReturn("p-1", ["/projects/p-1?sel=first&sel=second", "//evil.test"]), "/projects/p-1?sel=first");
 });
 
+test("a lesson opened from a feature detail returns to that feature with its trace context", () => {
+  assert.equal(lessonReturn("p-1", "/projects/p-1/features/f-1?trace=t-2&dir=back&code=private&from=%2Fprojects%2Fp-1%3Ffocus%3Df-1%26code%3Dx"),
+    "/projects/p-1/features/f-1?trace=t-2&dir=back&from=%2Fprojects%2Fp-1%3Ffocus%3Df-1");
+  assert.equal(lessonReturn("p-1", "/projects/p-1/features/f-1?from=%2Fprojects%2Fp-1%2Ffeatures%2Ff-2"), "/projects/p-1/features/f-1");
+  assert.equal(lessonReturn("p-1", "/projects/p-1/features/f-1?from=https%3A%2F%2Fevil.test"), "/projects/p-1/features/f-1?from=%2Fprojects%2Fp-1");
+  assert.equal(lessonReturn("p-1", "/projects/p-1/features/f-1?from=%2Fprojects%2Fp-2%3Ffocus%3Df-1"), "/projects/p-1/features/f-1?from=%2Fprojects%2Fp-1");
+  assert.equal(lessonReturn("p-1", "/projects/p-1/features/f-1?from=%2Fprojects%2Fp-1%3Fsel%3D%2Ffeatures%2Fx"), "/projects/p-1/features/f-1?from=%2Fprojects%2Fp-1%3Fsel%3D%252Ffeatures%252Fx");
+  for (const from of ["/projects/p-2/features/f-1", "/projects/p-1/features/", "/projects/p-1/features/f-1/", "/projects/p-1/features/f-1/extra", "/projects/p-1/features/..%2f..%2fp-2", "/\\evil.test/projects/p-1/features/f-1"]) {
+    assert.equal(lessonReturn("p-1", from), "/projects/p-1");
+  }
+});
+
 const section = (step: LessonStep, references: string[] = []) => ({ step, body: `${step} 본문`, references });
 const lesson = (sections: LessonView["sections"]): LessonView => ({
   title: "주문 상태 전이", version: "lv-1", snapshotSha: "0123456789abcdef", minutes: 6, sections,

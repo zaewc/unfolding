@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { atlasColumns, labelOffsets, pathProgress, resolveContext, type AtlasNode, type ProjectOverviewView } from "./view.ts";
+import { atlasColumns, filterParam, KINDS, labelOffsets, parseFilter, passes, pathProgress, resolveContext, searchNodes, type AtlasNode, type ProjectOverviewView } from "./view.ts";
 
 const node = (id: string, kind: AtlasNode["kind"]): AtlasNode => ({ id, kind, name: id, summary: "", evidence: "direct", references: 1 });
 const view: ProjectOverviewView = {
@@ -61,4 +61,34 @@ test("an unknown focus falls back to all features with a matching notice", () =>
 
 test("labels sharing a far node get separate slots", () => {
   assert.deepEqual(labelOffsets(["m", "t", "m"], 72), [-6, -6, 88]);
+});
+
+test("kind and ev parse as sets; missing, empty or unknown values mean all", () => {
+  const f = parseFilter(new URLSearchParams("kind=module,bogus&ev="));
+  assert.deepEqual([...f.kinds], ["module"]);
+  assert.equal(f.levels.size, 3);
+  assert.equal(parseFilter(new URLSearchParams("kind=bogus")).kinds.size, 3);
+});
+
+test("filter toggles keep one value on and drop the param when all are on", () => {
+  const all = new Set(KINDS);
+  assert.equal(filterParam(all, KINDS, "module"), "feature,technology");
+  assert.equal(filterParam(new Set(["feature", "technology"] as const), KINDS, "module"), null);
+  assert.equal(filterParam(new Set(["module"] as const), KINDS, "module"), undefined);
+});
+
+test("a filter hides nodes and their edges; a hidden selection brings no neighbors", () => {
+  const noTech = parseFilter(new URLSearchParams("kind=feature,module"));
+  const pass = (n: AtlasNode) => passes(noTech, n);
+  const c = atlasColumns(view, null, "f-a", pass);
+  assert.deepEqual(ids(c), ["f-a", "f-b"]);
+  assert.equal(c.edges.length, 0);
+  const hidden = atlasColumns(view, null, "t", pass);
+  assert.deepEqual(ids(hidden), ["f-a", "f-b"]);
+});
+
+test("search matches name or kind, sorted by name", () => {
+  assert.deepEqual(searchNodes(view, " F- ").map((n) => n.id), ["f-a", "f-b"]);
+  assert.deepEqual(searchNodes(view, "모듈").map((n) => n.id), ["m"]);
+  assert.deepEqual(searchNodes(view, "  "), []);
 });

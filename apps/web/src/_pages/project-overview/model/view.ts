@@ -50,6 +50,34 @@ export const CAP = { nodes: 40, edges: 80 };
 export const KINDS: readonly NodeKind[] = ["feature", "technology", "module"];
 // [확인] #240 owner comment (checked 2026-12-01), D5: module nodes read "모듈", never "개념".
 export const KIND_LABEL: Record<NodeKind, string> = { feature: "기능", technology: "기술", module: "모듈" };
+const byName = (a: AtlasNode, b: AtlasNode) => a.name.localeCompare(b.name, "ko", { numeric: true }) || a.id.localeCompare(b.id);
+export const LEVELS: readonly EvidenceLevel[] = ["direct", "partial", "insufficient"];
+
+export interface AtlasFilter { readonly kinds: ReadonlySet<NodeKind>; readonly levels: ReadonlySet<EvidenceLevel> }
+
+const parseSet = <T extends string>(raw: string | null, all: readonly T[]) => {
+  const picked = all.filter((v) => raw?.split(",").includes(v));
+  return new Set(picked.length === 0 ? all : picked);
+};
+
+/** D4 `kind` and `ev`: comma lists; a missing, empty or unknown list means "all". */
+export function parseFilter(q: URLSearchParams): AtlasFilter {
+  return { kinds: parseSet(q.get("kind"), KINDS), levels: parseSet(q.get("ev"), LEVELS) };
+}
+
+export const passes = (f: AtlasFilter, n: AtlasNode) => f.kinds.has(n.kind) && f.levels.has(n.evidence);
+
+/** URL value for one filter group: null when every value is on, so the default URL stays clean. */
+export function filterParam<T extends string>(on: ReadonlySet<T>, all: readonly T[], toggle: T) {
+  const next = all.filter((v) => (v === toggle ? !on.has(v) : on.has(v)));
+  return next.length === 0 ? undefined : next.length === all.length ? null : next.join(",");
+}
+
+/** Name or kind match, sorted by name. Search reads the map; it never changes the layout. */
+export function searchNodes(view: ProjectOverviewView, query: string) {
+  const q = query.trim().toLowerCase();
+  return q ? view.nodes.filter((n) => n.name.toLowerCase().includes(q) || KIND_LABEL[n.kind].includes(q) || n.kind.includes(q)).sort(byName) : [];
+}
 
 const neighbors = (view: ProjectOverviewView, id: string) =>
   view.edges.flatMap((e) => (e.from === id ? [e.to] : e.to === id ? [e.from] : []));
@@ -59,16 +87,17 @@ const neighbors = (view: ProjectOverviewView, id: string) =>
  * selection's 1-hop is appended after it, so selecting never moves a scope node. Focus and
  * selection are reserved first, so a full scope never drops them.
  */
-export function atlasColumns(view: ProjectOverviewView, focus: string | null, sel: string | null) {
-  const byName = (a: AtlasNode, b: AtlasNode) => a.name.localeCompare(b.name, "ko", { numeric: true }) || a.id.localeCompare(b.id);
+export function atlasColumns(view: ProjectOverviewView, focus: string | null, sel: string | null, pass: (n: AtlasNode) => boolean = () => true) {
   const known = new Map(view.nodes.map((n) => [n.id, n]));
   const pick = (ids: string[]) => ids.flatMap((id) => known.get(id) ?? []).sort(byName);
+  const ok = (id: string | null): id is string => { const n = id === null ? undefined : known.get(id); return n !== undefined && pass(n); };
   const scope = focus && known.has(focus) ? [known.get(focus), ...pick(neighbors(view, focus))] : view.nodes.filter((n) => n.kind === "feature").sort(byName);
-  const near = sel && sel !== focus ? [known.get(sel), ...pick(neighbors(view, sel))] : [];
+  // A selection hidden by the filter brings no neighbors; the panel explains why it is hidden.
+  const near = ok(sel) && sel !== focus ? [known.get(sel), ...pick(neighbors(view, sel))] : [];
   // Focus and selection always get a slot; neighbors fill what is left of the cap.
-  const seen = new Set([focus, sel].filter((id): id is string => id !== null && known.has(id)));
+  const seen = new Set([focus, sel].filter(ok));
   for (const n of [...scope, ...near]) {
-    if (n && seen.size < CAP.nodes) {
+    if (n && pass(n) && seen.size < CAP.nodes) {
       seen.add(n.id);
     }
   }

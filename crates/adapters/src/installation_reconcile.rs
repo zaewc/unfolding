@@ -193,6 +193,14 @@ impl<P: InstallationTokenProvider + Sync> Reconciler<P> {
                 .execute(&mut *tx)
                 .await
                 .map_err(store)?;
+                crate::projects::fence_denials(
+                    &mut tx,
+                    (app_id, &environment),
+                    installation_id,
+                    &[0],
+                )
+                .await
+                .map_err(store)?;
             }
             Live::Active(ids) => {
                 // One statement, one snapshot: an event committed after `seen` was

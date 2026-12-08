@@ -4,12 +4,17 @@
 //! 기준별 판정에서 계산한다. 하나라도 불명확하거나 호출·형식 오류가 나면 정답으로 처리하지
 //! 않는다(`Uncertain` 또는 오류). 충족(met)에는 답안에서 그대로 인용한 근거가 있어야 한다.
 //! 답안과 문항·발췌는 모두 신뢰하지 않는 데이터로 보낸다. 빈 답안은 호출 없이 오답이다.
-//! 이 모듈은 시도·진행·Verified를 기록하지 않는다.
+//! #382 [`grade_submission`]은 결과를 숙련도 관찰 또는 재시도로 바꾼다. 저장, 진행 상태,
+//! Verified 기록은 호출자가 한다.
 
 use std::collections::BTreeSet;
+use std::fmt;
+use std::time::SystemTime;
 
 use serde::Deserialize;
 
+use super::assessment::{AnswerError, AssessmentVersion};
+use super::mastery::Observation;
 use crate::ai::output::{StageError, complete_valid};
 use crate::ai::{CallContext, ChatRequest, Message, Provider, Role, UsageLedger};
 
@@ -108,13 +113,20 @@ pub enum Verdict {
     Unclear,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CriterionResult {
     pub id: String,
     pub verdict: Verdict,
     #[serde(default)]
     pub evidence: String,
+}
+
+/// 근거는 답안 인용이라 로그에 남지 않게 ID와 판정만 출력한다.
+impl fmt::Debug for CriterionResult {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "CriterionResult({}, {:?})", self.id, self.verdict)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -134,12 +146,23 @@ pub enum Outcome {
     Uncertain,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Grade {
     pub outcome: Outcome,
     pub criteria: Vec<CriterionResult>,
     pub feedback: String,
     pub version: &'static str,
+}
+
+/// 피드백은 답안을 인용할 수 있어 출력하지 않는다.
+impl fmt::Debug for Grade {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Grade")
+            .field("outcome", &self.outcome)
+            .field("criteria", &self.criteria)
+            .field("version", &self.version)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -274,6 +297,76 @@ pub async fn grade(
         criteria,
         feedback: reply.feedback.trim().into(),
         version: GRADING_VERSION,
+    })
+}
+
+/// 서술 문항 제출 하나. `current`는 서버가 가진 문항 버전, `submitted`는 답안을 낸 버전이다.
+#[derive(Clone, Copy)]
+pub struct Submission<'a> {
+    /// 제출의 중복 키. 같은 시도·문항은 관찰 한 건으로만 센다.
+    pub attempt: &'a str,
+    pub item: &'a str,
+    pub current: &'a AssessmentVersion,
+    pub submitted: &'a AssessmentVersion,
+    pub answer: &'a str,
+    pub at: SystemTime,
+}
+
+/// 제출을 시도에 반영할 결과.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Settled {
+    /// 정답 또는 오답이 정해졌다. 관찰 한 건을 남긴다.
+    Observed {
+        observation: Observation,
+        grade: Grade,
+    },
+    /// 불확실하다. 관찰 없이 다시 답하게 하고 검토 대기로 둔다.
+    Review(Grade),
+    /// 호출·검증 실패. 관찰 없이 재시도할 수 있다.
+    Retry(StageError),
+}
+
+/// 제출을 채점해 관찰 또는 재시도로 바꾼다. 다른 버전에 낸 답안은 호출 없이 거절하고,
+/// 상한을 넘는 답안은 `Invalid`다.
+pub async fn grade_submission(
+    provider: &impl Provider,
+    ledger: &impl UsageLedger,
+    context: CallContext<'_>,
+    settings: &Settings,
+    rubric: &Rubric,
+    submission: Submission<'_>,
+) -> Result<Settled, AnswerError> {
+    if submission.current != submission.submitted {
+        return Err(AnswerError::VersionMismatch);
+    }
+    let grade = match grade(
+        provider,
+        ledger,
+        context,
+        settings,
+        rubric,
+        submission.answer,
+    )
+    .await
+    {
+        Ok(grade) => grade,
+        Err(GradingError::AnswerTooLong) => return Err(AnswerError::Invalid),
+        Err(GradingError::Stage(error)) => return Ok(Settled::Retry(error)),
+    };
+    let correct = match grade.outcome {
+        Outcome::Correct => true,
+        Outcome::Incorrect => false,
+        Outcome::Uncertain => return Ok(Settled::Review(grade)),
+    };
+    Ok(Settled::Observed {
+        observation: Observation {
+            attempt: submission.attempt.into(),
+            item: submission.item.into(),
+            lesson_version: submission.current.lesson.clone(),
+            correct,
+            at: submission.at,
+        },
+        grade,
     })
 }
 

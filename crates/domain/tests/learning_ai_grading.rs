@@ -1,12 +1,14 @@
 //! #56 서술 답안 AI 채점: 불확실하면 정답 처리하지 않음, 인용 검증, 주입 격리, 일치율.
 
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use unfolding_domain::ai::budget::Limits;
 use unfolding_domain::ai::output::StageError;
 use unfolding_domain::ai::*;
 use unfolding_domain::learning::ai_grading::*;
+use unfolding_domain::learning::assessment::{AnswerError, AssessmentVersion};
+use unfolding_domain::learning::mastery::ConceptMastery;
 
 struct Scripted {
     replies: Mutex<Vec<String>>,
@@ -194,4 +196,94 @@ fn agreement_counts_uncertain_apart_and_false_correct_separately() {
     assert_eq!((a.false_correct, a.false_incorrect), (1, 1));
     assert_eq!(a.rate(), Some(0.4));
     assert_eq!(measure(&[]).rate(), None);
+}
+
+// 채점 결과를 관찰·재시도로 바꾸기.
+
+fn version(lesson: &str) -> AssessmentVersion {
+    AssessmentVersion {
+        lesson: lesson.into(),
+        assessment: "a1".into(),
+    }
+}
+
+async fn submit(
+    p: &Scripted,
+    submitted: &AssessmentVersion,
+    answer: &str,
+) -> Result<Settled, AnswerError> {
+    let current = version("v1");
+    let submission = Submission {
+        attempt: "attempt-1",
+        item: "cleanup",
+        current: &current,
+        submitted,
+        answer,
+        at: SystemTime::UNIX_EPOCH,
+    };
+    grade_submission(p, &Ledger, context(), &settings(), &rubric(), submission).await
+}
+
+#[tokio::test]
+async fn decided_grades_become_one_observation_and_resubmits_are_not_counted_twice() {
+    let p = Scripted::new(&[&reply("met", "met"), &reply("met", "not_met")]);
+    let mut mastery = ConceptMastery::default();
+    for expected in [true, false] {
+        let Settled::Observed { observation, .. } =
+            submit(&p, &version("v1"), ANSWER).await.unwrap()
+        else {
+            panic!("expected an observation");
+        };
+        assert_eq!(observation.correct, expected);
+        assert_eq!(
+            (
+                observation.attempt.as_str(),
+                observation.item.as_str(),
+                observation.lesson_version.as_str()
+            ),
+            ("attempt-1", "cleanup", "v1")
+        );
+        assert_eq!(mastery.record(observation), expected);
+    }
+    assert_eq!(mastery.observations().len(), 1);
+}
+
+#[tokio::test]
+async fn uncertain_and_failed_grades_leave_no_observation() {
+    let bad = r#"{"criteria":[],"feedback":"x"}"#;
+    let p = Scripted::new(&[&reply("met", "unclear"), bad, bad]);
+    let review = submit(&p, &version("v1"), ANSWER).await.unwrap();
+    assert!(matches!(review, Settled::Review(ref g) if g.outcome == Outcome::Uncertain));
+    let retry = submit(&p, &version("v1"), ANSWER).await.unwrap();
+    assert!(matches!(retry, Settled::Retry(StageError::Output(_))));
+}
+
+#[tokio::test]
+async fn other_versions_and_long_answers_are_refused_without_a_call() {
+    let p = Scripted::new(&[]);
+    assert_eq!(
+        submit(&p, &version("v2"), ANSWER).await,
+        Err(AnswerError::VersionMismatch)
+    );
+    assert_eq!(
+        submit(&p, &version("v1"), &"가".repeat(4_001)).await,
+        Err(AnswerError::Invalid)
+    );
+    assert_eq!(p.calls(), 0);
+}
+
+#[test]
+fn debug_output_hides_quoted_evidence_and_feedback() {
+    let grade = Grade {
+        outcome: Outcome::Correct,
+        criteria: vec![CriterionResult {
+            id: "leak".into(),
+            verdict: Verdict::Met,
+            evidence: "답안 원문".into(),
+        }],
+        feedback: "피드백 원문".into(),
+        version: GRADING_VERSION,
+    };
+    let printed = format!("{:?}", Settled::Review(grade));
+    assert!(!printed.contains("답안 원문") && !printed.contains("피드백 원문"));
 }

@@ -1,7 +1,7 @@
 # 저장소 분석과 증분 갱신
 
 > **[제안]** 결정적 추출 → 근거 기반 AI 해석 → 검증 → 사용자 확인 → 학습 갱신 파이프라인.
-> 범위: 최초/증분 분석 계약·캐시·예외 처리. 지원 언어·성능·정확도는 실험 전이다.
+> 범위: 최초/증분 분석 계약·캐시·예외 처리. 지원 언어·성능·정확도는 실험 전이며, 파일 요약 캐시 적중률만 골든 이력으로 쟀다.
 > 기준: PRD R03–R06·R10·R14, [도메인 모델](domain-model.md).
 
 ## 최초 분석 계약
@@ -51,9 +51,16 @@ graph hash·prompt/model 버전을 포함한다. 결과 캐시 hit와 공급자 
 캐시 키는 project·접근 권한 generation·blob SHA·경로·마스킹 청크의 SHA-256·요약 버전(지시문+출력 형식)·모델·thinking 여부다.
 마스킹된 소스 파일만 묶어 보내며, 묶음 한도보다 큰 파일은 줄 경계 우선으로 나눠 청크마다 요약한다.
 한 실행의 묶음 수를 제한하고, 쓸 수 없는 응답은 그 묶음만 실패로 남긴다. job 전체의 시간·비용 한도는 아직 없다.
-[Postgres 캐시](../../crates/adapters/src/ai/summary_cache.rs)는 요약을 암호화해 저장하며, 재분석 적중률은 합성 파일과 mock 모델을 쓰는 [CI 테스트](../../crates/adapters/tests/summary_cache.rs)로만 확인한다.
+[Postgres 캐시](../../crates/adapters/src/ai/summary_cache.rs)는 요약을 암호화해 저장하며, 저장·격리 동작은 합성 파일과 mock 모델을 쓰는 [CI 테스트](../../crates/adapters/tests/summary_cache.rs)가 확인한다.
+
+**[확인]** 2026-12-08 #42 [재분석 적중률 측정](../../crates/adapters/tests/golden_summary_cache.rs): 골든 공개 저장소 3종의 고정 commit까지
+first-parent 20개 commit을 오래된 순서로 한 캐시에 요약했다. 적중은 캐시 키로만 정해지므로 mock 모델을 쓰며, 메모리 캐시라 Postgres 왕복은 재지 않았다.
+첫 commit을 뺀 재분석 적중률(청크 단위)은 files-to-prompt 0.789(135/171), golang-gin-realworld 0.790(505/639), react-redux-realworld 0.869(699/804)다.
+고정 commit은 각 [골든 JSON](../../tests/fixtures/golden/README.md)의 `commit`이며, 테스트 모듈 문서의 `--ignored` 명령으로 실행했다.
+키에 경로가 들어 있어 내용이 같아도 이름이 바뀐 파일은 미스다. 파일이 바뀌면 그 파일의 청크가 모두 미스이고, 이 값은 연속 commit 기준이다.
+inventory 설정은 제품 설정이 아직 없어 골든 측정 테스트의 설정을 쓰며, UTF-8이 아닌 파일은 뺀다. **[추론]** 실제 재분석 간격은 commit 하나보다 길 수 있어 적중률이 더 낮을 수 있다.
 폐기된 마스터 키의 행은 미스로 보고 다시 요약해 덮어쓰며, 그 밖에 열 수 없는 행은 오류다.
-분석 job 연결·project FK(#285)·보관 기한은 아직 없다.
+분석 job 연결·보관 기한은 아직 없고, #285로 projects 테이블이 생겼지만 `file_summaries`에는 project FK가 아직 없다.
 
 **[확인]** 2026-12-07 #43 [기능 근거 검증 코드](../../crates/domain/src/analysis/interpretation/feature.rs):
 모델에 보낸 발췌에 없는 경로·줄 범위·식별자 참조를 버리고, 근거가 남지 않은 후보를 제거한다.

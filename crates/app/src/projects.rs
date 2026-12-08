@@ -16,6 +16,9 @@
 //! `projects::guard_project`. 400 bad ID, 401 no session, 404 unknown, another user's or
 //! deleted, 403 the owner's Project is revoked (suspended, disconnected or denied),
 //! 503 `deletion_pending` while cleanup runs, 500 store failure. Never any content.
+//! For a granted Project the owner's access is rechecked live (repository still selectable
+//! in the installation, user access snapshot fresh): 403 when no longer proven, 503
+//! `provider_unavailable` (`Retry-After` only for a rate limit) while GitHub cannot answer.
 use std::sync::Arc;
 
 use axum::{
@@ -92,6 +95,14 @@ impl From<Project> for ProjectView {
     }
 }
 
+fn rate_limited(error: ApiError) -> Response {
+    let mut response = error.into_response();
+    response
+        .headers_mut()
+        .insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
+    with_cookies(response, vec![])
+}
+
 async fn create<P: InstallationTokenProvider + Send + Sync + 'static>(
     State(state): State<Arc<ProjectState<P>>>,
     Extension(id): Extension<RequestId>,
@@ -114,13 +125,7 @@ async fn create<P: InstallationTokenProvider + Send + Sync + 'static>(
         .await
     {
         Ok(()) => {}
-        Err(Error::RateLimited) => {
-            let mut response = fail(ErrorKind::ProviderUnavailable).into_response();
-            response
-                .headers_mut()
-                .insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
-            return Ok(with_cookies(response, vec![]));
-        }
+        Err(Error::RateLimited) => return Ok(rate_limited(fail(ErrorKind::ProviderUnavailable))),
         Err(error) => {
             return Err(fail(match error {
                 Error::NotFound => ErrorKind::NotFound,
@@ -171,6 +176,20 @@ async fn read<P: InstallationTokenProvider + Send + Sync + 'static>(
         Access::DeletionPending => return Err(fail(ErrorKind::DeletionPending)),
         Access::NotFound => return Err(fail(ErrorKind::NotFound)),
     };
+    // Independent of installation events: the owner's access must still hold right now.
+    // Provider trouble holds the read (503) and never changes stored state.
+    if let Err(error) = state
+        .lister
+        .verify_repository(user, project.integration_id, project.repository_id)
+        .await
+    {
+        return match error {
+            Error::RateLimited => Ok(rate_limited(fail(ErrorKind::ProviderUnavailable))),
+            Error::NotFound | Error::Forbidden => Err(fail(ErrorKind::Forbidden)),
+            Error::Store => Err(fail(ErrorKind::Internal)),
+            Error::ProviderUnavailable => Err(fail(ErrorKind::ProviderUnavailable)),
+        };
+    }
     let mut response = Json(ProjectView::from(project)).into_response();
     response
         .headers_mut()

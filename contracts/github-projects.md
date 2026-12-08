@@ -1,6 +1,6 @@
 # GitHub 연결 계약
 
-> **[확인]** 2026-12-08 #286 `POST /projects`·#287 범위 `GET /projects/{project_id}`를 포함한 #279의 설치·사용자 Integration, #285의 Project 영속화(설치·저장소 차단 반영)와 #280 설치 webhook 수신·live reconciliation, #281 연결 시 사용자 접근 검증, #282 설치 시작·setup·재인증 callback, #284 선택 가능 저장소 목록, #321 차단 기록의 Project 제한, #286 Project 생성 route, #287의 접근 차단 조회 계약이다.
+> **[확인]** 2026-12-08 #286 `POST /projects`·#287 범위 `GET /projects/{project_id}`를 포함한 #279의 설치·사용자 Integration, #285의 Project 영속화(설치·저장소 차단 반영)와 #280 설치 webhook 수신·live reconciliation, #281 연결 시 사용자 접근 검증, #282 설치 시작·setup·재인증 callback, #284 선택 가능 저장소 목록, #321 차단 기록의 Project 제한, #286 Project 생성 route, #287의 접근 차단 조회 계약(조회 시 현재 접근 재확인과 403/503 보류 포함)이다.
 > 근거: `crates/domain/src/github_integration.rs`, `crates/adapters/src/github_integrations.rs`,
 > `crates/adapters/migrations/20261201154000_create_github_integrations.sql`, `crates/adapters/src/projects.rs`,
 > `crates/adapters/migrations/20261201170000_create_projects.sql`, `crates/adapters/src/github_user_access.rs`, `crates/app/src/github_connect.rs`,
@@ -309,6 +309,15 @@ ApiError: 잘못된 ID는 invalid_request/400, 세션 없음은 unauthorized/401
 다른 저장소·사용자의 Project는 영향받지 않는다.
 **[확인]** guard는 저장된 상태만 본다. 읽기는 `generation`을 guard에 고정하므로 읽기와 guard 사이에 차단이 커밋되면 403이 된다.
 
-**[미결정]** 이 PR은 #287을 닫지 않는다. 남은 후속: (1) 사용자의 현재 GitHub 접근을 설치 이벤트와 별개로 재확인하고 실패하면 provider_unavailable/503으로 안전하게 보류하는 처리,
-(2) worker·source fetch·publish 경로의 `guard_project` 연결과 stale job 거부, (3) 정지 해제·저장소 재추가 후 재활성화 흐름과 non-active Project의 재생성 규칙,
-(4) 캐시 무효화와 #34/#67 삭제 인계. route는 #286과 같은 조건(GitHub 로그인 + App 자격 증명 설정)에서만 열린다. #287 이슈는 이 후속이 끝나기 전까지 실제 데이터 사용을 위한 활성화를 막으라고 하므로(#287 Dependencies), 후속 완료 전에는 실제 사용자 데이터로 켜지 않는다. 별도 `type:decision` 이슈는 없다. 현재 GitHub 접근 재확인(1)이 없어 저장소 접근이 제거돼도 webhook 차단이 오기 전까지는 200이 나갈 수 있다([추론] 이 간극은 합성 데이터 M1 개발 단계에서만 허용된다).
+**[추론]** 2026-12-08 구현 근거: `crates/adapters/src/github_repositories.rs`(`Lister::verify_repository`), `crates/app/src/projects.rs`,
+`crates/app/tests/projects.rs`(`a_read_rechecks_current_access_and_holds_when_the_provider_cannot_answer`). 로컬에서는 응용 프로그램 제어 정책이 새 빌드 스크립트를 막아 컴파일·테스트를 실행하지 못했으므로 CI 통과 전까지는 검증되지 않은 동작이다.
+guard를 통과한 active Project는 응답 전에 `verify_repository`로 현재 접근을 다시 확인한다. #286 생성과 같은 규칙이다: Integration·설치가 active이고 차단 없음,
+사용자 접근 스냅샷(#281)이 15분 이내이며 그 스냅샷에 저장소가 있고, 설치 토큰으로 조회한 현재 설치 저장소 목록에도 저장소가 있어야 200이다. 저장소가 목록에서 사라졌거나
+스냅샷에서 빠졌거나 스냅샷이 15분을 넘었거나 Integration이 사용 불가면 forbidden/403(재인증 필요, 내용 없음)이다. GitHub·토큰 provider를 응답받지 못하면
+provider_unavailable/503이고 rate limit만 `Retry-After: 60`을 붙인다. 저장된 판정은 provider 호출 전에 내려진다: 스냅샷 만료·스냅샷에 없는 저장소는 GitHub 장애 중에도 403이다(503이 재인증 안내를 가리지 않는다). 이 보류는 읽기 응답일 뿐 저장 상태·generation을 바꾸지 않으며 영구 삭제의 증거로 쓰지 않는다.
+**[추론]** 사용자 토큰을 저장하지 않으므로(#34 전) 사용자 단위 접근은 마지막 #281 재인증 시점의 스냅샷까지만 증명한다. 그래서 15분 뒤에는 조회도 403이며 웹은 재인증을 안내해야 한다.
+이 창이 상태 조회에 너무 짧은지는 UX 판단이 필요하지만 이 변경을 막지 않으며, 별도 `type:decision` 이슈는 아직 없다([미결정]).
+
+**[미결정]** 이 PR은 #287을 닫지 않는다. 남은 후속:
+(1) worker·source fetch·publish 경로의 `guard_project` 연결과 stale job 거부, (2) 정지 해제·저장소 재추가 후 재활성화 흐름과 non-active Project의 재생성 규칙,
+(3) 캐시 무효화와 #34/#67 삭제 인계. route는 #286과 같은 조건(GitHub 로그인 + App 자격 증명 설정)에서만 열린다. #287 이슈는 이 후속이 끝나기 전까지 실제 데이터 사용을 위한 활성화를 막으라고 하므로(#287 Dependencies), 후속 완료 전에는 실제 사용자 데이터로 켜지 않는다. 별도 `type:decision` 이슈는 없다. 조회의 현재 접근 재확인은 위와 같이 들어갔지만, worker·source fetch·publish 경로(1)에는 아직 guard가 없어 지연된 job이 차단 뒤에도 결과를 게시할 수 있다([추론] 이 간극은 합성 데이터 M1 개발 단계에서만 허용된다).

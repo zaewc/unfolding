@@ -1,14 +1,15 @@
 # GitHub 연결 계약
 
-> **[확인]** 2026-12-08 #286 `POST /projects`·#287 범위 `GET /projects/{project_id}`를 포함한 #279의 설치·사용자 Integration, #285의 Project 영속화(설치·저장소 차단 반영)와 #280 설치 webhook 수신·live reconciliation, #281 연결 시 사용자 접근 검증, #282 설치 시작·setup·재인증 callback, #284 선택 가능 저장소 목록, #321 차단 기록의 Project 제한, #286 Project 생성 route, #287의 접근 차단 조회 계약(조회 시 현재 접근 재확인과 403/503 보류 포함)이다.
+> **[확인]** 2026-12-08 #286 `POST /projects`·#287 범위 `GET /projects/{project_id}`를 포함한 #279의 설치·사용자 Integration, #285의 Project 영속화(설치·저장소 차단 반영)와 #280 설치 webhook 수신·live reconciliation, #281 연결 시 사용자 접근 검증, #282 설치 시작·setup·재인증 callback, #284 선택 가능 저장소 목록, #321 차단 기록의 Project 제한, #286 Project 생성 route, #287의 접근 차단 조회 계약(조회 시 현재 접근 재확인과 403/503 보류 포함), #34 사용자 연결 해제와 자격 증명 저장 정책이다.
 > 근거: `crates/domain/src/github_integration.rs`, `crates/adapters/src/github_integrations.rs`,
 > `crates/adapters/migrations/20261201154000_create_github_integrations.sql`, `crates/adapters/src/projects.rs`,
 > `crates/adapters/migrations/20261201170000_create_projects.sql`, `crates/adapters/src/github_user_access.rs`, `crates/app/src/github_connect.rs`,
 > `crates/adapters/src/connection_states.rs`, `crates/adapters/src/github_repositories.rs`, `crates/app/src/github_repositories.rs`,
 > `crates/adapters/migrations/20261204140000_add_integration_repository_access.sql`,
-> `crates/adapters/src/installation_events.rs`, `crates/adapters/src/installation_reconcile.rs`, `crates/app/src/projects.rs`.
+> `crates/adapters/src/installation_events.rs`, `crates/adapters/src/installation_reconcile.rs`, `crates/app/src/projects.rs`,
+> `crates/adapters/src/github_disconnect.rs`, `crates/app/src/github_disconnect.rs`.
 > 범위: Integration·Project 합성 메타데이터 저장소와 기존 `POST /webhooks/github`의 설치 이벤트 수신과 `development_event.process` worker(#280), 연결 시 접근 검증 adapter(#281), 선택 가능 저장소 목록 endpoint(#284), Project 생성(#286)·조회(#287 범위) endpoint.
-> HTTP endpoint는 `POST /integrations/github/install`·`GET /integrations/github/setup`·`GET /integrations/github/reauthorize`(#282 절), `GET /integrations/github/{integration_id}/repositories`(#284 절), `POST /projects`(#286 절)·`GET /projects/{project_id}`(#287 절)와 webhook('설치 webhook 수신' 절)이다.
+> HTTP endpoint는 `POST /integrations/github/install`·`GET /integrations/github/setup`·`GET /integrations/github/reauthorize`(#282 절), `GET /integrations/github/{integration_id}/repositories`(#284 절), `POST /projects`(#286 절)·`GET /projects/{project_id}`(#287 절), `POST /integrations/github/disconnect`(#34 절)와 webhook('설치 webhook 수신' 절)이다.
 
 **[확인]** 설치 내부 ID와 Integration ID는 UUID다. 설치 외부 식별자는
 `app_id + environment(development/production) + installation_id`로 유일하다.
@@ -321,3 +322,26 @@ provider_unavailable/503이고 rate limit만 `Retry-After: 60`을 붙인다. 저
 **[미결정]** 이 PR은 #287을 닫지 않는다. 남은 후속:
 (1) worker·source fetch·publish 경로의 `guard_project` 연결과 stale job 거부, (2) 정지 해제·저장소 재추가 후 재활성화 흐름과 non-active Project의 재생성 규칙,
 (3) 캐시 무효화와 #34/#67 삭제 인계. route는 #286과 같은 조건(GitHub 로그인 + App 자격 증명 설정)에서만 열린다. #287 이슈는 이 후속이 끝나기 전까지 실제 데이터 사용을 위한 활성화를 막으라고 하므로(#287 Dependencies), 후속 완료 전에는 실제 사용자 데이터로 켜지 않는다. 별도 `type:decision` 이슈는 없다. 조회의 현재 접근 재확인은 위와 같이 들어갔지만, worker·source fetch·publish 경로(1)에는 아직 guard가 없어 지연된 job이 차단 뒤에도 결과를 게시할 수 있다([추론] 이 간극은 합성 데이터 M1 개발 단계에서만 허용된다).
+
+## #34 사용자 연결 해제와 자격 증명 저장 정책
+
+**[확인]** 2026-12-08 `POST /integrations/github/disconnect`는 로그아웃과 같은 Origin·세션 쿠키 규칙을 따르며 사용자는 쿠키로만 정한다.
+`crates/adapters/src/github_disconnect.rs`가 한 트랜잭션에서 (1) 사용자의 모든 Integration을 `disconnected`로 바꾸고 `accessible_repository_ids`를 지우고,
+(2) 사용자의 active·suspended Project를 `disconnected`로 바꾸며 generation을 올리고 그 queued job은 `cancelled`, running job은 `cancel_requested`로 만들고,
+(3) 저장된 GitHub 자격 증명 행을 삭제하고, (4) 모든 세션을 폐기한다. 성공은 204와 세션 쿠키 삭제, 실패는 500이며 아무것도 바뀌지 않아 재시도할 수 있다.
+running job은 멈추지 않으며 `guard_project`가 worker 경로에 연결되기 전까지(#287 후속 (1)) 결과를 게시할 수 있다.
+이미 해제된 사용자에게 adapter `disconnect`를 다시 실행해도 추가 변경은 없다. HTTP 재호출은 세션이 폐기돼 401이다.
+App 설정 없이도 route가 열린다. 설치 행과 다른 사용자의 Integration은 바꾸지 않는다.
+
+**[확인]** 2026-12-08 재연결 시 `link_integration`은 `disconnected` 링크를 `pending`(`verified_at` 없음)으로 되돌리며 #281 검증을 다시 통과해야 active가 된다.
+`disconnected` Project는 재연결로 복원되지 않는다(재활성화 규칙은 #287 후속 (2)).
+
+**[확인]** 2026-12-08 코드 기준(`crates/app/src/auth.rs` callback): 로그인 callback은 신원 확인 직후 사용자 OAuth 토큰을 버리고 저장하지 않으며,
+저장소 접근은 설치 토큰으로 한다. 봉투 암호화 저장소(`credential_cipher.rs`·`credential_store.rs`, 키 회전 `rewrap_all`)는 있으나 앱에서 쓰지 않는다.
+
+**[제안]** #34 A안: 사용자 OAuth 토큰을 저장하지 않는 현재 방식을 유지하고, 토큰 저장이 필요해지면 위 봉투 암호화 저장소를 쓴다.
+
+**[추론]** 저장된 토큰이 없으므로 서비스가 GitHub 쪽 grant를 폐기할 수단이 없다. App 설치는 다른 사용자와 공유될 수 있어 서비스가 제거하지 않으며,
+제거는 GitHub 계정 소유자가 GitHub에서 한다(GitHub 문서로 아직 확인하지 않음).
+
+**[미결정]** Project 데이터 삭제와 캐시 무효화는 #379/#67 인계 범위이고, 삭제 완료 기한은 #101 결정 전이라 "즉시 완전 삭제"를 표시하지 않는다.

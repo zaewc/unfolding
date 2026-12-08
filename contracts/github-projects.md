@@ -336,6 +336,9 @@ App 설정 없이도 route가 열린다. 설치 행과 다른 사용자의 Integ
 **[확인]** 2026-12-08 재연결 시 `link_integration`은 `disconnected` 링크를 `pending`(`verified_at` 없음)으로 되돌리며 #281 검증을 다시 통과해야 active가 된다.
 `disconnected` Project는 재연결로 복원되지 않는다(재활성화 규칙은 #287 후속 (2)).
 
+**[확인]** 2026-12-09 #386 `link_integration`과 `verify_integration`(`Verifier::verify`)은 같은 트랜잭션에서 인증한 세션 행을 `FOR SHARE`로 잠그고 살아 있을 때만 쓴다. 폐기·만료된 세션은 아무것도 바꾸지 않는다(link는 `None`, verify는 `Forbidden`).
+`disconnect`는 세션을 먼저 폐기해 두 경로의 잠금 순서가 같다. 근거: `crates/adapters/tests/github_disconnect.rs`(폐기된 세션, 잠금을 쥔 재연결이 끝난 뒤 해제).
+
 **[확인]** 2026-12-08 코드 기준(`crates/app/src/auth.rs` callback): 로그인 callback은 신원 확인 직후 사용자 OAuth 토큰을 버리고 저장하지 않으며,
 저장소 접근은 설치 토큰으로 한다. 봉투 암호화 저장소(`credential_cipher.rs`·`credential_store.rs`, 키 회전 `rewrap_all`)는 있으나 앱에서 쓰지 않는다.
 

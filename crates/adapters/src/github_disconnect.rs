@@ -7,7 +7,7 @@
 //!    `generation + 1`; its queued jobs are cancelled and running ones asked to stop
 //!    (same rule as `projects::fence_denials`).
 //! 3. The stored GitHub credential is deleted.
-//! 4. Every session of the user is revoked.
+//! 4. Every session of the user is revoked (done first, for lock order).
 //!
 //! Nothing at GitHub is revoked here: the service keeps no user OAuth token (the
 //! login callback drops it) and an App installation may be shared, so uninstalling
@@ -21,6 +21,13 @@ use sqlx::{PgPool, types::Uuid};
 /// Disconnects the user's GitHub link. Returns the number of Projects restricted.
 pub async fn disconnect(pool: &PgPool, user_id: Uuid) -> Result<u64, sqlx::Error> {
     let mut tx = pool.begin().await?;
+    // Sessions first: a reconnect locks its session row before writing the Integration
+    // (`github_integrations::link_integration`), so both paths take locks in this order
+    // and a reconnect that lost the race sees the revocation (#386).
+    sqlx::query("UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query(
         "UPDATE github_integrations SET status = 'disconnected', accessible_repository_ids = NULL
          WHERE user_id = $1 AND status <> 'disconnected'",
@@ -51,10 +58,6 @@ pub async fn disconnect(pool: &PgPool, user_id: Uuid) -> Result<u64, sqlx::Error
     .fetch_one(&mut *tx)
     .await?;
     sqlx::query("DELETE FROM github_credentials WHERE user_id = $1")
-        .bind(user_id)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL")
         .bind(user_id)
         .execute(&mut *tx)
         .await?;

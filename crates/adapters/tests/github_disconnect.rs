@@ -3,7 +3,7 @@
 use sqlx::{PgPool, types::Uuid};
 use unfolding_adapters::credential_cipher::EnvelopeCipher;
 use unfolding_adapters::github_disconnect::disconnect;
-use unfolding_adapters::github_integrations::link_integration;
+use unfolding_adapters::github_integrations::{link_integration, verify_integration};
 use unfolding_adapters::projects::{NewProject, create_project};
 use unfolding_adapters::sessions::{self, Policy};
 
@@ -11,6 +11,7 @@ use unfolding_adapters::sessions::{self, Policy};
 /// Projects (one active, one suspended), each with a queued and a running job.
 struct Fixture {
     user: Uuid,
+    session: Uuid,
     installation: Uuid,
     integration: Uuid,
     projects: [Uuid; 2],
@@ -30,9 +31,10 @@ async fn fixture(pool: &PgPool, github_id: i64) -> Fixture {
     .execute(pool)
     .await
     .unwrap();
-    sessions::issue(pool, user, Policy::default())
+    let session = sessions::issue(pool, user, Policy::default())
         .await
-        .unwrap();
+        .unwrap()
+        .session_id;
     let cipher = EnvelopeCipher::new("k1", [("k1".to_owned(), [1u8; 32])].into()).unwrap();
     unfolding_adapters::credential_store::save(pool, &cipher, user, "gho_secret_token")
         .await
@@ -88,6 +90,7 @@ async fn fixture(pool: &PgPool, github_id: i64) -> Fixture {
     }
     Fixture {
         user,
+        session,
         installation,
         integration,
         projects,
@@ -209,7 +212,11 @@ async fn reconnect_needs_fresh_verification_and_restores_no_project(pool: PgPool
     let f = fixture(&pool, 1).await;
     disconnect(&pool, f.user).await.unwrap();
 
-    let (id, status) = link_integration(&pool, f.user, f.installation)
+    let fresh = sessions::issue(&pool, f.user, Policy::default())
+        .await
+        .unwrap()
+        .session_id;
+    let (id, status) = link_integration(&pool, fresh, f.user, f.installation)
         .await
         .unwrap()
         .unwrap();
@@ -223,9 +230,62 @@ async fn reconnect_needs_fresh_verification_and_restores_no_project(pool: PgPool
 
     // A link that was not disconnected is reused as it is.
     let other = fixture(&pool, 2).await;
-    let (_, status) = link_integration(&pool, other.user, other.installation)
+    let (_, status) = link_integration(&pool, other.session, other.user, other.installation)
         .await
         .unwrap()
         .unwrap();
     assert_eq!(status, "active");
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn a_revoked_session_cannot_reconnect_or_verify(pool: PgPool) {
+    let f = fixture(&pool, 1).await;
+    disconnect(&pool, f.user).await.unwrap();
+    let before = integration(&pool, f.integration).await;
+    assert_eq!(before.0, "disconnected");
+
+    // The callback that started before the disconnect still holds the old session.
+    assert!(
+        link_integration(&pool, f.session, f.user, f.installation)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let live = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    assert!(
+        !verify_integration(&pool, f.session, f.user, f.integration, live, &[7])
+            .await
+            .unwrap()
+    );
+    assert_eq!(integration(&pool, f.integration).await, before);
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn a_reconnect_holding_its_session_lock_finishes_before_the_disconnect(pool: PgPool) {
+    let f = fixture(&pool, 1).await;
+    // A reconnect in flight: it holds the session row `FOR SHARE`.
+    let mut holder = pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM sessions WHERE id = $1 FOR SHARE")
+        .bind(f.session)
+        .fetch_one(&mut *holder)
+        .await
+        .unwrap();
+    let racing = tokio::spawn({
+        let (pool, user) = (pool.clone(), f.user);
+        async move { disconnect(&pool, user).await }
+    });
+    // The disconnect waits for the reconnect instead of overtaking it.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!racing.is_finished());
+    assert_eq!(integration(&pool, f.integration).await.0, "active");
+    holder.commit().await.unwrap();
+    racing.await.unwrap().unwrap();
+    // Once it has committed, the old session writes nothing.
+    assert!(
+        link_integration(&pool, f.session, f.user, f.installation)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(integration(&pool, f.integration).await.0, "disconnected");
 }

@@ -108,6 +108,13 @@ async fn verifier(mode: &'static str) -> (Verifier, tokio::task::JoinHandle<()>)
     (Verifier::new(http_client().unwrap(), base), task)
 }
 
+async fn session(pool: &PgPool, user: Uuid) -> Uuid {
+    unfolding_adapters::sessions::issue(pool, user, Default::default())
+        .await
+        .unwrap()
+        .session_id
+}
+
 fn authorization() -> Authorization {
     Authorization::new("secret".into(), SystemTime::now() + Duration::from_secs(60))
 }
@@ -117,7 +124,10 @@ async fn paginated_organization_access_activates_only_the_verified_user(pool: Pg
     let link = fixture(&pool).await;
     let (client, server) = verifier("good").await;
     let before = SystemTime::now();
-    let access = client.verify(&pool, link, authorization()).await.unwrap();
+    let access = client
+        .verify(&pool, session(&pool, link.0).await, link, authorization())
+        .await
+        .unwrap();
     assert_eq!(access.repository_ids, vec![100, 101]);
     assert!(access.verified_at >= before);
     assert!(
@@ -147,7 +157,9 @@ async fn denied_and_incomplete_checks_never_activate_integration(pool: PgPool) {
         ("malformed", Error::ProviderUnavailable),
     ] {
         let (client, server) = verifier(mode).await;
-        let result = client.verify(&pool, link, authorization()).await;
+        let result = client
+            .verify(&pool, session(&pool, link.0).await, link, authorization())
+            .await;
         assert!(!format!("{result:?}").contains("secret"));
         assert_eq!(result.unwrap_err(), expected, "{mode}");
         assert!(
@@ -164,6 +176,7 @@ async fn denied_and_incomplete_checks_never_activate_integration(pool: PgPool) {
         client
             .verify(
                 &pool,
+                session(&pool, link.0).await,
                 link,
                 Authorization::new("secret".into(), SystemTime::UNIX_EPOCH)
             )
@@ -173,7 +186,12 @@ async fn denied_and_incomplete_checks_never_activate_integration(pool: PgPool) {
     );
     assert_eq!(
         client
-            .verify(&pool, (Uuid::from_u128(1), link.1), authorization())
+            .verify(
+                &pool,
+                session(&pool, link.0).await,
+                (Uuid::from_u128(1), link.1),
+                authorization(),
+            )
             .await
             .unwrap_err(),
         Error::Forbidden
@@ -185,17 +203,25 @@ async fn denied_and_incomplete_checks_never_activate_integration(pool: PgPool) {
 async fn active_refresh_ignores_repository_denials_but_not_installation_denials(pool: PgPool) {
     let link = fixture(&pool).await;
     let (client, server) = verifier("good").await;
-    client.verify(&pool, link, authorization()).await.unwrap();
+    client
+        .verify(&pool, session(&pool, link.0).await, link, authorization())
+        .await
+        .unwrap();
     let deny = "INSERT INTO github_installation_denials VALUES (10, 'development', 20, $1)";
     sqlx::query(deny)
         .bind(101_i64)
         .execute(&pool)
         .await
         .unwrap();
-    let access = client.verify(&pool, link, authorization()).await.unwrap();
+    let access = client
+        .verify(&pool, session(&pool, link.0).await, link, authorization())
+        .await
+        .unwrap();
     assert_eq!(access.repository_ids, vec![100, 101]); // the listing drops 101
     sqlx::query(deny).bind(0_i64).execute(&pool).await.unwrap();
-    let refused = client.verify(&pool, link, authorization()).await;
+    let refused = client
+        .verify(&pool, session(&pool, link.0).await, link, authorization())
+        .await;
     assert_eq!(refused.unwrap_err(), Error::Forbidden);
     server.abort();
 }
@@ -211,7 +237,7 @@ async fn denied_installation_is_rejected_before_provider_calls(pool: PgPool) {
     let (client, server) = verifier("failure").await;
     assert_eq!(
         client
-            .verify(&pool, link, authorization())
+            .verify(&pool, session(&pool, link.0).await, link, authorization())
             .await
             .unwrap_err(),
         Error::Forbidden

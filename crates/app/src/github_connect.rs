@@ -228,14 +228,19 @@ async fn bind(
             .map_err(|_| unavailable("installation"))?
             .ok_or("pending")?;
     let (integration, _status) =
-        github_integrations::link_integration(&state.pool, active.user_id, row)
+        github_integrations::link_integration(&state.pool, active.session_id, active.user_id, row)
             .await
             .map_err(|_| unavailable("integration"))?
             .ok_or("invalid")?;
     // An active link is verified again: that refreshes its access snapshot (#284).
     let verifier = Verifier::new(state.http.clone(), state.api_base.clone());
     match verifier
-        .verify(&state.pool, (active.user_id, integration), auth)
+        .verify(
+            &state.pool,
+            active.session_id,
+            (active.user_id, integration),
+            auth,
+        )
         .await
     {
         Ok(_) => Ok(integration),

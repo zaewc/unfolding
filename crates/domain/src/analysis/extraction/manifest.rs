@@ -597,6 +597,7 @@ fn cargo<'a>(f: &SourceFile<'a>, st: &Cargo<'a>, out: &mut Extraction) -> Option
         }
     }
     for (section, deps, scope) in sections {
+        let mut found = Vec::new();
         for (key, value) in deps {
             let entry = if value.get("workspace").and_then(toml::Value::as_bool) == Some(true) {
                 inherited.and_then(|w| w.get(key))
@@ -622,7 +623,7 @@ fn cargo<'a>(f: &SourceFile<'a>, st: &Cargo<'a>, out: &mut Extraction) -> Option
                 }
                 _ => None,
             };
-            out.dependencies.push(Dependency {
+            found.push(Dependency {
                 ecosystem: Ecosystem::Cargo,
                 manifest_path: f.path.to_owned(),
                 name,
@@ -632,6 +633,9 @@ fn cargo<'a>(f: &SourceFile<'a>, st: &Cargo<'a>, out: &mut Extraction) -> Option
                 source,
             });
         }
+        // 키가 아니라 `package`로 바꾼 실제 이름 순서로 낸다.
+        found.sort_by(|a, b| a.name.cmp(&b.name));
+        out.dependencies.extend(found);
     }
     if let Some(patch) = doc.get("patch").and_then(toml::Value::as_table) {
         for (registry, entries) in patch {
@@ -766,6 +770,10 @@ fn cargo_spec(
 /// `=1.2.3`처럼 세 자리가 모두 있는 `=` 요구사항만 정확한 버전이다. `=1.2`는 범위다.
 fn cargo_exact(declared: &str) -> Option<String> {
     let v = declared.trim().strip_prefix('=')?.trim();
+    // 비교자 목록(`=1.2.3-beta.1, <2`)은 고정이 아니다.
+    if v.contains([',', ' ', '\t', '*']) {
+        return None;
+    }
     let core = v.split(['-', '+']).next().unwrap_or(v);
     let parts: Vec<&str> = core.split('.').collect();
     (parts.len() == 3
@@ -1575,13 +1583,34 @@ source = "git+https://example.com/tool.git?tag=v2#abc123"
     }
 
     #[test]
+    fn cargo_dependencies_are_ordered_by_the_real_package_name() {
+        let files = [file(
+            "Cargo.toml",
+            "[dependencies]\na = { package = \"zeta\", version = \"1\" }\nb = { package = \"alpha\", version = \"1\" }\n",
+        )];
+        let names: Vec<_> = extract(&files)
+            .dependencies
+            .into_iter()
+            .map(|d| d.name)
+            .collect();
+        assert_eq!(names, ["alpha", "zeta"]);
+    }
+
+    #[test]
     fn cargo_exact_needs_a_full_version_after_equals() {
         assert_eq!(cargo_exact("= 1.2.3").as_deref(), Some("1.2.3"));
         assert_eq!(
             cargo_exact("=1.2.3-beta.1").as_deref(),
             Some("1.2.3-beta.1")
         );
-        for range in ["1.2.3", ">=1.2.3", "=1.2", "=1.2.*", "=1.2.3, <2"] {
+        for range in [
+            "1.2.3",
+            ">=1.2.3",
+            "=1.2",
+            "=1.2.*",
+            "=1.2.3, <2",
+            "=1.2.3-beta.1, <2",
+        ] {
             assert_eq!(cargo_exact(range), None, "{range}");
         }
     }

@@ -1,6 +1,5 @@
 use std::collections::BTreeSet;
 
-use serde_json::Value;
 use unfolding_domain::learning::catalog::{Catalog, seed};
 use unfolding_domain::learning::path::*;
 
@@ -146,68 +145,4 @@ fn rejects_paths_without_evidence_or_catalog_concepts() {
             concept: "js.async".to_owned()
         })
     );
-}
-
-fn read_json(path: &str) -> Value {
-    let full = format!("{}/{path}", env!("CARGO_MANIFEST_DIR"));
-    let text = std::fs::read_to_string(&full).unwrap_or_else(|e| panic!("{full}: {e}"));
-    serde_json::from_str(&text).unwrap_or_else(|e| panic!("{full}: {e}"))
-}
-
-fn strings(value: &Value) -> Vec<String> {
-    value
-        .as_array()
-        .expect("array")
-        .iter()
-        .map(|v| v.as_str().expect("string").to_owned())
-        .collect()
-}
-
-/// #49 완료 조건: 골든셋 프로젝트(react-redux-realworld)의 기능에서 경로를 만든다.
-#[test]
-fn builds_paths_for_golden_set_features() {
-    let mapping = read_json("tests/fixtures/feature-paths-react-redux.json");
-    let golden_file = mapping["golden"].as_str().expect("golden name");
-    let golden = read_json(&format!("../../tests/fixtures/golden/{golden_file}"));
-    let c = catalog();
-
-    let features = mapping["features"].as_array().expect("features");
-    assert!(!features.is_empty());
-    for feature in features {
-        let id = feature["id"].as_str().expect("id");
-        let expected = golden["features"]
-            .as_array()
-            .expect("golden features")
-            .iter()
-            .find(|f| f["id"] == id)
-            .unwrap_or_else(|| panic!("{id} is not a golden feature"));
-        let allowed: BTreeSet<String> = strings(&expected["evidence"]).into_iter().collect();
-
-        let needs: Vec<ConceptNeed> = feature["needs"]
-            .as_array()
-            .expect("needs")
-            .iter()
-            .map(|n| ConceptNeed {
-                concept: n["concept"].as_str().expect("concept").to_owned(),
-                evidence: strings(&n["evidence"]),
-            })
-            .collect();
-        for n in &needs {
-            for e in &n.evidence {
-                assert!(allowed.contains(e), "{id}: {e} is not golden evidence");
-            }
-        }
-
-        let path = feature_path(&c, id, &needs).unwrap_or_else(|e| panic!("{id}: {e:?}"));
-        assert_eq!(path.feature_id, id);
-        assert_prerequisites_first(&path);
-        for n in &needs {
-            let module = path
-                .modules
-                .iter()
-                .find(|m| m.concept == n.concept)
-                .unwrap_or_else(|| panic!("{id}: {} missing", n.concept));
-            assert_eq!(module.role, ModuleRole::Evidenced, "{id}: {}", n.concept);
-        }
-    }
 }

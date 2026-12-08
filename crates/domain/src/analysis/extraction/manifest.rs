@@ -4,8 +4,9 @@
 //! 입력은 #35 inventory를 통과한 파일이며 내용은 데이터로만 다룬다.
 //! 계약과 기대값은 `tests/fixtures/analysis/manifest/`에 있다.
 //!
-//! 지원: npm(`package.json`, `package-lock.json` v1–v3, `yarn.lock` v1의 version), Python(`requirements*.txt`), Go(`go.mod`).
-//! Cargo·pyproject·Pipfile manifest와 pnpm lockfile, v1이 아닌 `yarn.lock`은 `unsupported`로 남긴다.
+//! 지원: npm(`package.json`, `package-lock.json` v1–v3, `yarn.lock` v1의 version), Python(`requirements*.txt`), Go(`go.mod`),
+//! Cargo(`Cargo.toml`, `Cargo.lock`, workspace 상속).
+//! pyproject·Pipfile manifest와 pnpm lockfile, v1이 아닌 `yarn.lock`은 `unsupported`로 남긴다.
 
 use std::collections::{HashMap, HashSet};
 
@@ -27,6 +28,7 @@ pub enum Ecosystem {
     Npm,
     Go,
     Python,
+    Cargo,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -113,8 +115,20 @@ struct Npm<'a> {
     used_locks: HashSet<&'a str>,
 }
 
+/// 입력의 `Cargo.toml`·`Cargo.lock`을 한 번씩 파싱해 둔 상태.
+struct Cargo<'a> {
+    /// `Cargo.toml` 경로와 파싱 결과(실패면 `None`).
+    manifests: Vec<(&'a str, Option<toml::Table>)>,
+    /// `Cargo.lock` 경로와 이름 → 레지스트리 버전 목록(실패면 `None`).
+    locks: Vec<(&'a str, Option<CargoVersions>)>,
+    used_locks: HashSet<&'a str>,
+}
+
+/// 패키지 이름 → `Cargo.lock`에 있는 레지스트리 버전들.
+type CargoVersions = HashMap<String, Vec<String>>;
+
 /// 직접 의존성만 추출한다. 출력 순서는 입력 파일 순서를 따르고,
-/// npm 섹션 안에서는 이름순이다.
+/// npm·Cargo 섹션 안에서는 이름순이다.
 pub fn extract<'a>(files: &'a [SourceFile<'a>]) -> Extraction {
     let mut out = Extraction::default();
     let mut npm_state = Npm {
@@ -136,7 +150,25 @@ pub fn extract<'a>(files: &'a [SourceFile<'a>]) -> Extraction {
             .collect(),
         used_locks: HashSet::new(),
     };
+    let mut cargo_state = Cargo {
+        manifests: files
+            .iter()
+            .filter(|f| file_name(f.path) == "Cargo.toml")
+            .map(|f| (f.path, f.content.parse::<toml::Table>().ok()))
+            .collect(),
+        locks: files
+            .iter()
+            .filter(|f| file_name(f.path) == "Cargo.lock")
+            .map(|f| (f.path, cargo_lock(f.content)))
+            .collect(),
+        used_locks: HashSet::new(),
+    };
     for (path, parsed) in &npm_state.locks {
+        if parsed.is_none() {
+            out.skip(path, UnsupportedReason::ParseError, None);
+        }
+    }
+    for (path, parsed) in &cargo_state.locks {
         if parsed.is_none() {
             out.skip(path, UnsupportedReason::ParseError, None);
         }
@@ -145,7 +177,12 @@ pub fn extract<'a>(files: &'a [SourceFile<'a>]) -> Extraction {
         match file_name(f.path) {
             "package.json" => npm(f, &mut npm_state, &mut out),
             "go.mod" => go(f, &mut out),
-            "Cargo.toml" | "pyproject.toml" | "Pipfile" => {
+            "Cargo.toml" => {
+                if let Some(lock) = cargo(f, &cargo_state, &mut out) {
+                    cargo_state.used_locks.insert(lock);
+                }
+            }
+            "pyproject.toml" | "Pipfile" => {
                 out.skip(f.path, UnsupportedReason::ParserNotImplemented, None)
             }
             n if n.starts_with("requirements") && n.ends_with(".txt") => python(f, &mut out),
@@ -167,6 +204,15 @@ pub fn extract<'a>(files: &'a [SourceFile<'a>]) -> Extraction {
     }
     for (path, parsed) in &npm_state.locks {
         if parsed.is_some() && !npm_state.used_locks.contains(path) {
+            out.skip(
+                path,
+                UnsupportedReason::UnrecognizedEntry,
+                Some("lockfile without manifest".to_owned()),
+            );
+        }
+    }
+    for (path, parsed) in &cargo_state.locks {
+        if parsed.is_some() && !cargo_state.used_locks.contains(path) {
             out.skip(
                 path,
                 UnsupportedReason::UnrecognizedEntry,
@@ -492,6 +538,243 @@ fn go_require(path: &str, line: &str, out: &mut Extraction) {
     });
 }
 
+// ---- Cargo ----
+
+/// `Cargo.lock`에서 레지스트리 패키지의 이름 → 버전 목록을 만든다. path·git 패키지와
+/// workspace 멤버(`source` 없음)는 넣지 않는다. 같은 이름이 여러 버전일 수 있다.
+fn cargo_lock(content: &str) -> Option<CargoVersions> {
+    let lock = content.parse::<toml::Table>().ok()?;
+    let mut versions = CargoVersions::new();
+    let Some(packages) = lock.get("package") else {
+        return Some(versions);
+    };
+    for p in packages.as_array()? {
+        let field = |k: &str| p.get(k).and_then(toml::Value::as_str);
+        let registry =
+            field("source").is_some_and(|s| s.starts_with("registry+") || s.starts_with("sparse+"));
+        if let (true, Some(name), Some(version)) = (registry, field("name"), field("version")) {
+            versions
+                .entry(name.to_owned())
+                .or_default()
+                .push(version.to_owned());
+        }
+    }
+    Some(versions)
+}
+
+/// `Cargo.toml` 하나. `[workspace.dependencies]` 자체는 의존성으로 내지 않고 멤버의
+/// `workspace = true` 상속에만 쓴다. `[patch]`·`[replace]`는 적용하지 않고 `directive_not_applied`로 남긴다.
+/// 쓴 `Cargo.lock` 경로를 돌려준다.
+fn cargo<'a>(f: &SourceFile<'a>, st: &Cargo<'a>, out: &mut Extraction) -> Option<&'a str> {
+    let Some(doc) = cargo_manifest(st, f.path) else {
+        out.skip(f.path, UnsupportedReason::ParseError, None);
+        return None;
+    };
+    let dir = dir_of(f.path);
+    let root = cargo_workspace_root(st, dir, doc);
+    let lock_dir = root.as_ref().map_or(dir, |(d, _)| d.as_str());
+    let lock_path = join(lock_dir, "Cargo.lock");
+    let lock = st.locks.iter().find(|(p, _)| *p == lock_path);
+    let used = lock.map(|(p, _)| *p);
+    out.manifests.push(Manifest {
+        path: f.path.to_owned(),
+        ecosystem: Ecosystem::Cargo,
+        lockfile: used.map(str::to_owned),
+    });
+    let versions = lock.and_then(|(_, v)| v.as_ref());
+    let inherited = root
+        .as_ref()
+        .map(|(_, t)| *t)
+        .and_then(|t| t.get("workspace")?.get("dependencies")?.as_table());
+
+    let mut sections = Vec::new();
+    cargo_sections("", doc, &mut sections);
+    if let Some(targets) = doc.get("target").and_then(toml::Value::as_table) {
+        for (cfg, t) in targets {
+            if let Some(t) = t.as_table() {
+                cargo_sections(&format!("target.{cfg}."), t, &mut sections);
+            }
+        }
+    }
+    for (section, deps, scope) in sections {
+        for (key, value) in deps {
+            let entry = if value.get("workspace").and_then(toml::Value::as_bool) == Some(true) {
+                inherited.and_then(|w| w.get(key))
+            } else {
+                Some(value)
+            };
+            let Some((name, declared, source)) = entry.and_then(|v| cargo_spec(key, v)) else {
+                out.skip(
+                    f.path,
+                    UnsupportedReason::UnrecognizedEntry,
+                    Some(format!("{section}.{key}")),
+                );
+                continue;
+            };
+            let resolved = match (source, &declared) {
+                (DependencySource::Registry, d) => {
+                    d.as_deref().and_then(cargo_exact).or_else(|| {
+                        match versions?.get(&name)?.as_slice() {
+                            [only] => Some(only.clone()),
+                            _ => None,
+                        }
+                    })
+                }
+                _ => None,
+            };
+            out.dependencies.push(Dependency {
+                ecosystem: Ecosystem::Cargo,
+                manifest_path: f.path.to_owned(),
+                name,
+                declared,
+                resolved,
+                scope,
+                source,
+            });
+        }
+    }
+    if let Some(patch) = doc.get("patch").and_then(toml::Value::as_table) {
+        for (registry, entries) in patch {
+            for name in entries.as_table().into_iter().flat_map(|t| t.keys()) {
+                out.skip(
+                    f.path,
+                    UnsupportedReason::DirectiveNotApplied,
+                    Some(format!("patch.{registry}.{name}")),
+                );
+            }
+        }
+    }
+    for spec in doc
+        .get("replace")
+        .and_then(toml::Value::as_table)
+        .into_iter()
+        .flat_map(|t| t.keys())
+    {
+        out.skip(
+            f.path,
+            UnsupportedReason::DirectiveNotApplied,
+            Some(format!("replace.{spec}")),
+        );
+    }
+    used
+}
+
+fn cargo_sections<'t>(
+    prefix: &str,
+    t: &'t toml::Table,
+    out: &mut Vec<(String, &'t toml::Table, Scope)>,
+) {
+    for (key, scope) in [
+        ("dependencies", Scope::Runtime),
+        ("dev-dependencies", Scope::Dev),
+        // 빌드 스크립트 전용이라 배포 산출물에 들어가지 않는다 ([제안] dev로 분류).
+        ("build-dependencies", Scope::Dev),
+    ] {
+        if let Some(deps) = t.get(key).and_then(toml::Value::as_table) {
+            out.push((format!("{prefix}{key}"), deps, scope));
+        }
+    }
+}
+
+fn cargo_manifest<'s>(st: &'s Cargo, path: &str) -> Option<&'s toml::Table> {
+    st.manifests
+        .iter()
+        .find(|(p, _)| *p == path)
+        .and_then(|(_, t)| t.as_ref())
+}
+
+/// workspace 루트의 디렉터리와 manifest. 자신에 `[workspace]`가 있으면 자신이고,
+/// `package.workspace`가 있으면 그 경로, 없으면 상위 디렉터리에서 `[workspace]`를 가진
+/// 가장 가까운 `Cargo.toml`이다. 루트의 `members` 목록과 대조하지는 않는다 ([추론]).
+fn cargo_workspace_root<'s>(
+    st: &'s Cargo,
+    dir: &str,
+    doc: &'s toml::Table,
+) -> Option<(String, &'s toml::Table)> {
+    if doc.contains_key("workspace") {
+        return Some((dir.to_owned(), doc));
+    }
+    let declared = doc
+        .get("package")
+        .and_then(|p| p.get("workspace"))
+        .and_then(toml::Value::as_str);
+    if let Some(rel) = declared {
+        let root = normalize(dir, rel)?;
+        let t = cargo_manifest(st, &join(&root, "Cargo.toml"))?;
+        return t.contains_key("workspace").then_some((root, t));
+    }
+    let mut d = dir;
+    while !d.is_empty() {
+        d = dir_of(d);
+        if let Some(t) = cargo_manifest(st, &join(d, "Cargo.toml"))
+            && t.contains_key("workspace")
+        {
+            return Some((d.to_owned(), t));
+        }
+    }
+    None
+}
+
+/// `dir` 기준 상대 경로를 저장소 상대 경로로 바꾼다. 저장소 밖이면 `None`.
+fn normalize(dir: &str, rel: &str) -> Option<String> {
+    let mut parts: Vec<&str> = dir.split('/').filter(|s| !s.is_empty()).collect();
+    for seg in rel.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            s => parts.push(s),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+/// 의존성 값 하나 → (패키지 이름, declared, source). `package`로 바꾼 이름은 실제 패키지
+/// 이름을 낸다. `declared`는 `version` 요구사항이고, 없는 git 의존성은 `@tag|branch|rev`다.
+fn cargo_spec(
+    key: &str,
+    value: &toml::Value,
+) -> Option<(String, Option<String>, DependencySource)> {
+    if let Some(version) = value.as_str() {
+        return Some((
+            key.to_owned(),
+            Some(version.to_owned()),
+            DependencySource::Registry,
+        ));
+    }
+    let t = value.as_table()?;
+    let field = |k: &str| t.get(k).and_then(toml::Value::as_str);
+    let name = field("package").unwrap_or(key).to_owned();
+    let version = field("version").map(str::to_owned);
+    let (declared, source) = if t.contains_key("git") {
+        let git_ref = ["tag", "branch", "rev"]
+            .iter()
+            .find_map(|k| field(k))
+            .map(|r| format!("@{r}"));
+        (version.or(git_ref), DependencySource::Git)
+    } else if t.contains_key("path") {
+        (version, DependencySource::Path)
+    } else if version.is_some() {
+        (version, DependencySource::Registry)
+    } else {
+        return None;
+    };
+    Some((name, declared, source))
+}
+
+/// `=1.2.3`처럼 세 자리가 모두 있는 `=` 요구사항만 정확한 버전이다. `=1.2`는 범위다.
+fn cargo_exact(declared: &str) -> Option<String> {
+    let v = declared.trim().strip_prefix('=')?.trim();
+    let core = v.split(['-', '+']).next().unwrap_or(v);
+    let parts: Vec<&str> = core.split('.').collect();
+    (parts.len() == 3
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())))
+    .then(|| v.to_owned())
+}
+
 // ---- Python requirements ----
 
 /// `requirements*.txt`. `-r`·`-c` 참조는 따라가지 않고 `unsupported`로 남긴다.
@@ -727,7 +1010,6 @@ mod tests {
         assert_eq!(got, want, "case {case}");
     }
 
-    // cargo-workspace 사례는 Cargo 파서 후속 PR에서 연결한다.
     #[test]
     fn fixture_cases_match_expected() {
         check(
@@ -765,6 +1047,14 @@ mod tests {
             &[fx!("python-requirements", "requirements.txt")],
             expected!("python-requirements"),
         );
+        check(
+            "cargo-workspace",
+            &[
+                fx!("cargo-workspace", "Cargo.toml"),
+                fx!("cargo-workspace", "Cargo.lock"),
+            ],
+            expected!("cargo-workspace"),
+        );
     }
 
     fn file<'a>(path: &'a str, content: &'a str) -> SourceFile<'a> {
@@ -781,7 +1071,6 @@ mod tests {
     #[test]
     fn unimplemented_ecosystems_are_reported_not_dropped() {
         let files = [
-            file("Cargo.toml", "[package]\n"),
             file("pyproject.toml", "[project]\n"),
             file("web/pnpm-lock.yaml", "lockfileVersion: '9.0'\n"),
         ];
@@ -790,7 +1079,6 @@ mod tests {
         assert_eq!(
             reasons(&out),
             [
-                ("Cargo.toml", UnsupportedReason::ParserNotImplemented, None),
                 (
                     "pyproject.toml",
                     UnsupportedReason::ParserNotImplemented,
@@ -1137,6 +1425,165 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    const CARGO_ROOT: &str = r#"
+[workspace]
+members = ["crates/app"]
+
+[workspace.dependencies]
+serde = "1.0"
+
+[patch.crates-io]
+serde = { path = "vendor/serde" }
+"#;
+
+    const CARGO_APP: &str = r#"
+[package]
+name = "app"
+version = "0.1.0"
+
+[dependencies]
+serde = { workspace = true, features = ["derive"] }
+missing = { workspace = true }
+rx = { package = "regex", version = "1.10" }
+tool = { git = "https://example.com/tool.git", tag = "v2" }
+
+[target.'cfg(windows)'.build-dependencies]
+cc = "=1.2.3"
+"#;
+
+    const CARGO_LOCK: &str = r#"
+version = 4
+
+[[package]]
+name = "app"
+version = "0.1.0"
+
+[[package]]
+name = "serde"
+version = "1.0.229"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+
+[[package]]
+name = "regex"
+version = "1.10.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+
+[[package]]
+name = "regex"
+version = "1.11.1"
+source = "sparse+https://index.crates.io/"
+
+[[package]]
+name = "tool"
+version = "2.0.0"
+source = "git+https://example.com/tool.git?tag=v2#abc123"
+"#;
+
+    #[test]
+    fn a_cargo_workspace_member_inherits_and_uses_the_root_lock() {
+        let files = [
+            file("Cargo.toml", CARGO_ROOT),
+            file("crates/app/Cargo.toml", CARGO_APP),
+            file("Cargo.lock", CARGO_LOCK),
+        ];
+        let out = extract(&files);
+        let locks: Vec<_> = out
+            .manifests
+            .iter()
+            .map(|m| (m.path.as_str(), m.lockfile.as_deref()))
+            .collect();
+        assert_eq!(
+            locks,
+            [
+                ("Cargo.toml", Some("Cargo.lock")),
+                ("crates/app/Cargo.toml", Some("Cargo.lock")),
+            ]
+        );
+        assert_eq!(
+            deps(&out),
+            [
+                // 이름은 `package`의 실제 이름, 잠긴 버전이 둘이면 고르지 않는다.
+                ("regex", Some("1.10"), None, DependencySource::Registry),
+                (
+                    "serde",
+                    Some("1.0"),
+                    Some("1.0.229"),
+                    DependencySource::Registry
+                ),
+                ("tool", Some("@v2"), None, DependencySource::Git),
+                (
+                    "cc",
+                    Some("=1.2.3"),
+                    Some("1.2.3"),
+                    DependencySource::Registry
+                ),
+            ]
+        );
+        assert!(
+            out.dependencies
+                .iter()
+                .all(|d| d.ecosystem == Ecosystem::Cargo)
+        );
+        assert_eq!(out.dependencies[3].scope, Scope::Dev);
+        assert_eq!(
+            reasons(&out),
+            [
+                (
+                    "Cargo.toml",
+                    UnsupportedReason::DirectiveNotApplied,
+                    Some("patch.crates-io.serde")
+                ),
+                (
+                    "crates/app/Cargo.toml",
+                    UnsupportedReason::UnrecognizedEntry,
+                    Some("dependencies.missing")
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn cargo_lock_without_manifest_and_parse_errors_are_reported() {
+        let files = [
+            file("a/Cargo.toml", "[dependencies]\nx = \"=1.2\"\n"),
+            file("b/Cargo.lock", "version = 4\n"),
+            file("c/Cargo.toml", "[dependencies\n"),
+            file("d/Cargo.lock", "not toml ["),
+        ];
+        let out = extract(&files);
+        assert_eq!(out.manifests.len(), 1);
+        assert_eq!(out.manifests[0].lockfile, None);
+        // `=1.2`는 범위라 lockfile 없이는 resolved가 없다.
+        assert_eq!(
+            deps(&out),
+            [("x", Some("=1.2"), None, DependencySource::Registry)]
+        );
+        assert_eq!(
+            reasons(&out),
+            [
+                ("d/Cargo.lock", UnsupportedReason::ParseError, None),
+                ("c/Cargo.toml", UnsupportedReason::ParseError, None),
+                (
+                    "b/Cargo.lock",
+                    UnsupportedReason::UnrecognizedEntry,
+                    Some("lockfile without manifest")
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn cargo_exact_needs_a_full_version_after_equals() {
+        assert_eq!(cargo_exact("= 1.2.3").as_deref(), Some("1.2.3"));
+        assert_eq!(
+            cargo_exact("=1.2.3-beta.1").as_deref(),
+            Some("1.2.3-beta.1")
+        );
+        for range in ["1.2.3", ">=1.2.3", "=1.2", "=1.2.*", "=1.2.3, <2"] {
+            assert_eq!(cargo_exact(range), None, "{range}");
+        }
     }
 
     #[test]

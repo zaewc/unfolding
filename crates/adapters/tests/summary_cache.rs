@@ -1,4 +1,5 @@
-//! 합성 파일과 mock 모델로 재분석 적중률을 실제 Postgres에서 잰다(#42).
+//! 합성 파일과 mock 모델로 Postgres 캐시의 적중·project 격리·키 폐기 동작을 확인한다(#42).
+//! 실제 저장소 이력의 적중률은 golden_summary_cache.rs가 잰다.
 
 use std::time::Duration;
 

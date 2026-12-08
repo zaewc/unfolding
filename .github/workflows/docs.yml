@@ -16,3 +16,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Check links, skills, and secrets
         run: python3 scripts/check_docs.py
+      - name: Check golden set evaluator and cassette replay offline
+        run: |
+          python3 scripts/eval_golden.py --self-test
+          python3 scripts/replay_ai.py --self-test
+          python3 scripts/replay_ai.py

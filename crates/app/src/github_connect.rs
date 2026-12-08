@@ -90,7 +90,8 @@ async fn install(
         .ok_or_else(|| ApiError::new(ErrorKind::Unauthorized, id.clone()))?;
     let token = connection_states::issue(&state.pool, active, Purpose::Install)
         .await
-        .map_err(|_| internal())?;
+        .map_err(|_| internal())?
+        .ok_or_else(|| ApiError::new(ErrorKind::Unauthorized, id.clone()))?;
     let url = format!(
         "https://github.com/apps/{}/installations/new?state={token}",
         state.app_slug
@@ -146,7 +147,8 @@ async fn next_step(
             let token =
                 connection_states::issue(&state.pool, active, Purpose::Reauthorize(installation))
                     .await
-                    .map_err(|_| unavailable("reauthorize"))?;
+                    .map_err(|_| unavailable("reauthorize"))?
+                    .ok_or("invalid")?;
             Ok(github_oauth::authorize_url(
                 &state.reauthorize,
                 &state.endpoints,

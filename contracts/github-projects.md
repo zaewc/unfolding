@@ -184,7 +184,7 @@ DB 오류 `Store`는 내부 오류로 처리한다. 현재 endpoint·ApiError �
 
 **[확인]** 연결 state는 32바이트 난수(base64url 43자)이고 SHA-256만 저장한다. 목적(install/reauthorize)·서비스 사용자·세션에
 묶이며 DB 시계로 10분 뒤 만료된다. 같은 사용자·같은 세션·같은 목적의 미사용·미만료 state만 한 번 소비한다.
-틀린 값·다른 세션·다른 사용자·만료·재사용은 행을 바꾸지 않고 거부한다. state는 CSRF·상관관계 용도이며 권한이 아니다.
+틀린 값·다른 세션·다른 사용자·만료·재사용은 행을 바꾸지 않고 거부한다. 세션이 폐기됐거나 절대 만료를 넘었거나 사용자 삭제가 시작되면 발급(install은 401, reauthorize 단계는 `invalid`)과 소비 모두 거부한다. 유휴 만료는 호출 직전 `sessions::validate`가 확인한다. 만료·소비된 행은 `connection_states::purge_dead`로 지운다. **[미결정]** 이 정리 함수를 주기 실행에 연결하는 일은 후속이다(`sessions::purge_dead`도 현재 호출하는 곳이 없다). state는 CSRF·상관관계 용도이며 권한이 아니다.
 웹(#313)이 서버 액션에서 install을 호출하므로 브라우저 쿠키가 아닌 서버 저장 state를 쓴다.
 
 **[확인]** `POST /integrations/github/install`: `Origin`이 웹 origin과 다르거나 없으면 forbidden/403,

@@ -4,10 +4,10 @@
 //! 입력은 #35 inventory를 통과한 파일이며 내용은 데이터로만 다룬다.
 //! 계약과 기대값은 `tests/fixtures/analysis/manifest/`에 있다.
 //!
-//! 지원: npm(`package.json`, `package-lock.json` v1–v3), Python(`requirements*.txt`), Go(`go.mod`).
-//! Cargo·pyproject·Pipfile manifest와 pnpm·yarn lockfile은 `unsupported`로 남긴다.
+//! 지원: npm(`package.json`, `package-lock.json` v1–v3, `yarn.lock` v1의 version), Python(`requirements*.txt`), Go(`go.mod`).
+//! Cargo·pyproject·Pipfile manifest와 pnpm lockfile, v1이 아닌 `yarn.lock`은 `unsupported`로 남긴다.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 use serde_json::Value;
@@ -108,6 +108,8 @@ struct Npm<'a> {
     names: Vec<String>,
     /// `package-lock.json` 경로와 파싱 결과(실패면 `None`).
     locks: Vec<(&'a str, Option<Value>)>,
+    /// v1 형식으로 읽은 `yarn.lock`: (경로, `name@range` → version). v1이 아니면 없다.
+    yarn: Vec<(&'a str, HashMap<String, String>)>,
     used_locks: HashSet<&'a str>,
 }
 
@@ -127,6 +129,11 @@ pub fn extract<'a>(files: &'a [SourceFile<'a>]) -> Extraction {
             .filter(|f| file_name(f.path) == "package-lock.json")
             .map(|f| (f.path, json(f.content)))
             .collect(),
+        yarn: files
+            .iter()
+            .filter(|f| file_name(f.path) == "yarn.lock")
+            .filter_map(|f| yarn_v1(f.content).map(|y| (f.path, y)))
+            .collect(),
         used_locks: HashSet::new(),
     };
     for (path, parsed) in &npm_state.locks {
@@ -142,10 +149,20 @@ pub fn extract<'a>(files: &'a [SourceFile<'a>]) -> Extraction {
                 out.skip(f.path, UnsupportedReason::ParserNotImplemented, None)
             }
             n if n.starts_with("requirements") && n.ends_with(".txt") => python(f, &mut out),
-            "pnpm-lock.yaml" | "yarn.lock" => {
+            "pnpm-lock.yaml" => out.skip(f.path, UnsupportedReason::LockfileNotSupported, None),
+            "yarn.lock" if !npm_state.yarn.iter().any(|(p, _)| *p == f.path) => {
                 out.skip(f.path, UnsupportedReason::LockfileNotSupported, None)
             }
             _ => {}
+        }
+    }
+    for (path, _) in &npm_state.yarn {
+        if !npm_state.used_locks.contains(path) {
+            out.skip(
+                path,
+                UnsupportedReason::UnrecognizedEntry,
+                Some("lockfile without manifest".to_owned()),
+            );
         }
     }
     for (path, parsed) in &npm_state.locks {
@@ -205,10 +222,20 @@ fn npm<'a>(f: &SourceFile<'a>, st: &mut Npm<'a>, out: &mut Extraction) {
         })
         .unwrap_or("");
     let lock_json = lock.and_then(|i| st.locks[i].1.as_ref());
+    // package-lock.json이 우선이고, 없을 때만 yarn.lock(v1)의 값을 쓴다. 가려진 yarn.lock도
+    // manifest가 있는 lockfile이므로 "manifest 없는 lockfile"로 보고하지 않는다.
+    let paths: Vec<&str> = st.yarn.iter().map(|(p, _)| *p).collect();
+    let found = find_lock(st.files, &paths, dir, "yarn.lock").map(|i| &st.yarn[i]);
+    if let Some((path, _)) = found {
+        st.used_locks.insert(*path);
+    }
+    let yarn = if lock.is_some() { None } else { found };
     out.manifests.push(Manifest {
         path: f.path.to_owned(),
         ecosystem: Ecosystem::Npm,
-        lockfile: lock.map(|i| st.locks[i].0.to_owned()),
+        lockfile: lock
+            .map(|i| st.locks[i].0.to_owned())
+            .or_else(|| yarn.map(|(p, _)| (*p).to_owned())),
     });
     let own = pkg.get("name").and_then(Value::as_str);
     let sections = [
@@ -233,8 +260,11 @@ fn npm<'a>(f: &SourceFile<'a>, st: &mut Npm<'a>, out: &mut Extraction) {
                 );
                 continue;
             };
-            let resolved = match (lock_json, source) {
-                (Some(l), DependencySource::Registry) => npm_locked(l, member, name),
+            let resolved = match (lock_json, yarn, source) {
+                (Some(l), _, DependencySource::Registry) => npm_locked(l, member, name),
+                (None, Some((_, versions)), DependencySource::Registry) => {
+                    versions.get(&format!("{name}@{spec}")).cloned()
+                }
                 _ => None,
             };
             out.dependencies.push(Dependency {
@@ -253,9 +283,16 @@ fn npm<'a>(f: &SourceFile<'a>, st: &mut Npm<'a>, out: &mut Extraction) {
 /// 같은 디렉터리의 `package-lock.json`, 없으면 `workspaces`를 선언한 상위
 /// 디렉터리의 lockfile. 관계없는 상위 프로젝트의 lockfile은 쓰지 않는다.
 fn find_npm_lock(st: &Npm, dir: &str) -> Option<usize> {
+    let paths: Vec<&str> = st.locks.iter().map(|(p, _)| *p).collect();
+    find_lock(st.files, &paths, dir, "package-lock.json")
+}
+
+/// `paths` 안에서 `dir`의 `name` lockfile, 없으면 `workspaces`를 선언한 상위 디렉터리의
+/// lockfile의 위치를 돌려준다.
+fn find_lock(files: &[SourceFile], paths: &[&str], dir: &str, name: &str) -> Option<usize> {
     let lock_at = |d: &str| {
-        let want = join(d, "package-lock.json");
-        st.locks.iter().position(|(p, _)| *p == want)
+        let want = join(d, name);
+        paths.iter().position(|p| *p == want)
     };
     if let Some(i) = lock_at(dir) {
         return Some(i);
@@ -264,8 +301,7 @@ fn find_npm_lock(st: &Npm, dir: &str) -> Option<usize> {
     while !d.is_empty() {
         d = dir_of(d);
         let root = join(d, "package.json");
-        let declares_workspaces = st
-            .files
+        let declares_workspaces = files
             .iter()
             .find(|f| f.path == root)
             .and_then(|f| json(f.content))
@@ -315,6 +351,46 @@ fn github_shorthand(spec: &str) -> bool {
         && repo
             .split_once('/')
             .is_some_and(|(o, r)| valid(o) && valid(r))
+}
+
+/// Yarn 1 lockfile에서 `name@range` → version 표를 만든다. 헤더 `# yarn lockfile v1`이 없으면
+/// (Berry 등) `None`이다. 항목은 따옴표 없는 키 줄(`pkg@^1.0.0, pkg@^1.2.0:`) 아래 두 칸
+/// 들여쓴 `version "x"` 줄이다. 키의 큰따옴표는 벗기고(스코프 패키지, [추론]) 더 깊은
+/// 들여쓰기 줄(`dependencies` 등)은 읽지 않는다.
+fn yarn_v1(content: &str) -> Option<HashMap<String, String>> {
+    let header = content
+        .lines()
+        .take_while(|l| l.starts_with('#') || l.trim().is_empty())
+        .any(|l| l.trim() == "# yarn lockfile v1");
+    if !header {
+        return None;
+    }
+    let mut versions = HashMap::new();
+    let mut keys: Vec<String> = Vec::new();
+    for line in content.lines().filter(|l| !l.starts_with('#')) {
+        if line.trim().is_empty() {
+            keys.clear();
+        } else if !line.starts_with(' ') {
+            keys = line
+                .trim_end()
+                .strip_suffix(':')
+                .map(|k| {
+                    k.split(',')
+                        .map(|s| s.trim().trim_matches('"').to_owned())
+                        .filter(|s| !s.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default();
+        } else if let Some(v) = line.strip_prefix("  version ") {
+            let version = v.trim().trim_matches('"');
+            if !version.is_empty() && !v.starts_with(' ') {
+                for k in &keys {
+                    versions.insert(k.clone(), version.to_owned());
+                }
+            }
+        }
+    }
+    Some(versions)
 }
 
 fn npm_locked(lock: &Value, member: &str, name: &str) -> Option<String> {
@@ -672,6 +748,14 @@ mod tests {
             expected!("npm-workspace"),
         );
         check(
+            "yarn-lock-v1",
+            &[
+                fx!("yarn-lock-v1", "package.json"),
+                fx!("yarn-lock-v1", "yarn.lock"),
+            ],
+            expected!("yarn-lock-v1"),
+        );
+        check(
             "go-module",
             &[fx!("go-module", "go.mod")],
             expected!("go-module"),
@@ -718,6 +802,93 @@ mod tests {
                     None
                 ),
             ]
+        );
+    }
+
+    const YARN_V1: &str = "# yarn lockfile v1\n\n\nleft-pad@^1.3.0:\n  version \"1.3.0\"\n";
+
+    #[test]
+    fn yarn_v1_resolves_by_declared_range_and_only_when_the_key_matches() {
+        let files = [
+            file(
+                "package.json",
+                r#"{"dependencies":{"left-pad":"^1.3.0","other":"^2.0.0"}}"#,
+            ),
+            file("yarn.lock", YARN_V1),
+        ];
+        let out = extract(&files);
+        assert_eq!(out.manifests[0].lockfile.as_deref(), Some("yarn.lock"));
+        let resolved: Vec<_> = out
+            .dependencies
+            .iter()
+            .map(|d| (d.name.as_str(), d.resolved.as_deref()))
+            .collect();
+        assert_eq!(resolved, [("left-pad", Some("1.3.0")), ("other", None)]);
+        assert!(out.unsupported.is_empty());
+    }
+
+    #[test]
+    fn a_workspace_member_uses_the_root_yarn_lock() {
+        let files = [
+            file("package.json", r#"{"workspaces":["web"]}"#),
+            file(
+                "web/package.json",
+                r#"{"name":"web","dependencies":{"left-pad":"^1.3.0"}}"#,
+            ),
+            file("yarn.lock", YARN_V1),
+        ];
+        let out = extract(&files);
+        assert_eq!(out.manifests[1].lockfile.as_deref(), Some("yarn.lock"));
+        assert_eq!(out.dependencies[0].resolved.as_deref(), Some("1.3.0"));
+        assert!(out.unsupported.is_empty());
+    }
+
+    #[test]
+    fn package_lock_wins_over_yarn_lock() {
+        let files = [
+            file("package.json", r#"{"dependencies":{"left-pad":"^1.3.0"}}"#),
+            file(
+                "package-lock.json",
+                r#"{"lockfileVersion":3,"packages":{"node_modules/left-pad":{"version":"1.9.9"}}}"#,
+            ),
+            file("yarn.lock", YARN_V1),
+        ];
+        let out = extract(&files);
+        assert_eq!(
+            out.manifests[0].lockfile.as_deref(),
+            Some("package-lock.json")
+        );
+        assert_eq!(out.dependencies[0].resolved.as_deref(), Some("1.9.9"));
+        // The shadowed yarn.lock belongs to a manifest, so it is not "without manifest".
+        assert!(out.unsupported.is_empty());
+    }
+
+    #[test]
+    fn a_yarn_lock_that_is_not_v1_stays_unsupported_and_resolves_nothing() {
+        let berry = "__metadata:\n  version: 8\n\n\"left-pad@npm:^1.3.0\":\n  version: 1.3.0\n";
+        let files = [
+            file("package.json", r#"{"dependencies":{"left-pad":"^1.3.0"}}"#),
+            file("yarn.lock", berry),
+        ];
+        let out = extract(&files);
+        assert_eq!(out.manifests[0].lockfile, None);
+        assert_eq!(out.dependencies[0].resolved, None);
+        assert_eq!(
+            reasons(&out),
+            [("yarn.lock", UnsupportedReason::LockfileNotSupported, None)]
+        );
+    }
+
+    #[test]
+    fn a_yarn_v1_lock_without_a_manifest_is_reported() {
+        let out = extract(&[file("yarn.lock", YARN_V1)]);
+        assert_eq!(
+            reasons(&out),
+            [(
+                "yarn.lock",
+                UnsupportedReason::UnrecognizedEntry,
+                Some("lockfile without manifest")
+            )]
         );
     }
 

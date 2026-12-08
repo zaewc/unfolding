@@ -19,3 +19,18 @@ jobs:
           persist-credentials: false
       - name: Test Claude Code guard hooks
         run: .claude/hooks/test-guards.sh
+
+  ai-replay:
+    name: ai-replay
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # 카세트만 재생한다. 프롬프트·입력이 바뀌면 re-record needed로 실패한다.
+      # self-test도 키 불일치에서 assert로 멈추므로 replay를 먼저 돌려 메시지를 드러낸다.
+      - name: Replay AI cassettes
+        run: python3 scripts/replay_ai.py
+      - name: Check replay invariants
+        run: python3 scripts/replay_ai.py --self-test

@@ -17,6 +17,8 @@ pub struct Config {
     /// Opens consent for external AI transfer (C3/C4). Default off; stays off
     /// until the written provider source (#99) and legal review are recorded.
     pub external_ai_transfer_enabled: bool,
+    /// Separate switch for C4 (#369). Default off; the flag above never opens it.
+    pub external_image_transfer_enabled: bool,
     /// Document upload intake (#257). Off by default and also off while
     /// `document_max_bytes` is unset: there is deliberately no default cap.
     pub document_upload_enabled: bool,
@@ -142,6 +144,21 @@ impl Config {
                 _ => {
                     return Err(
                         "UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED must be true or false".into(),
+                    );
+                }
+            },
+            external_image_transfer_enabled: match value(
+                &lookup,
+                "UNFOLDING_EXTERNAL_IMAGE_TRANSFER_ENABLED",
+                "false",
+            )?
+            .as_str()
+            {
+                "true" => true,
+                "false" => false,
+                _ => {
+                    return Err(
+                        "UNFOLDING_EXTERNAL_IMAGE_TRANSFER_ENABLED must be true or false".into(),
                     );
                 }
             },
@@ -380,6 +397,24 @@ mod tests {
             let pairs = [("UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED", bad)];
             assert!(Config::from_lookup(env(&pairs)).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn external_image_transfer_is_independent_and_off_by_default() {
+        let on = [("UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED", "true")];
+        assert!(
+            !Config::from_lookup(env(&on))
+                .unwrap()
+                .external_image_transfer_enabled
+        );
+        let img = [("UNFOLDING_EXTERNAL_IMAGE_TRANSFER_ENABLED", "true")];
+        assert!(
+            Config::from_lookup(env(&img))
+                .unwrap()
+                .external_image_transfer_enabled
+        );
+        let bad = [("UNFOLDING_EXTERNAL_IMAGE_TRANSFER_ENABLED", "yes")];
+        assert!(Config::from_lookup(env(&bad)).is_err());
     }
 
     #[test]

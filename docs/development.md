@@ -235,7 +235,7 @@ ID·시크릿 쌍 검증은 단위 테스트가 확인하고, 데이터베이스
 | `POST /consents/{item}/grant` | 본문 `{scope, notice_version}`. 선행 항목이 없으면 400. `ai_text`·`ai_image`는 아래 플래그가 꺼져 있으면 403. `storage`는 `third_party_attested: true`와 `age_14_plus_confirmed: true`도 필요하고 하나라도 없거나 거짓이면 400 `attestation_required`(#304; 알 수 없는 필드는 거절, 생년월일·나이는 받지 않음) |
 | `POST /consents/{item}/withdraw` | 즉시 철회(뒤따르는 항목도 함께), generation 증가 |
 
-`UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED`(`true`/`false`, 기본 `false`)가 꺼져 있으면 기록이 있어도 C3·C4는 항상 사용 불가다. **[확인]** 2026-12-07 #99 소유자 조건부 승인(마스킹된 발췌만, 문서 개인정보 제외)이 기록됐다. 같은 날 소유자가 답변 출처·처리 지역/백업·법률 검토를 확인하고 #99를 닫았다([#99 종료 코멘트](https://github.com/zaewc/unfolding/issues/99#issuecomment-7479514602); 세부는 저장소에 기록되지 않았다). 승인 범위는 그대로이고 공급자 사본은 삭제를 약속하지 않는다. 기본값은 `false`이며 환경별로 소유자가 켠다. 플래그를 켜도 문서 개인정보·이미지(C4)는 승인 범위 밖이라 사용하지 않는다. **[미결정]** C4를 플래그와 독립적으로 코드에서 막는지는 이 문서 범위에서 확인하지 않았고 후속 이슈로 다룬다.
+`UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED`(`true`/`false`, 기본 `false`)가 꺼져 있으면 기록이 있어도 C3·C4는 항상 사용 불가다. **[확인]** 2026-12-07 #99 소유자 조건부 승인(마스킹된 발췌만, 문서 개인정보 제외)이 기록됐다. 같은 날 소유자가 답변 출처·처리 지역/백업·법률 검토를 확인하고 #99를 닫았다([#99 종료 코멘트](https://github.com/zaewc/unfolding/issues/99#issuecomment-7479514602); 세부는 저장소에 기록되지 않았다). 승인 범위는 그대로이고 공급자 사본은 삭제를 약속하지 않는다. 기본값은 `false`이며 환경별로 소유자가 켠다. 플래그를 켜도 문서 개인정보·이미지(C4)는 승인 범위 밖이라 사용하지 않는다. **[확인]** 2026-12-08 #369: C4는 별도 스위치 `UNFOLDING_EXTERNAL_IMAGE_TRANSFER_ENABLED`(기본 `false`)가 켜지고 위 플래그도 켜져 있을 때만 부여·사용할 수 있다(출처: `crates/domain/src/consent.rs` `Gate::allows`, `crates/app/src/consent.rs` 부여 403, 각 테스트). **[제안]** 이 스위치는 이미지 전송 승인이 기록되기 전에는 켜지 않는다.
 
 쿠키는 HttpOnly·SameSite=Lax이고 웹 origin이 https이면 Secure가 붙는다(콜백은 github.com에서 오는 최상위 GET이라 Lax로 충분하다).
 `state` 쿠키는 성공·state 불일치·GitHub 거절·잘못된 쿼리(중복 파라미터 포함)를 가리지 않고 콜백이 한 번 처리되면 만료시킨다. 응답은 `no-store`다.

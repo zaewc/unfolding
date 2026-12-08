@@ -46,11 +46,6 @@ impl ConsentItem {
         }
     }
 
-    /// C3 and C4 send data to a third party and stay closed behind [`Gate`].
-    pub fn is_external_ai(self) -> bool {
-        matches!(self, Self::AiText | Self::AiImage)
-    }
-
     /// This item and every later one, which all depend on it.
     pub fn with_dependents(self) -> &'static [Self] {
         &Self::ALL[self.index()..]
@@ -139,6 +134,9 @@ impl Snapshot {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Gate {
     pub external_ai_enabled: bool,
+    /// Separate approval for C4 (#369). The #99 approval covers masked code excerpts
+    /// only, so this stays off even when `external_ai_enabled` is on.
+    pub external_image_enabled: bool,
 }
 
 impl Gate {
@@ -146,7 +144,7 @@ impl Gate {
     /// currently granted, and C3/C4 additionally need the gate flag. Records never
     /// open a closed gate.
     pub fn can_use(&self, snapshot: &Snapshot, item: ConsentItem) -> bool {
-        if item.is_external_ai() && !self.external_ai_enabled {
+        if !self.allows(item) {
             return false;
         }
         let mut current = Some(item);
@@ -157,6 +155,15 @@ impl Gate {
             current = i.prerequisite();
         }
         true
+    }
+
+    /// Whether the switches open `item` at all, before any record is looked at.
+    pub fn allows(&self, item: ConsentItem) -> bool {
+        match item {
+            ConsentItem::AiText => self.external_ai_enabled,
+            ConsentItem::AiImage => self.external_ai_enabled && self.external_image_enabled,
+            ConsentItem::Storage | ConsentItem::Analysis => true,
+        }
     }
 
     /// Whether a document may be stored now: storage is usable and its current
@@ -272,6 +279,7 @@ mod tests {
 
     const OPEN: Gate = Gate {
         external_ai_enabled: true,
+        external_image_enabled: true,
     };
 
     #[test]
@@ -343,5 +351,25 @@ mod tests {
         assert!(!valid_scope(""));
         assert!(!valid_scope("has space"));
         assert!(!valid_scope(&"a".repeat(129)));
+    }
+
+    #[test]
+    fn the_image_item_needs_its_own_switch() {
+        let all = granted(&ConsentItem::ALL);
+        let text_only = Gate {
+            external_ai_enabled: true,
+            external_image_enabled: false,
+        };
+        assert!(text_only.can_use(&all, AiText));
+        assert!(!text_only.can_use(&all, AiImage));
+        assert!(!text_only.allows(AiImage));
+        let image_only = Gate {
+            external_ai_enabled: false,
+            external_image_enabled: true,
+        };
+        assert!(!image_only.can_use(&all, AiText));
+        assert!(!image_only.can_use(&all, AiImage));
+        assert!(OPEN.can_use(&all, AiImage));
+        assert!(!Gate::default().allows(AiImage));
     }
 }

@@ -1,4 +1,5 @@
 import type { LessonStateKind } from "@/widgets/lesson-state";
+import type { PracticeView, QuestionResult } from "./question";
 
 // [제안] View shape pending the HTTP contract. Mirrors crates/domain/src/learning:
 // lesson.rs (Step, Section, Lesson, LessonDraft.snapshot_sha/version) and mastery.rs (Stage,
@@ -13,6 +14,8 @@ export interface LessonView {
   readonly minutes: number;
   readonly sections: readonly { readonly step: LessonStep; readonly body: string; readonly references: readonly string[] }[];
   readonly progress: { readonly stage: ProgressStage; readonly needsReverification: boolean };
+  // Guessed: #55 questions shown in the Practice step and their server results by question id.
+  readonly practice?: PracticeView & { readonly results?: Readonly<Record<string, QuestionResult>> };
 }
 
 export type LessonResult =

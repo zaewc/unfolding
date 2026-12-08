@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Stepper } from "@/widgets/lesson-stepper";
 import { returnLabel } from "@/widgets/lesson-state";
+import { PracticeQuestion } from "./PracticeQuestion";
 import type { CodeReference, LessonStep, LessonView, ProgressStage } from "../model/lesson";
 
 const STEP_LABEL: Record<LessonStep, string> = { discover: "발견", understand: "이해", practice: "연습", apply: "적용", review: "복습" };
@@ -56,6 +57,11 @@ export function LessonContent({ lesson, steps, back }: {
             <>
               <div className="max-w-prose whitespace-pre-line [overflow-wrap:anywhere]">{body}</div>
               <Evidence references={references} sha={lesson.snapshotSha} />
+              {step === "practice"
+                ? lesson.practice?.questions.map((question, index) => (
+                  <PracticeQuestion key={question.id} question={question} number={index + 1} result={lesson.practice?.results?.[question.id]} />
+                ))
+                : null}
             </>
           ),
         }))}

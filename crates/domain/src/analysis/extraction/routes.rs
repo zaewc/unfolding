@@ -910,7 +910,7 @@ mod tests {
             path: ["crate", "custom", "get"].map(String::from).to_vec(),
             public: false,
         };
-        let only_glob = file("src/a.rs", Language::Rust, &[glob.clone()], &[]);
+        let only_glob = file("src/a.rs", Language::Rust, std::slice::from_ref(&glob), &[]);
         assert!(routing_function(&only_glob, "get", &routing));
         for imports in [[glob.clone(), custom.clone()], [custom, glob]] {
             let f = file("src/a.rs", Language::Rust, &imports, &[]);

@@ -126,8 +126,12 @@ async fn fixture(pool: &PgPool, access: [&[i64]; 2]) -> [(String, Uuid); 2] {
         };
         let id = record_integration(pool, &link).await.unwrap();
         let live = SystemTime::now() + Duration::from_secs(60);
+        let authorizing = sessions::issue(pool, user_id, Policy::default())
+            .await
+            .unwrap()
+            .session_id;
         assert!(
-            verify_integration(pool, user_id, id, live, ids)
+            verify_integration(pool, authorizing, user_id, id, live, ids)
                 .await
                 .unwrap()
         );
@@ -446,9 +450,14 @@ async fn an_existing_project_of_another_integration_or_state_is_not_found_not_re
     )
     .await
     .unwrap();
+    let authorizing = sessions::issue(&pool, owner, Policy::default())
+        .await
+        .unwrap()
+        .session_id;
     assert!(
         verify_integration(
             &pool,
+            authorizing,
             owner,
             other,
             SystemTime::now() + Duration::from_secs(60),

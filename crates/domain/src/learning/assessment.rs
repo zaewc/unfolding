@@ -103,7 +103,7 @@ pub enum AnswerError {
     KindMismatch,
     /// 고르지 않았거나 덜 채웠다.
     Incomplete,
-    /// 없는 ID, 중복 선택, 단일 선택 문항의 복수 선택, 개수 초과.
+    /// 없는 ID, 중복 선택, 단일 선택 문항의 복수 선택, 개수·길이 초과.
     Invalid,
 }
 

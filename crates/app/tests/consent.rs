@@ -12,12 +12,21 @@ use unfolding_app::http::router_with;
 const WEB: &str = "http://127.0.0.1:3000";
 
 fn app(pool: &PgPool, external_ai_enabled: bool) -> axum::Router {
+    app_with(pool, external_ai_enabled, true)
+}
+
+fn app_with(
+    pool: &PgPool,
+    external_ai_enabled: bool,
+    external_image_enabled: bool,
+) -> axum::Router {
     router_with(routes(ConsentState {
         pool: pool.clone(),
         policy: Policy::default(),
         web_origin: WEB.into(),
         gate: Gate {
             external_ai_enabled,
+            external_image_enabled,
         },
     }))
 }
@@ -393,4 +402,54 @@ async fn old_storage_rows_show_no_attestation_and_attestations_are_per_user(pool
     .await;
     let (_, view) = call(&app, "GET", "/consents", Some(&a), None, None).await;
     assert_eq!(item(&view, "storage")["third_party_attested"], false);
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn image_grants_need_their_own_switch(pool: PgPool) {
+    let cookie = signed_in(&pool).await;
+    let text_only = app_with(&pool, true, false);
+    for name in ["storage", "analysis", "ai_text"] {
+        let uri = format!("/consents/{name}/grant");
+        let (status, _) = call(
+            &text_only,
+            "POST",
+            &uri,
+            Some(&cookie),
+            Some(WEB),
+            Some(grant_body()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{name}");
+    }
+    let (status, _) = call(
+        &text_only,
+        "POST",
+        "/consents/ai_image/grant",
+        Some(&cookie),
+        Some(WEB),
+        Some(grant_body()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (_, view) = call(&text_only, "GET", "/consents", Some(&cookie), None, None).await;
+    assert_eq!(item(&view, "ai_text")["usable"], true);
+    assert_eq!(item(&view, "ai_image")["granted"], false);
+    // With both switches on the image item can be granted and used.
+    let both = app_with(&pool, true, true);
+    let (status, view) = call(
+        &both,
+        "POST",
+        "/consents/ai_image/grant",
+        Some(&cookie),
+        Some(WEB),
+        Some(grant_body()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(item(&view, "ai_image")["usable"], true);
+    // The image record is not usable once only its own switch goes off.
+    let (_, view) = call(&text_only, "GET", "/consents", Some(&cookie), None, None).await;
+    assert_eq!(item(&view, "ai_image")["granted"], true);
+    assert_eq!(item(&view, "ai_image")["usable"], false);
+    assert_eq!(item(&view, "ai_text")["usable"], true);
 }

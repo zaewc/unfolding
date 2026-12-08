@@ -50,7 +50,8 @@ async fn grants_follow_the_prerequisite_chain(pool: PgPool) {
     assert!(!Gate::default().can_use(&snapshot, AiText));
     assert!(
         Gate {
-            external_ai_enabled: true
+            external_ai_enabled: true,
+            external_image_enabled: true,
         }
         .can_use(&snapshot, AiText)
     );
@@ -129,6 +130,7 @@ async fn withdrawal_blocks_immediately_bumps_generation_and_cascades(pool: PgPoo
     let store = PgConsentStore::new(pool.clone());
     let open = Gate {
         external_ai_enabled: true,
+        external_image_enabled: true,
     };
     let u = user(&pool).await;
     store

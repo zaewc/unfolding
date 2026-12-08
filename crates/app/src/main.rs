@@ -47,6 +47,7 @@ async fn serve_api(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                     web_origin: config.web_origin.clone(),
                     gate: unfolding_app::consent::Gate {
                         external_ai_enabled: config.external_ai_transfer_enabled,
+                        external_image_enabled: config.external_image_transfer_enabled,
                     },
                 },
             ));

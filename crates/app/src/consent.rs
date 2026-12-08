@@ -154,7 +154,7 @@ async fn grant(
     let user = signed_in_user(&state.pool, state.policy, &headers, &id).await?;
     let item = parse_item(&item, &id)?;
     let Json(body) = body.map_err(|_| api(ErrorKind::InvalidRequest, &id))?;
-    if item.is_external_ai() && !state.gate.external_ai_enabled {
+    if !state.gate.allows(item) {
         return Err(api(ErrorKind::Forbidden, &id));
     }
     let snapshot = PgConsentStore::new(state.pool.clone())

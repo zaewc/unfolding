@@ -2,7 +2,7 @@
 
 > **[제안]** 고정 SHA 공개 저장소 3종과 합성 사례 1종의 기대 기능·기술, 결과 형식·채점 계약(#47). 원문 코드는 복사하지 않고
 > URL·SHA·경로·줄 범위만 저장한다. **[확인]** 라이선스와 근거 범위는 2026-11-28에 해당 SHA에서 확인했다.
-> 기능 결과는 [Feature Mapper 측정 테스트](../../../crates/adapters/tests/golden_feature_map.rs)(#43)로 만든다. 실제 모델 측정 결과는 아직 없다.
+> 기능·기술 결과는 [측정 테스트](../../../crates/adapters/tests/golden_feature_map.rs)가 Feature Mapper(#43)와 Architecture/Technology Analyst(#44)로 만든다. 실제 모델 측정 결과는 아직 없다.
 
 ## 저장소
 
@@ -71,15 +71,15 @@ python3 scripts/eval_golden.py --source <dir>                  # 골든 근거 �
 python3 scripts/eval_golden.py --results <dir> --source <dir>  # 분석 결과 채점
 ```
 
-**[제안]** 기능 결과는 아래 테스트가 JEB를 호출해 만든다(외부 전송이므로 별도 승인 후 실행한다).
-근거 부족 기능은 게시하지 않으므로 결과에서 빼고, 기술 목록은 #44 범위라 비워 두므로 기술 지표는 실패로 나온다.
+**[제안]** 기능·기술 결과는 아래 테스트가 저장소마다 JEB를 두 번 호출해 만든다(외부 전송이므로 별도 승인 후 실행한다).
+근거 부족 기능·기술은 게시하지 않으므로 결과에서 빼고, 레이어·패턴은 채점 대상이 아니라 개수만 출력한다.
 #43은 `missing_references`만 본다. 호출 전에 checkout이 고정 commit이고 변경이 없는지 확인하고, 커밋된 파일(`git ls-files`)만 읽는다.
 #42 요약은 넘기지 않으므로 입력 한도(100,000바이트)를 넘는 파일은 모델이 보지 못한다.
 공개 저장소 3종만 보내고 합성 사례는 고정 응답 테스트에서만 쓰므로, 채점기는 합성 사례를 결과 없음으로 실패 처리한다.
 누적 비용이 2,000크레딧에 닿으면 다음 저장소를 호출하지 않는다.
 
 **[확인]** 2026-12-08 `flash-next` 측정: 저장소 3종 모두 `missing_references` 0, 누적 315.3크레딧.
-기능 재현율은 0.58·0.08·0.56이다. golang-gin-realworld는 입력 한도로 12개 파일이 빠졌고 금지 근거가 1건 나왔다.
+기능 재현율은 0.58·0.08·0.56이다. golang-gin-realworld는 입력 한도로 12개 파일이 빠졌고 금지 근거가 1건 나왔다. #44 연결 전 측정이라 기술 결과는 없다.
 
 ```sh
 # UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED=true, UNFOLDING_JEB_EVAL_TOKEN을 환경 변수로 둔다.

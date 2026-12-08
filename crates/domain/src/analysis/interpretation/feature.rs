@@ -161,7 +161,11 @@ pub fn verify(
 /// 경로는 정확히 같아야 하고, 범위는 발췌 하나에 모두 들어야 한다.
 // shortcut: 이어지는 두 청크에 걸친 참조는 버린다. 실제로 잃는 근거가 보이면 합쳐서 본다.
 // shortcut: 심볼 표를 참조마다 선형 탐색한다. 느려지면 파일별 색인을 만든다.
-fn resolve(reference: &str, excerpts: &[Excerpt<'_>], graph: &ModuleGraph) -> Option<Reference> {
+pub(super) fn resolve(
+    reference: &str,
+    excerpts: &[Excerpt<'_>],
+    graph: &ModuleGraph,
+) -> Option<Reference> {
     let (path, rest) = reference.split_once(':')?;
     let (range, symbol) = match rest.split_once('#') {
         Some((range, symbol)) => (range, Some(symbol)),
@@ -225,7 +229,7 @@ fn contains_source(masked: &str, symbol: &str) -> bool {
 }
 
 /// 문서와 manifest·lockfile은 선언일 뿐 기능이 구현됐다는 근거가 아니다.
-fn is_declaration_only(path: &str) -> bool {
+pub(super) fn is_declaration_only(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
     let document = [".md", ".mdx", ".rst", ".txt"]
         .iter()

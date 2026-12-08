@@ -67,7 +67,7 @@ impl<P: InstallationTokenProvider + Sync> Lister<P> {
         integration_id: Uuid,
         page: u32,
     ) -> Result<Page, Error> {
-        let access = self.authorize(user_id, integration_id).await?;
+        let access = self.authorize(user_id, integration_id, None).await?;
         self.page(&access, page).await
     }
 
@@ -84,7 +84,9 @@ impl<P: InstallationTokenProvider + Sync> Lister<P> {
         if !valid_branch(branch) {
             return Err(Error::NotFound);
         }
-        let access = self.authorize(user_id, integration_id).await?;
+        let access = self
+            .authorize(user_id, integration_id, Some(repository_id))
+            .await?;
         self.find_repository(&access, repository_id).await?;
         self.branch_exists(&access, repository_id, branch).await
     }
@@ -98,7 +100,9 @@ impl<P: InstallationTokenProvider + Sync> Lister<P> {
         integration_id: Uuid,
         repository_id: i64,
     ) -> Result<(), Error> {
-        let access = self.authorize(user_id, integration_id).await?;
+        let access = self
+            .authorize(user_id, integration_id, Some(repository_id))
+            .await?;
         self.find_repository(&access, repository_id).await
     }
 
@@ -113,7 +117,14 @@ impl<P: InstallationTokenProvider + Sync> Lister<P> {
         }
     }
 
-    async fn authorize(&self, user_id: Uuid, integration_id: Uuid) -> Result<Access, Error> {
+    /// `repository`, when given, must be in the user's access snapshot; that denial is
+    /// decided before any provider call so an outage never hides it behind a 503.
+    async fn authorize(
+        &self,
+        user_id: Uuid,
+        integration_id: Uuid,
+        repository: Option<i64>,
+    ) -> Result<Access, Error> {
         let store = |_| Error::Store;
         // (usable, installation id, app id, environment, access snapshot, snapshot age in seconds)
         type Row = (bool, i64, i64, String, Option<Vec<i64>>, f64);
@@ -140,6 +151,9 @@ impl<P: InstallationTokenProvider + Sync> Lister<P> {
             return Err(Error::Forbidden);
         }
         let allowed = access.unwrap_or_default();
+        if repository.is_some_and(|id| !allowed.contains(&id)) {
+            return Err(Error::NotFound);
+        }
         let token = match self
             .tokens
             .installation_token(installation_id.unsigned_abs(), &[])

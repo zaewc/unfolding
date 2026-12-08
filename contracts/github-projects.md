@@ -314,7 +314,7 @@ ApiError: 잘못된 ID는 invalid_request/400, 세션 없음은 unauthorized/401
 guard를 통과한 active Project는 응답 전에 `verify_repository`로 현재 접근을 다시 확인한다. #286 생성과 같은 규칙이다: Integration·설치가 active이고 차단 없음,
 사용자 접근 스냅샷(#281)이 15분 이내이며 그 스냅샷에 저장소가 있고, 설치 토큰으로 조회한 현재 설치 저장소 목록에도 저장소가 있어야 200이다. 저장소가 목록에서 사라졌거나
 스냅샷에서 빠졌거나 스냅샷이 15분을 넘었거나 Integration이 사용 불가면 forbidden/403(재인증 필요, 내용 없음)이다. GitHub·토큰 provider를 응답받지 못하면
-provider_unavailable/503이고 rate limit만 `Retry-After: 60`을 붙인다. 이 보류는 읽기 응답일 뿐 저장 상태·generation을 바꾸지 않으며 영구 삭제의 증거로 쓰지 않는다.
+provider_unavailable/503이고 rate limit만 `Retry-After: 60`을 붙인다. 저장된 판정은 provider 호출 전에 내려진다: 스냅샷 만료·스냅샷에 없는 저장소는 GitHub 장애 중에도 403이다(503이 재인증 안내를 가리지 않는다). 이 보류는 읽기 응답일 뿐 저장 상태·generation을 바꾸지 않으며 영구 삭제의 증거로 쓰지 않는다.
 **[추론]** 사용자 토큰을 저장하지 않으므로(#34 전) 사용자 단위 접근은 마지막 #281 재인증 시점의 스냅샷까지만 증명한다. 그래서 15분 뒤에는 조회도 403이며 웹은 재인증을 안내해야 한다.
 이 창이 상태 조회에 너무 짧은지는 UX 판단이 필요하지만 이 변경을 막지 않으며, 별도 `type:decision` 이슈는 아직 없다([미결정]).
 

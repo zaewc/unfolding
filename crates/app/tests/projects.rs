@@ -645,6 +645,11 @@ async fn a_read_rechecks_current_access_and_holds_when_the_provider_cannot_answe
         (StatusCode::FORBIDDEN, &json!("forbidden"))
     );
     assert!(body.get("project_id").is_none());
+    // The snapshot denial wins over a provider outage: no 503 that hides the re-authorization.
+    assert_eq!(
+        read_status(&app(&pool, "down").await, &a, &uri).await,
+        (StatusCode::FORBIDDEN, None)
+    );
     sqlx::query("UPDATE github_integrations SET accessible_repository_ids = '{1,2}' WHERE id = $1")
         .bind(a_id)
         .execute(&pool)

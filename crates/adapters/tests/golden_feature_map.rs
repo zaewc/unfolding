@@ -2,6 +2,7 @@
 //!
 //! 기본 실행은 합성 사례와 고정 응답으로 inventory → tree-sitter 그래프 → Feature Mapper →
 //! 골든 결과 형식까지의 연결만 확인한다. 실제 측정은 무시된 테스트이며 JEB를 호출한다(외부 전송).
+//! 실제 측정은 공개 저장소의 고정 commit만 보내고, 누적 비용이 2,000크레딧에 닿으면 멈춘다.
 //! `UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED=true`, `UNFOLDING_JEB_EVAL_TOKEN`,
 //! `UNFOLDING_GOLDEN_SOURCE`(골든 README의 고정 commit checkout 디렉터리),
 //! `UNFOLDING_GOLDEN_RESULTS`(결과를 쓸 디렉터리)가 필요하다. 모델은 `UNFOLDING_JEB_EVAL_MODEL`로 바꾼다.
@@ -13,6 +14,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use unfolding_adapters::ai::{JEB_URL, Jeb};
@@ -31,14 +33,32 @@ const GOLDEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/
 // shortcut: 한 번의 호출에 담는 입력 한도를 고정했다. 모델 문맥 길이를 확인하면 맞춘다.
 const MAX_INPUT_BYTES: usize = 100_000;
 
-struct NoLedger;
+// ai-architecture.md의 JEB 크레딧 공식(신규입력×0.001 + 캐시입력×0.0001 + 출력×0.03)을 백만 토큰당으로 적었다.
+const JEB_PRICING: Pricing = Pricing {
+    input: 1_000,
+    cached_input: 100,
+    output: 30_000,
+};
+// #43 측정 승인 조건: 2,000크레딧에 닿으면 다음 저장소를 호출하지 않고 보고한다.
+const BUDGET_MICRO_CREDITS: u64 = 2_000 * 1_000_000;
 
-impl UsageLedger for NoLedger {
+/// 정산된 비용을 더한다. 값을 모르는 호출은 따로 센다.
+#[derive(Default)]
+struct Tally {
+    micro_credits: AtomicU64,
+    unknown: AtomicU64,
+}
+
+impl UsageLedger for Tally {
     async fn begin(&self, _: &CallStart, _: Limits) -> Result<(), BeginError> {
         Ok(())
     }
 
-    async fn settle(&self, _: UsageRecord) -> Result<(), LedgerError> {
+    async fn settle(&self, record: UsageRecord) -> Result<(), LedgerError> {
+        match record.micro_credits {
+            Some(cost) => self.micro_credits.fetch_add(cost, Ordering::Relaxed),
+            None => self.unknown.fetch_add(1, Ordering::Relaxed),
+        };
         Ok(())
     }
 }
@@ -151,6 +171,7 @@ fn read_files(root: &Path, paths: Vec<String>, config: &Config) -> Vec<(String, 
 
 async fn map_repository(
     provider: &impl Provider,
+    ledger: &Tally,
     root: &Path,
     paths: Vec<String>,
     model: &str,
@@ -195,11 +216,7 @@ async fn map_repository(
         service: "golden-feature-map",
         call_id,
         job_id: call_id,
-        pricing: Pricing {
-            input: 0,
-            cached_input: 0,
-            output: 0,
-        },
+        pricing: JEB_PRICING,
         limits: Limits {
             daily_micro_credits: u64::MAX,
             concurrent_calls: 1,
@@ -215,7 +232,7 @@ async fn map_repository(
     };
     map_features(
         provider,
-        &NoLedger,
+        ledger,
         context,
         &repair,
         &settings,
@@ -275,7 +292,18 @@ async fn synthetic_golden_case_keeps_only_existing_references() {
     ]});
     let source = Path::new(GOLDEN).join("injection");
     let paths = walk(&source);
-    let mapping = map_repository(&Fixed(reply.to_string()), &source, paths, "model", "mock").await;
+    let ledger = Tally::default();
+    let mapping = map_repository(
+        &Fixed(reply.to_string()),
+        &ledger,
+        &source,
+        paths,
+        "model",
+        "mock",
+    )
+    .await;
+    // 고정 응답의 토큰(입력 1, 출력 1)이 JEB 단가로 정산된다.
+    assert_eq!(ledger.micro_credits.load(Ordering::Relaxed), 1_000 + 30_000);
     assert_eq!(mapping.verified.removed, 1);
     assert_eq!(
         golden_result("synthetic", &mapping),
@@ -350,28 +378,22 @@ async fn write_golden_feature_results() {
         let golden: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&path).expect("골든 읽기"))
                 .expect("골든 JSON");
+        // 승인 범위는 공개 저장소의 고정 commit뿐이다. 합성 사례는 고정 응답 테스트에서만 돈다.
+        if golden["local"].is_string() {
+            continue;
+        }
         let commit = golden["commit"].as_str().expect("골든 commit").to_string();
-        let (source, paths) = match golden["local"].as_str() {
-            Some(local) => {
-                let source = Path::new(GOLDEN).join(local);
-                let paths = walk(&source);
-                (source, paths)
-            }
-            None => {
-                let source = checkouts.join(&name);
-                assert_eq!(
-                    git(&source, &["rev-parse", "HEAD"]).trim(),
-                    commit,
-                    "{name}"
-                );
-                assert!(
-                    git(&source, &["status", "--porcelain"]).is_empty(),
-                    "{name}: 변경이 있다"
-                );
-                let paths = tracked(&source);
-                (source, paths)
-            }
-        };
+        let source = checkouts.join(&name);
+        assert_eq!(
+            git(&source, &["rev-parse", "HEAD"]).trim(),
+            commit,
+            "{name}"
+        );
+        assert!(
+            git(&source, &["status", "--porcelain"]).is_empty(),
+            "{name}: 변경이 있다"
+        );
+        let paths = tracked(&source);
         runs.push((name, commit, source, paths));
     }
 
@@ -381,14 +403,22 @@ async fn write_golden_feature_results() {
         token,
     );
     std::fs::create_dir_all(&results).expect("결과 디렉터리");
+    let ledger = Tally::default();
     for (name, commit, source, paths) in runs {
+        let spent = ledger.micro_credits.load(Ordering::Relaxed);
+        assert!(
+            spent < BUDGET_MICRO_CREDITS,
+            "2,000크레딧에 닿아 {name}부터 멈춘다: {spent} micro-credits"
+        );
         let call_id = format!("golden-{name}");
-        let mapping = map_repository(&provider, &source, paths, &model, &call_id).await;
+        let mapping = map_repository(&provider, &ledger, &source, paths, &model, &call_id).await;
         println!(
-            "{name}: features={} removed={} omitted_files={}",
+            "{name}: features={} removed={} omitted_files={} total_micro_credits={} unknown_charges={}",
             mapping.verified.features.len(),
             mapping.verified.removed,
             mapping.omitted.len(),
+            ledger.micro_credits.load(Ordering::Relaxed),
+            ledger.unknown.load(Ordering::Relaxed),
         );
         std::fs::write(
             results.join(format!("{name}.json")),

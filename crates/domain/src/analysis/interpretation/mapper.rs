@@ -91,23 +91,21 @@ fn numbered(content: &str) -> String {
         .collect()
 }
 
-/// 다른 파일이 많이 import하는 파일부터(같으면 입력 순서) 한도에 드는 만큼 코드를 보내고,
-/// 남은 자리에 보낸 파일끼리의 import 간선과 빠진 파일의 요약(#42)을 참고용으로 붙인다.
-/// 보낼 코드가 없으면 호출하지 않는다.
-// shortcut: 한 번의 호출만 하고 파일을 나누지 않는다. 빠지는 파일이 문제가 되면
-// 모듈 그래프 단위로 나눠 호출한다.
-#[allow(clippy::too_many_arguments)]
-pub async fn map_features(
-    provider: &impl Provider,
-    ledger: &impl UsageLedger,
-    context: CallContext<'_>,
-    repair_call_id: &str,
-    settings: &Settings,
-    files: &[SourceFile],
-    summaries: &[FileSummary],
+pub(super) struct Packed<'a> {
+    pub code: Vec<serde_json::Value>,
+    pub excerpts: Vec<Excerpt<'a>>,
+    pub omitted: Vec<String>,
+    /// 남은 입력 한도.
+    pub room: usize,
+}
+
+/// 다른 파일이 많이 import하는 파일부터(같으면 입력 순서) 한도에 드는 만큼 번호 붙인 코드를 담는다.
+pub(super) fn pack<'a>(
+    files: &'a [SourceFile],
     graph: &ModuleGraph,
-) -> Result<Mapping, StageError> {
-    let mut room = settings.max_input_bytes;
+    max_input_bytes: usize,
+) -> Packed<'a> {
+    let mut room = max_input_bytes;
     let mut code = Vec::new();
     let mut excerpts = Vec::new();
     let mut omitted = Vec::new();
@@ -132,6 +130,36 @@ pub async fn map_features(
             None => omitted.push(file.path().to_string()),
         }
     }
+    Packed {
+        code,
+        excerpts,
+        omitted,
+        room,
+    }
+}
+
+/// 다른 파일이 많이 import하는 파일부터(같으면 입력 순서) 한도에 드는 만큼 코드를 보내고,
+/// 남은 자리에 보낸 파일끼리의 import 간선과 빠진 파일의 요약(#42)을 참고용으로 붙인다.
+/// 보낼 코드가 없으면 호출하지 않는다.
+// shortcut: 한 번의 호출만 하고 파일을 나누지 않는다. 빠지는 파일이 문제가 되면
+// 모듈 그래프 단위로 나눠 호출한다.
+#[allow(clippy::too_many_arguments)]
+pub async fn map_features(
+    provider: &impl Provider,
+    ledger: &impl UsageLedger,
+    context: CallContext<'_>,
+    repair_call_id: &str,
+    settings: &Settings,
+    files: &[SourceFile],
+    summaries: &[FileSummary],
+    graph: &ModuleGraph,
+) -> Result<Mapping, StageError> {
+    let Packed {
+        code,
+        excerpts,
+        omitted,
+        mut room,
+    } = pack(files, graph, settings.max_input_bytes);
     if code.is_empty() {
         return Ok(Mapping {
             version: MAPPER_VERSION,

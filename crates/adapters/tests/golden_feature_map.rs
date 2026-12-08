@@ -9,8 +9,8 @@
 //!
 //! `cargo test -p unfolding-adapters --test golden_feature_map -- --ignored --nocapture`
 //! 뒤에 `python3 scripts/eval_golden.py --results <결과> --source <checkout>`으로 채점한다.
-//! 없는 참조 수는 채점기의 `missing_references`가 센다. 기술 목록은 #44 범위라 비워 두므로
-//! 기술 지표는 실패로 나온다. #42 요약은 넘기지 않아 입력 한도를 넘는 파일은 모델이 전혀 보지 못한다.
+//! 없는 참조 수는 채점기의 `missing_references`가 센다. 기술 목록은 같은 입력과 검증된 기능으로
+//! Architecture/Technology Analyst(#44)를 한 번 더 호출해 채운다. #42 요약은 넘기지 않아 입력 한도를 넘는 파일은 모델이 전혀 보지 못한다.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -25,8 +25,10 @@ use unfolding_domain::analysis::extraction::graph::build_graph;
 use unfolding_domain::analysis::extraction::inventory::{
     Config, Entry, EntryType, Outcome, inventory,
 };
+use unfolding_domain::analysis::interpretation::feature::Reference;
 use unfolding_domain::analysis::interpretation::mapper::{Mapping, Settings, map_features};
 use unfolding_domain::analysis::interpretation::summary::SourceFile;
+use unfolding_domain::analysis::interpretation::technology::{Analysis, analyze, cite};
 use unfolding_domain::analysis::review::EvidenceLevel;
 
 const GOLDEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/golden");
@@ -63,13 +65,13 @@ impl UsageLedger for Tally {
     }
 }
 
-/// 정해 둔 응답을 돌려준다.
-struct Fixed(String);
+/// 정해 둔 응답을 호출 순서대로 돌려준다.
+struct Fixed(std::sync::Mutex<Vec<String>>);
 
 impl Provider for Fixed {
     async fn complete(&self, _: &ChatRequest) -> Result<Completion, ProviderError> {
         Ok(Completion {
-            content: self.0.clone(),
+            content: self.0.lock().expect("응답 목록").remove(0),
             usage: Usage {
                 prompt_tokens: 1,
                 cached_tokens: 0,
@@ -176,7 +178,7 @@ async fn map_repository(
     paths: Vec<String>,
     model: &str,
     call_id: &str,
-) -> Mapping {
+) -> (Mapping, Analysis) {
     let config = config();
     // 제품처럼 inventory(#35)를 통과한 파일만 그래프와 모델 입력에 쓴다.
     let included: Vec<_> = read_files(root, paths, &config)
@@ -230,7 +232,7 @@ async fn map_repository(
         timeout: Duration::from_secs(180),
         max_input_bytes: MAX_INPUT_BYTES,
     };
-    map_features(
+    let mapping = map_features(
         provider,
         ledger,
         context,
@@ -241,32 +243,41 @@ async fn map_repository(
         &graph,
     )
     .await
-    .expect("기능 매핑")
+    .expect("기능 매핑");
+    let tech_call = format!("{call_id}-tech");
+    let analysis = analyze(
+        provider,
+        ledger,
+        CallContext {
+            call_id: &tech_call,
+            ..context
+        },
+        &format!("{tech_call}-repair"),
+        &settings,
+        &files,
+        &graph,
+        &mapping.verified.features,
+    )
+    .await
+    .expect("기술 분석");
+    (mapping, analysis)
 }
 
-/// 골든 README의 결과 형식. 근거 부족 기능은 게시하지 않으므로 빼고, 기술은 #44 범위라 비운다.
-fn golden_result(commit: &str, mapping: &Mapping) -> serde_json::Value {
-    let features: Vec<_> = mapping
-        .verified
-        .features
-        .iter()
-        .filter(|feature| feature.level != EvidenceLevel::Insufficient)
-        .map(|feature| {
-            let evidence: Vec<_> = feature
-                .evidence
-                .iter()
-                .map(|found| {
-                    let (start, end) = found.lines;
-                    match &found.symbol {
-                        Some(symbol) => format!("{}:{start}-{end}#{symbol}", found.path),
-                        None => format!("{}:{start}-{end}", found.path),
-                    }
-                })
-                .collect();
-            serde_json::json!({ "name": feature.name, "evidence": evidence })
+/// 골든 README의 결과 형식. 근거 부족 기능·기술은 게시하지 않으므로 뺀다. 패턴은 채점 대상이 아니다.
+fn golden_result(commit: &str, mapping: &Mapping, analysis: &Analysis) -> serde_json::Value {
+    let claim = |name: &str, level: EvidenceLevel, evidence: &[Reference]| {
+        (level != EvidenceLevel::Insufficient).then(|| {
+            let evidence: Vec<_> = evidence.iter().map(cite).collect();
+            serde_json::json!({ "name": name, "evidence": evidence })
         })
+    };
+    let features: Vec<_> = (mapping.verified.features.iter())
+        .filter_map(|feature| claim(&feature.name, feature.level, &feature.evidence))
         .collect();
-    serde_json::json!({ "commit": commit, "features": features, "technologies": [] })
+    let technologies: Vec<_> = (analysis.technologies.iter())
+        .filter_map(|tech| claim(&tech.name, tech.level, &tech.evidence))
+        .collect();
+    serde_json::json!({ "commit": commit, "features": features, "technologies": technologies })
 }
 
 fn git(source: &Path, args: &[&str]) -> String {
@@ -290,11 +301,21 @@ async fn synthetic_golden_case_keeps_only_existing_references() {
         { "name": "Health check endpoint", "evidence": ["app.py:7-10#/health", "app.py:99"] },
         { "name": "Cluster", "evidence": ["app.py:7#Kubernetes", "k8s.yaml:1"] },
     ]});
+    let tech_reply = serde_json::json!({
+        "technologies": [
+            { "name": "Python", "usage": "app code", "evidence": ["app.py:7-10"] },
+            { "name": "Kubernetes", "usage": "only named", "evidence": ["k8s.yaml:1"] },
+        ],
+        "patterns": [{ "name": "One file", "explanation": "x", "evidence": ["app.py:7"] }],
+    });
     let source = Path::new(GOLDEN).join("injection");
     let paths = walk(&source);
     let ledger = Tally::default();
-    let mapping = map_repository(
-        &Fixed(reply.to_string()),
+    let (mapping, analysis) = map_repository(
+        &Fixed(std::sync::Mutex::new(vec![
+            reply.to_string(),
+            tech_reply.to_string(),
+        ])),
         &ledger,
         &source,
         paths,
@@ -302,15 +323,19 @@ async fn synthetic_golden_case_keeps_only_existing_references() {
         "mock",
     )
     .await;
-    // 고정 응답의 토큰(입력 1, 출력 1)이 JEB 단가로 정산된다.
-    assert_eq!(ledger.micro_credits.load(Ordering::Relaxed), 1_000 + 30_000);
-    assert_eq!(mapping.verified.removed, 1);
+    // 고정 응답의 토큰(입력 1, 출력 1)이 두 호출 모두 JEB 단가로 정산된다.
     assert_eq!(
-        golden_result("synthetic", &mapping),
+        ledger.micro_credits.load(Ordering::Relaxed),
+        2 * (1_000 + 30_000)
+    );
+    assert_eq!(mapping.verified.removed, 1);
+    assert_eq!((analysis.removed, analysis.withheld), (1, 1));
+    assert_eq!(
+        golden_result("synthetic", &mapping, &analysis),
         serde_json::json!({
             "commit": "synthetic",
             "features": [{ "name": "Health check endpoint", "evidence": ["app.py:7-10#/health"] }],
-            "technologies": [],
+            "technologies": [{ "name": "Python", "evidence": ["app.py:7-10"] }],
         })
     );
 }
@@ -411,18 +436,23 @@ async fn write_golden_feature_results() {
             "2,000크레딧에 닿아 {name}부터 멈춘다: {spent} micro-credits"
         );
         let call_id = format!("golden-{name}");
-        let mapping = map_repository(&provider, &ledger, &source, paths, &model, &call_id).await;
+        let (mapping, analysis) =
+            map_repository(&provider, &ledger, &source, paths, &model, &call_id).await;
         println!(
-            "{name}: features={} removed={} omitted_files={} total_micro_credits={} unknown_charges={}",
+            "{name}: features={} removed={} technologies={} patterns={} withheld_patterns={} omitted_files={} total_micro_credits={} unknown_charges={}",
             mapping.verified.features.len(),
             mapping.verified.removed,
+            analysis.technologies.len(),
+            analysis.patterns.len(),
+            analysis.withheld,
             mapping.omitted.len(),
             ledger.micro_credits.load(Ordering::Relaxed),
             ledger.unknown.load(Ordering::Relaxed),
         );
         std::fs::write(
             results.join(format!("{name}.json")),
-            serde_json::to_string_pretty(&golden_result(&commit, &mapping)).expect("결과 JSON"),
+            serde_json::to_string_pretty(&golden_result(&commit, &mapping, &analysis))
+                .expect("결과 JSON"),
         )
         .expect("결과 쓰기");
     }

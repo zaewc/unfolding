@@ -77,6 +77,13 @@ inventory 설정은 제품 설정이 아직 없어 골든 측정 테스트의 �
 존재하지 않는 참조 제거는 합성 골든 사례를 손으로 쓴 응답으로 [CI 테스트](../../crates/domain/tests/analysis_mapper.rs)가 확인한다.
 #38 Route 결과·기술 연결·정체성 match·graph hash를 포함한 결과 캐시·분석 job 연결은 아직 없다. 골든셋 측정 코드는 [측정 테스트](../../crates/adapters/tests/golden_feature_map.rs)에 있으나 실제 모델 측정 결과는 아직 없다.
 
+**[확인]** 2026-12-08 #44 [Architecture/Technology Analyst](../../crates/domain/src/analysis/interpretation/technology.rs):
+Feature Mapper와 같은 순서·한도로 코드를 보내고, 보낸 파일의 외부 import(#37)와 근거 부족이 아닌 검증된 기능(#43)을 붙여 한 번 호출한다.
+기술과 레이어·패턴은 #43과 같은 참조 검증을 거친다. 기술은 근거 범위가 이름이 맞는 외부 import 줄을 포함하면 직접, 근거 파일 어딘가에 그런 import가 있으면 부분이다.
+이름은 영숫자만 남긴 모듈 이름이 기술 이름을 포함하는지만 본다. import 없이 쓰는 언어(JavaScript·TypeScript·Python·Go·Rust)와 GitHub Actions는 해당 파일을 인용하면 부분이다.
+그 밖(manifest·문서만, 이름이 맞지 않는 import, `pg`와 PostgreSQL 같은 별칭, Fetch 같은 플랫폼 API)은 부족이라 게시하지 않는다. 패턴은 서로 다른 구현 파일 2개 이상에 근거가 남아야 주장하며, 미달은 개수만 보고한다.
+사용 방식·패턴 설명 글이 근거와 맞는지, 기술 선택 이유를 근거 없이 단정하는지는 확인하지 않는다(지시문으로 금지만 한다). 검증은 손으로 쓴 응답으로 [CI 테스트](../../crates/domain/tests/analysis_technology.rs)가 확인하며, 실제 모델 측정 결과는 아직 없다.
+
 ## 증분 처리
 
 **[제안]** 이벤트 서명·delivery 중복 검사 → 선택 ref 확인 → GitHub의 현재 head 조회 →

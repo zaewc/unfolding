@@ -5,8 +5,8 @@
     {"path": "Cargo.toml", "ecosystem": "cargo", "lockfile": "Cargo.lock"}
   ],
   "dependencies": [
-    {"ecosystem": "cargo", "manifest_path": "Cargo.toml", "name": "serde", "declared": "=1.0.229", "resolved": "1.0.229", "scope": "runtime", "source": "registry"},
     {"ecosystem": "cargo", "manifest_path": "Cargo.toml", "name": "local-util", "declared": null, "resolved": null, "scope": "runtime", "source": "path"},
+    {"ecosystem": "cargo", "manifest_path": "Cargo.toml", "name": "serde", "declared": "=1.0.229", "resolved": "1.0.229", "scope": "runtime", "source": "registry"},
     {"ecosystem": "cargo", "manifest_path": "Cargo.toml", "name": "serde_json", "declared": "1.0", "resolved": "1.0.154", "scope": "dev", "source": "registry"}
   ],
   "unsupported": []

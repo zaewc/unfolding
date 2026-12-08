@@ -105,6 +105,14 @@ async fn serve_api(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                     web_origin: config.web_origin.clone(),
                 },
             ));
+            // Disconnect works without App configuration: it only restricts stored state.
+            extra = extra.merge(unfolding_app::github_disconnect::routes(
+                unfolding_app::github_disconnect::DisconnectState {
+                    pool: pool.clone(),
+                    policy: Default::default(),
+                    web_origin: config.web_origin.clone(),
+                },
+            ));
             // Installation rows come from the webhook scope, so both must be configured.
             if let (Some(slug), Some(scope)) = (&github.app_slug, config.webhook_installation_scope)
             {

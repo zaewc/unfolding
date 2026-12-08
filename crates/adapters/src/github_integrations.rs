@@ -184,7 +184,8 @@ pub async fn installation_from_webhook(
 }
 
 /// The user's link to an installation, created pending with the login GitHub ID
-/// or reused as it is. Returns (id, status); `None` without a GitHub identity.
+/// or reused as it is; a link the user disconnected (#34) goes back to pending and
+/// must be verified again. Returns (id, status); `None` without a GitHub identity.
 pub async fn link_integration(
     pool: &PgPool,
     user_id: Uuid,
@@ -194,7 +195,11 @@ pub async fn link_integration(
         "INSERT INTO github_integrations (user_id, installation_id, github_user_id)
          SELECT user_id, $2, github_user_id FROM github_identities WHERE user_id = $1
          ON CONFLICT (user_id, installation_id)
-           DO UPDATE SET github_user_id = github_integrations.github_user_id
+           DO UPDATE SET github_user_id = github_integrations.github_user_id,
+             status = CASE WHEN github_integrations.status = 'disconnected'
+                           THEN 'pending' ELSE github_integrations.status END,
+             verified_at = CASE WHEN github_integrations.status = 'disconnected'
+                                THEN NULL ELSE github_integrations.verified_at END
          RETURNING id, status",
     )
     .bind(user_id)

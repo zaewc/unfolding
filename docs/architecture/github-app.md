@@ -74,7 +74,9 @@ Contents: read가 파일/디렉터리 내용, git blobs·trees·commits·refs, �
 | `UNFOLDING_GITHUB_APP_SLUG` | 구현됨(#282 A) | 설치 URL의 App slug. 개발 값 `unfolding-dev`. 없으면 설치·setup route를 열지 않는다 |
 | `UNFOLDING_GITHUB_REAUTHORIZE_URI` | 구현됨(#282 A) | 연결 시 재인증 callback URL. 기본 `http://127.0.0.1:3001/integrations/github/reauthorize`. App의 callback URL에 함께 등록해야 한다 |
 
-**[확인]** 2026-11-30 `UNFOLDING_GITHUB_APP_ID`·`UNFOLDING_GITHUB_APP_PRIVATE_KEY_PATH`는 `crates/adapters/src/github_installation_token.rs`가 읽는다. 둘 다 없으면 기능 꺼짐, 하나만 있으면 오류다. 앱 배선은 #34에 남는다.
+**[확인]** 2026-11-30 `UNFOLDING_GITHUB_APP_ID`·`UNFOLDING_GITHUB_APP_PRIVATE_KEY_PATH`는 `crates/adapters/src/github_installation_token.rs`가 읽는다. 둘 다 없으면 기능 꺼짐, 하나만 있으면 오류다.
+
+**[확인]** 2026-12-08 `crates/app/src/main.rs` 기준 앱은 저장소 목록(#284)·Project 생성(#286)에 이 설치 토큰을 연결했다. 사용자 OAuth 토큰은 저장하지 않는다(#34, `contracts/github-projects.md` #34 절).
 
 ## 소유자 수동 등록 절차
 

@@ -1,9 +1,13 @@
+import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { readSession, SESSION_COOKIE } from "@/shared/api";
 import { LessonState } from "@/widgets/lesson-state";
 import { lessonReturn, lessonSteps, readLesson } from "../model/lesson";
 import { LessonContent } from "./LessonContent";
+
+// Static on purpose: route params and project data are untrusted and stay out of the title.
+export const metadata: Metadata = { title: "레슨 · unfolding" };
 
 export async function LessonPage({ params, searchParams }: {
   params: Promise<{ projectId: string; lessonId: string }>;

@@ -1,9 +1,13 @@
+import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { readSession, SESSION_COOKIE } from "@/shared/api";
 import { FeatureDetailState } from "@/widgets/feature-detail-state";
 import { featureReturn, readFeatureDetail } from "../model/feature";
 import { FlowTrace } from "./FlowTrace";
+
+// Static on purpose: route params and project data are untrusted and stay out of the title.
+export const metadata: Metadata = { title: "코드 흐름 · unfolding" };
 
 export async function FeatureDetailPage({ params, searchParams }: {
   params: Promise<{ projectId: string; featureId: string }>;

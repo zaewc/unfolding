@@ -1,1 +1,1 @@
-export { ProjectOverviewPage } from "./ui/ProjectOverviewPage";
+export { metadata, ProjectOverviewPage } from "./ui/ProjectOverviewPage";

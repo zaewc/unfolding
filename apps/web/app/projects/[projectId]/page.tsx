@@ -1,1 +1,1 @@
-export { ProjectOverviewPage as default } from "@/_pages/project-overview";
+export { ProjectOverviewPage as default, metadata } from "@/_pages/project-overview";

@@ -336,26 +336,31 @@ fn routing_function(file: &FileExtraction, handler_path: &str, module: &[String]
     let full: Vec<String> = if module.first().is_some_and(|m| m == first) {
         segs.iter().map(|s| (*s).to_owned()).collect()
     } else {
-        let used = file.imports.iter().find_map(|i| {
-            let ImportSpec::RustUse { path, .. } = &i.spec else {
-                return None;
-            };
-            let mut p: Vec<String> = path.iter().filter(|s| !s.is_empty()).cloned().collect();
-            if p.last().is_some_and(|l| l == "self") {
-                p.pop();
-            }
-            match p.last().map(String::as_str) {
-                Some(last) if last == *first => Some(p),
-                Some("*") if rest.is_empty() => {
+        // Rust resolves an explicit `use` before any glob, whatever the declaration order,
+        // so a glob only counts when no explicit import names the same item.
+        let find = |glob: bool| {
+            file.imports.iter().find_map(|i| {
+                let ImportSpec::RustUse { path, .. } = &i.spec else {
+                    return None;
+                };
+                let mut p: Vec<String> = path.iter().filter(|s| !s.is_empty()).cloned().collect();
+                if p.last().is_some_and(|l| l == "self") {
                     p.pop();
-                    (p.as_slice() == module).then(|| {
-                        p.push((*first).to_owned());
-                        p
-                    })
                 }
-                _ => None,
-            }
-        });
+                match p.last().map(String::as_str) {
+                    Some(last) if !glob && last == *first => Some(p),
+                    Some("*") if glob && rest.is_empty() => {
+                        p.pop();
+                        (p.as_slice() == module).then(|| {
+                            p.push((*first).to_owned());
+                            p
+                        })
+                    }
+                    _ => None,
+                }
+            })
+        };
+        let used = find(false).or_else(|| find(true));
         let Some(used) = used else {
             return false;
         };
@@ -424,10 +429,21 @@ fn strip_generics(s: &str) -> String {
 }
 
 /// 모듈 경로를 붙인 호출(`fastapi.FastAPI`, `axum::Router::new`)도 같은 생성자로 본다.
-fn constructor_matches(actual: &str, wanted: &[String]) -> bool {
+/// 경로를 붙였을 때는 첫 구간이 규칙이 요구하는 import 모듈(`roots`)일 때만 인정한다.
+/// `other::Router::new`나 `other.FastAPI`는 이름만 같은 다른 모듈의 생성자다.
+fn constructor_matches(actual: &str, wanted: &[String], roots: &[&str]) -> bool {
     let actual = strip_generics(actual);
     wanted.iter().any(|w| {
-        actual == *w || actual.ends_with(&format!(".{w}")) || actual.ends_with(&format!("::{w}"))
+        actual == *w
+            || [format!(".{w}"), format!("::{w}")]
+                .iter()
+                .filter_map(|suffix| actual.strip_suffix(suffix.as_str()))
+                .any(|prefix| {
+                    prefix
+                        .split(['.', ':'])
+                        .find(|s| !s.is_empty())
+                        .is_some_and(|root| roots.contains(&root))
+                })
     })
 }
 
@@ -446,6 +462,13 @@ fn failed<'r>(
     facts: &RouteFacts,
     call: &CallFact,
 ) -> Option<Outcome<'r>> {
+    let roots: Vec<&str> = requires
+        .iter()
+        .filter_map(|req| match req {
+            Requirement::Import { import, .. } => Some(import.as_str()),
+            Requirement::Receiver { .. } => None,
+        })
+        .collect();
     requires.iter().find_map(|req| match req {
         Requirement::Import { import, reason } => {
             (!imports(file, import)).then_some(Outcome::Ignore(reason.as_str()))
@@ -461,7 +484,7 @@ fn failed<'r>(
                 (None, None) => None,
             };
             match constructor {
-                Some(c) if constructor_matches(c, receiver) => None,
+                Some(c) if constructor_matches(c, receiver, &roots) => None,
                 Some(_) => Some(Outcome::Ignore(reason.as_str())),
                 None => Some(Outcome::Unresolved(unresolved_reason.as_str())),
             }
@@ -480,7 +503,8 @@ fn apply(rule: &Rule, file: &FileExtraction, facts: &RouteFacts, out: &mut Out) 
             no_export_reason,
         } => {
             let name = file.path.rsplit('/').next().unwrap_or(&file.path);
-            let stem = name.split('.').next().unwrap_or(name);
+            // Only the final extension is dropped: `route.test.ts` is not `route`.
+            let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
             let route_dir = app_route_dir(&file.path, app_dirs);
             if stem == file_stem.as_str() {
                 let Some(route_path) = route_dir else {
@@ -842,11 +866,74 @@ mod tests {
         assert!(matches!(bound(&facts, "app", 30), Bound::Unknown));
         assert!(constructor_matches(
             "axum::Router::<AppState>::new",
-            &["Router::new".into()]
+            &["Router::new".into()],
+            &["axum"]
         ));
         assert!(!constructor_matches(
             "MyRouter::new",
-            &["Router::new".into()]
+            &["Router::new".into()],
+            &["axum"]
         ));
+    }
+
+    #[test]
+    fn a_qualified_constructor_needs_the_framework_namespace() {
+        let router = ["Router::new".to_owned()];
+        let fastapi = ["FastAPI".to_owned()];
+        assert!(constructor_matches("Router::new", &router, &["axum"]));
+        assert!(constructor_matches("axum::Router::new", &router, &["axum"]));
+        assert!(!constructor_matches(
+            "other::Router::new",
+            &router,
+            &["axum"]
+        ));
+        assert!(constructor_matches(
+            "fastapi.FastAPI",
+            &fastapi,
+            &["fastapi"]
+        ));
+        assert!(!constructor_matches(
+            "other.FastAPI",
+            &fastapi,
+            &["fastapi"]
+        ));
+    }
+
+    #[test]
+    fn an_explicit_use_beats_a_glob_whatever_the_order() {
+        let routing = ["axum".to_owned(), "routing".to_owned()];
+        let glob = ImportSpec::RustUse {
+            path: ["axum", "routing", "*"].map(String::from).to_vec(),
+            public: false,
+        };
+        let custom = ImportSpec::RustUse {
+            path: ["crate", "custom", "get"].map(String::from).to_vec(),
+            public: false,
+        };
+        let only_glob = file("src/a.rs", Language::Rust, &[glob.clone()], &[]);
+        assert!(routing_function(&only_glob, "get", &routing));
+        for imports in [[glob.clone(), custom.clone()], [custom, glob]] {
+            let f = file("src/a.rs", Language::Rust, &imports, &[]);
+            assert!(!routing_function(&f, "get", &routing));
+        }
+    }
+
+    #[test]
+    fn only_the_final_extension_is_dropped_from_a_route_filename() {
+        let rules = RuleSet::builtin().expect("rules");
+        let route = |path: &str| {
+            let files = [(
+                file(path, Language::TypeScript, &[], &[("GET", 1)]),
+                RouteFacts::default(),
+            )];
+            detect_routes(&rules, &files, &["next"]).routes
+        };
+        assert!(route("app/api/route.test.ts").is_empty());
+        let routes = route("app/api/route.ts");
+        assert_eq!(routes.len(), 1);
+        assert_eq!(
+            (routes[0].method.as_str(), routes[0].path.as_str()),
+            ("GET", "/api")
+        );
     }
 }

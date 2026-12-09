@@ -14,6 +14,9 @@ use unfolding_domain::analysis::extraction::graph::{
     FileExtraction, Import, ImportSpec, Issue, JsForm, Language, Symbol, SymbolKind,
     UnsupportedReason,
 };
+use unfolding_domain::analysis::extraction::routes::RouteFacts;
+
+mod facts;
 
 /// 파일 하나의 파싱 한도.
 #[derive(Debug, Clone, Copy)]
@@ -61,6 +64,15 @@ pub fn extract_file(path: &str, content: &str) -> Option<FileExtraction> {
 }
 
 pub fn extract_file_with(path: &str, content: &str, limits: Limits) -> Option<FileExtraction> {
+    extract_all(path, content, limits).map(|(file, _)| file)
+}
+
+/// #37 추출 결과와 #38 Route 규칙에 쓰는 호출·바인딩 사실을 한 번의 파싱으로 만든다.
+pub fn extract_all(
+    path: &str,
+    content: &str,
+    limits: Limits,
+) -> Option<(FileExtraction, RouteFacts)> {
     let language = language_for(path)?;
     let mut out = FileExtraction {
         path: path.to_owned(),
@@ -71,7 +83,7 @@ pub fn extract_file_with(path: &str, content: &str, limits: Limits) -> Option<Fi
     };
     if content.len() > limits.max_bytes {
         out.issue(None, UnsupportedReason::ParseAborted, "size_limit");
-        return Some(out);
+        return Some((out, RouteFacts::default()));
     }
     let mut parser = Parser::new();
     if parser.set_language(&grammar(path, language)).is_err() {
@@ -80,7 +92,7 @@ pub fn extract_file_with(path: &str, content: &str, limits: Limits) -> Option<Fi
             UnsupportedReason::ParseAborted,
             "grammar_incompatible",
         );
-        return Some(out);
+        return Some((out, RouteFacts::default()));
     }
     let started = Instant::now();
     let mut progress = |_: &ParseState| {
@@ -98,7 +110,7 @@ pub fn extract_file_with(path: &str, content: &str, limits: Limits) -> Option<Fi
     );
     let Some(tree) = tree else {
         out.issue(None, UnsupportedReason::ParseAborted, "timeout");
-        return Some(out);
+        return Some((out, RouteFacts::default()));
     };
     let root = tree.root_node();
     if root.has_error() {
@@ -121,7 +133,8 @@ pub fn extract_file_with(path: &str, content: &str, limits: Limits) -> Option<Fi
         Language::Python => python(root, src, &mut out),
         Language::Rust => rust(root, src, &mut out),
     }
-    Some(out)
+    let facts = facts::collect(root, src, language);
+    Some((out, facts))
 }
 
 trait Record {

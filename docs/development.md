@@ -359,6 +359,9 @@ GUI 도구(VS Code의 커밋 버튼 등)에서 `pnpm`·`cargo`를 못 찾으면 
 상태: 활성 → **차단(blocked)**(`users.deletion_started_at`, 세션 검증이 즉시 거부해 모든 인증 라우트가 401) → **완료(deleted)**(사용자 행 삭제 + `deleted_accounts` 묘비).
 순서: 차단·세션 폐기 → 동의 철회 → 자격 증명 삭제 → 사용자 job 취소(fence 증가, 낡은 워커의 heartbeat·complete는 실패) → 한 트랜잭션으로 job 삭제·사용자 삭제(FK cascade)·묘비 기록.
 모든 단계는 멱등이며 워커 루프가 `account_deletion::sweep`으로 미완료 삭제를 이어서 끝낸다. 요청 중 실패하면 202 `{"state":"blocked"}`를 돌려주고 쿠키는 이미 무효다.
+
+**[확인]** 2026-12-09 #412 worker는 만료·폐기된 세션과 만료·소진된 GitHub 연결 state를 `UNFOLDING_PURGE_INTERVAL_SECS`(기본 3600초)마다 지운다. 동작·로그 규칙은 [contracts/github-projects.md](../contracts/github-projects.md#282-part-a-설치-시작과-setup-callback)가 정본이다.
+
 **[확인]** 2026-12-01 워커 루프는 같은 반복(유휴 폴링 간격, 기본 2초마다)에 `document_store::sweep_expired`도 실행해, 보관 기간(`UNFOLDING_DOCUMENT_RETENTION_DAYS`, 기본 14일, 업로드 시 `expires_at`로 기록)이 지난 문서를 삭제한다. 업로드가 꺼져 있어도 항상 실행하며(남은 문서가 만료되도록, 무해) 멱등이다. 실패는 안정 코드 `document_sweep_failed`만 로그에 남기고 워커는 계속 돈다.
 묘비는 불투명 id와 `deleted_at`만 갖는다. 트리거가 같은 id의 사용자 재생성과 그 계정 소유 job의 새 등록을 막는다. `jobs.owner_id`는 FK 없이 둔 소유자 열이다.
 **[제안]** `ai_usage` 행은 삭제하지 않고 유지한다: 계정 열이 불투명 id 문자열이고 사용자 행을 참조하지 않으며 개인정보가 없다(모델·토큰·비용 수치뿐). 연결고리는 묘비의 같은 id뿐이다.

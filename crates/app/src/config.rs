@@ -19,6 +19,8 @@ pub struct Config {
     pub external_ai_transfer_enabled: bool,
     /// Separate switch for C4 (#369). Default off; the flag above never opens it.
     pub external_image_transfer_enabled: bool,
+    /// Interval of the worker's cleanup of dead sessions and connection states (#412).
+    pub purge_interval: std::time::Duration,
     /// Document upload intake (#257). Off by default and also off while
     /// `document_max_bytes` is unset: there is deliberately no default cap.
     pub document_upload_enabled: bool,
@@ -147,6 +149,13 @@ impl Config {
                     );
                 }
             },
+            purge_interval: std::time::Duration::from_secs(
+                value(&lookup, "UNFOLDING_PURGE_INTERVAL_SECS", "3600")?
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|n| (1..=86_400).contains(n))
+                    .ok_or("UNFOLDING_PURGE_INTERVAL_SECS must be 1 to 86400")?,
+            ),
             external_image_transfer_enabled: match value(
                 &lookup,
                 "UNFOLDING_EXTERNAL_IMAGE_TRANSFER_ENABLED",
@@ -395,6 +404,24 @@ mod tests {
         assert!(on.external_ai_transfer_enabled);
         for bad in ["1", "yes", "TRUE", ""] {
             let pairs = [("UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED", bad)];
+            assert!(Config::from_lookup(env(&pairs)).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn purge_interval_defaults_to_one_hour_and_is_bounded() {
+        let default = Config::from_lookup(env(&[])).unwrap();
+        assert_eq!(default.purge_interval.as_secs(), 3600);
+        let set = [("UNFOLDING_PURGE_INTERVAL_SECS", "60")];
+        assert_eq!(
+            Config::from_lookup(env(&set))
+                .unwrap()
+                .purge_interval
+                .as_secs(),
+            60
+        );
+        for bad in ["0", "86401", "-1", "x", ""] {
+            let pairs = [("UNFOLDING_PURGE_INTERVAL_SECS", bad)];
             assert!(Config::from_lookup(env(&pairs)).is_err(), "{bad}");
         }
     }

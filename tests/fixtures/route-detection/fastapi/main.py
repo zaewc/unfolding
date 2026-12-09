@@ -1,4 +1,6 @@
 from fastapi import APIRouter, FastAPI
+from api import orders
+from items import router as items_router
 
 app = FastAPI()
 
@@ -17,3 +19,5 @@ def read_user(user_id: int):
 
 
 app.include_router(users, prefix="/api")
+app.include_router(items_router, prefix="/api")
+app.include_router(orders.router)

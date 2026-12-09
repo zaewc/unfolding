@@ -601,6 +601,100 @@ b.get(\"/loop\", h);
     );
 }
 
+type Found = (Vec<String>, Vec<String>);
+
+/// 여러 파일 프로젝트의 Route(`file:line path`)와 unsupported(`file:line path reason`).
+fn detect_project(sources: &[(&str, &str)]) -> Found {
+    let rules = RuleSet::builtin().expect("rules");
+    let files: Vec<_> = sources
+        .iter()
+        .filter_map(|(path, src)| extract_all(path, src, Limits::default()))
+        .collect();
+    let d = detect_routes(&rules, &files, &[]);
+    let routes = d.routes.iter();
+    let unsupported = d.unsupported.iter();
+    (
+        routes
+            .map(|r| format!("{}:{} {}", r.file, r.line, r.path))
+            .collect(),
+        unsupported
+            .map(|u| format!("{}:{} {} {}", u.file, u.line, u.path, u.reason))
+            .collect(),
+    )
+}
+
+/// #429 다른 파일 마운트: `require` 변수·인라인 `require`·ESM 기본 import를 #37 그래프로 따라가
+/// prefix를 잇는다. `exports.x` 속성, 순환, 동적 `require`, 해석 못 한 import는 `unsupported`다.
+#[test]
+fn cross_file_mounts_follow_the_import_graph() {
+    let router = |name: &str, path: &str, tail: &str| {
+        format!(
+            "const express = require(\"express\");\nconst {name} = express.Router();\n{name}.get(\"{path}\", h);\n{tail}\n"
+        )
+    };
+    let users = router("r", "/:id", "module.exports = r;");
+    let items = router("router", "/", "module.exports = router;");
+    let legacy = router("router", "/old", "exports.router = router;");
+    let free = router("router", "/free", "module.exports = router;");
+    let a = "const express = require(\"express\");\nconst r = express.Router();\nr.use(\"/b\", require(\"./b\"));\nr.get(\"/a\", h);\nmodule.exports = r;\n";
+    let b = a
+        .replace("\"/b\", require(\"./b\")", "\"/a\", require(\"./a\")")
+        .replace("\"/a\", h", "\"/b\", h");
+    let orders = "import { Router } from \"express\";\nconst router = Router();\nrouter.get(\"/:id\", h);\nexport default router;\n";
+    let app = "import express from \"express\";\nimport orders from \"./orders.mjs\";\nconst app = express();\napp.use(\"/orders\", orders);\n";
+    let server = "const express = require(\"express\");
+const users = require(\"./users\");
+const legacy = require(\"./legacy\");
+const app = express();
+const api = express.Router();
+api.use(\"/users\", users);
+app.use(\"/api\", api);
+app.use(\"/items\", require(\"./items\"));
+app.use(\"/legacy\", legacy.router);
+";
+    let (routes, unsupported) = detect_project(&[
+        ("server.js", server),
+        ("users.js", users.as_str()),
+        ("items.js", items.as_str()),
+        ("legacy.js", legacy.as_str()),
+        ("free.js", free.as_str()),
+        ("a.js", a),
+        ("b.js", b.as_str()),
+        ("orders.mjs", orders),
+        ("app.mjs", app),
+    ]);
+    assert_eq!(
+        routes,
+        vec![
+            "free.js:3 /free",
+            "items.js:3 /items",
+            "orders.mjs:3 /orders/:id",
+            "users.js:3 /api/users/:id",
+        ]
+    );
+    assert_eq!(
+        unsupported,
+        vec![
+            "a.js:4 /a mount_prefix_not_resolved",
+            "b.js:4 /b mount_prefix_not_resolved",
+            "legacy.js:3 /old mount_prefix_not_resolved",
+        ]
+    );
+
+    // 동적 `require`는 어느 라우터든 붙였을 수 있다. 내보내지 않은 `app`은 그대로다.
+    let server = "const express = require(\"express\");\nconst app = express();\napp.get(\"/health\", h);\napp.use(\"/plugin\", require(name));\n";
+    let found = detect_project(&[("server.js", server), ("users.js", users.as_str())]);
+    assert_eq!(found.0, vec!["server.js:3 /health"]);
+    assert_eq!(found.1, vec!["users.js:3 /:id mount_prefix_not_resolved"]);
+
+    // FastAPI: 해석하지 못한 상대 import를 붙이면 최상위 라우터의 prefix를 확정할 수 없다.
+    let main = "from fastapi import FastAPI\nfrom .gone import router\napp = FastAPI()\napp.include_router(router, prefix=\"/x\")\n";
+    let users = "from fastapi import APIRouter\nrouter = APIRouter(prefix=\"/users\")\n@router.get(\"/\")\ndef f():\n    return 1\n";
+    let found = detect_project(&[("main.py", main), ("users.py", users)]);
+    assert!(found.0.is_empty());
+    assert_eq!(found.1, vec!["users.py:3 / router_prefix_not_resolved"]);
+}
+
 /// #407: 기본 import 별칭·이름 import·별칭 이름 import로 만든 Express 수신 객체를 인정하고,
 /// 다른 모듈에서 가져온 같은 이름은 Express 수신 객체가 아니다.
 #[test]

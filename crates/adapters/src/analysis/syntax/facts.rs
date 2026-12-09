@@ -9,9 +9,11 @@
 
 use tree_sitter::Node;
 use unfolding_domain::analysis::extraction::graph::Language;
-use unfolding_domain::analysis::extraction::routes::{Binding, CallFact, RouteFacts};
+use unfolding_domain::analysis::extraction::routes::{
+    Binding, CallFact, ExportFact, ModuleRef, RouteFacts,
+};
 
-use super::{Source, js_string, line, named_children, walk};
+use super::{Source, has_child, js_local_exports, js_string, line, named_children, walk};
 
 /// 호출 체인을 따라가는 최대 길이.
 const MAX_CHAIN: usize = 64;
@@ -59,7 +61,20 @@ pub(super) fn collect(root: Node, src: Source, language: Language) -> RouteFacts
         }
         true
     });
+    match language {
+        Language::TypeScript | Language::JavaScript => js_module_facts(root, src, &mut facts),
+        Language::Python => py_module_facts(root, src, &mut facts),
+        _ => {}
+    }
     facts
+}
+
+fn export(facts: &mut RouteFacts, name: &str, local: Option<&str>, at: Node) {
+    facts.exports.push(ExportFact {
+        name: name.to_owned(),
+        local: local.map(str::to_owned),
+        offset: at.start_byte(),
+    });
 }
 
 /// 주석을 뺀 인자 노드.
@@ -111,6 +126,15 @@ fn last_ident(a: &[Node], src: Source) -> Option<String> {
         .find(|x| x.kind() != "keyword_argument")
         .filter(|x| x.kind() == "identifier")
         .map(|x| src.text(*x).to_owned())
+}
+
+/// 마지막 위치 인자가 `식별자.속성`이면 두 이름. `kind`·`property`는 언어별 노드·필드 이름이다.
+fn last_member(a: &[Node], src: Source, kind: &str, property: &str) -> Option<(String, String)> {
+    let x = a.iter().rev().find(|x| x.kind() != "keyword_argument")?;
+    let object = x.child_by_field_name("object")?;
+    let name = x.child_by_field_name(property)?;
+    (x.kind() == kind && object.kind() == "identifier")
+        .then(|| (src.text(object).to_owned(), src.text(name).to_owned()))
 }
 
 /// 수신 객체가 호출이면 체인 맨 앞 호출 대상 (`Router::new().route(..)` → `Router::new`).
@@ -209,6 +233,106 @@ fn js_resolve(callee: &str, aliases: &[(String, String)]) -> String {
     }
 }
 
+/// `require("./m")`의 모듈 참조. 줄은 #37이 `require` import를 적는 호출 노드의 줄이다.
+fn js_require(n: Node, src: Source) -> Option<ModuleRef> {
+    let function = n.child_by_field_name("function")?;
+    if n.kind() != "call_expression" || src.text(function) != "require" {
+        return None;
+    }
+    let first = args(n.child_by_field_name("arguments")).into_iter().next();
+    Some(ModuleRef {
+        line: line(n),
+        imported: None,
+        literal: first.and_then(|f| js_string(f, src)).is_some(),
+    })
+}
+
+/// 최상위 import·`require` 지역 이름과 export (`export default r`, `export { r }`,
+/// `export const r = ..`, `module.exports = r`).
+fn js_module_facts(root: Node, src: Source, facts: &mut RouteFacts) {
+    for stmt in named_children(root) {
+        match stmt.kind() {
+            "import_statement" if stmt.child_by_field_name("source").is_some() => {
+                let names = named_children(stmt)
+                    .into_iter()
+                    .filter(|c| c.kind() == "import_clause")
+                    .flat_map(named_children);
+                for c in names {
+                    let pairs: Vec<(Node, String)> = match c.kind() {
+                        "identifier" => vec![(c, "default".to_owned())],
+                        "named_imports" => named_children(c)
+                            .into_iter()
+                            .filter(|s| s.kind() == "import_specifier")
+                            .filter_map(|s| {
+                                let name = s.child_by_field_name("name")?;
+                                let local = s.child_by_field_name("alias").unwrap_or(name);
+                                Some((local, super::js_spec_name(s, src)))
+                            })
+                            .collect(),
+                        _ => Vec::new(),
+                    };
+                    for (local, imported) in pairs {
+                        let r = ModuleRef {
+                            line: line(stmt),
+                            imported: Some(imported),
+                            literal: true,
+                        };
+                        facts.imports.push((src.text(local).to_owned(), r));
+                    }
+                }
+            }
+            "export_statement" if stmt.child_by_field_name("source").is_none() => {
+                for (local, public) in js_local_exports(stmt, src) {
+                    export(facts, &public, Some(local.as_str()), stmt);
+                }
+                let value = stmt.child_by_field_name("value");
+                let declaration = stmt.child_by_field_name("declaration");
+                if value.is_some_and(|v| v.kind() != "identifier")
+                    || (value.is_none() && has_child(stmt, "default"))
+                {
+                    export(facts, "default", None, stmt);
+                }
+                for d in declaration.map(named_children).unwrap_or_default() {
+                    let name = d.child_by_field_name("name");
+                    if d.kind() == "variable_declarator"
+                        && name.is_some_and(|n| n.kind() == "identifier")
+                    {
+                        let name = src.field(d, "name");
+                        export(facts, name, Some(name), stmt);
+                    }
+                }
+            }
+            "expression_statement" => {
+                let Some(a) = named_children(stmt).into_iter().next() else {
+                    continue;
+                };
+                let left = a.child_by_field_name("left");
+                if a.kind() == "assignment_expression"
+                    && left.is_some_and(|l| src.text(l) == "module.exports")
+                {
+                    let right = a.child_by_field_name("right");
+                    let local = right
+                        .filter(|r| r.kind() == "identifier")
+                        .map(|r| src.text(r));
+                    export(facts, "module.exports", local, stmt);
+                }
+            }
+            "lexical_declaration" | "variable_declaration" => {
+                for d in named_children(stmt) {
+                    let name = d.child_by_field_name("name");
+                    let r = d
+                        .child_by_field_name("value")
+                        .and_then(|v| js_require(v, src));
+                    if let (Some(name), Some(r)) = (name.filter(|n| n.kind() == "identifier"), r) {
+                        facts.imports.push((src.text(name).to_owned(), r));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 fn js_call(call: Node, src: Source, aliases: &[(String, String)]) -> Option<CallFact> {
     let function = call.child_by_field_name("function")?;
     let (receiver, chain, at) = match function.kind() {
@@ -246,6 +370,8 @@ fn js_call(call: Node, src: Source, aliases: &[(String, String)]) -> Option<Call
         last_ident: last_ident(&a, src),
         kwargs: Vec::new(),
         owner: None,
+        last_module: a.last().and_then(|x| js_require(*x, src)),
+        last_member: last_member(&a, src, "member_expression", "property"),
     })
 }
 
@@ -382,6 +508,42 @@ fn py_string<'a>(n: Node, src: Source<'a>) -> Option<&'a str> {
     }
 }
 
+/// 최상위 `from m import a as b`의 지역 이름과, 최상위 대입 이름(다른 모듈이 import할 수 있다).
+fn py_module_facts(root: Node, src: Source, facts: &mut RouteFacts) {
+    for stmt in named_children(root) {
+        match stmt.kind() {
+            "import_from_statement" => {
+                let mut cursor = stmt.walk();
+                for n in stmt.children_by_field_name("name", &mut cursor) {
+                    let (name, local) = match n.kind() {
+                        "aliased_import" => (src.field(n, "name"), src.field(n, "alias")),
+                        _ => (src.text(n), src.text(n)),
+                    };
+                    if name.contains('.') || local.is_empty() {
+                        continue;
+                    }
+                    let r = ModuleRef {
+                        line: line(stmt),
+                        imported: Some(name.to_owned()),
+                        literal: true,
+                    };
+                    facts.imports.push((local.to_owned(), r));
+                }
+            }
+            "expression_statement" => {
+                for a in named_children(stmt) {
+                    let left = a.child_by_field_name("left");
+                    if a.kind() == "assignment" && left.is_some_and(|l| l.kind() == "identifier") {
+                        let name = src.field(a, "left");
+                        export(facts, name, Some(name), a);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// `@app.get("/path")`.
 fn py_decorator(decorator: Node, src: Source) -> Option<CallFact> {
     let call = named_children(decorator)
@@ -439,6 +601,8 @@ fn py_call_fact(call: Node, at: Node, src: Source) -> Option<CallFact> {
         last_ident: last_ident(&a, src),
         kwargs: py_kwargs(&a, src),
         owner: None,
+        last_module: None,
+        last_member: last_member(&a, src, "attribute", "attribute"),
     })
 }
 
@@ -548,6 +712,8 @@ fn rust_call(call: Node, src: Source) -> Option<CallFact> {
         last_ident: last_ident(&a, src),
         kwargs: Vec::new(),
         owner: rust_chain_owner(call, src),
+        last_module: None,
+        last_member: None,
     })
 }
 

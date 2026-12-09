@@ -1,0 +1,283 @@
+//! 게시 snapshot 저장(#428): 게시·불변·실패 시 이전 게시 유지·가드·차단 후 삭제.
+
+use std::time::Duration;
+
+use serde_json::json;
+use sqlx::{PgPool, types::Uuid};
+use unfolding_adapters::analysis_snapshots::*;
+use unfolding_adapters::projects::{
+    ConnectionState, ConnectionTransition, NewProject, create_project, transition_connection,
+};
+
+async fn user(pool: &PgPool) -> Uuid {
+    sqlx::query_scalar("INSERT INTO users DEFAULT VALUES RETURNING id")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// 사용자 한 명이 소유한 활성 프로젝트를 만든다.
+async fn project(pool: &PgPool, owner_id: Uuid) -> Uuid {
+    let installation_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO github_installations (app_id, environment, installation_id, account_id,
+         account_type, repository_selection, contents_read, metadata_read, status, verified_at)
+         VALUES (10,'development',20,30,'Organization','selected',true,true,'active',now())
+         ON CONFLICT (app_id, environment, installation_id) DO UPDATE SET account_id = 30
+         RETURNING id",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let integration_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO github_integrations (user_id, installation_id, github_user_id, status,
+         verified_at) VALUES ($1,$2,40,'active',now()) RETURNING id",
+    )
+    .bind(owner_id)
+    .bind(installation_id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let record = NewProject {
+        owner_id,
+        integration_id,
+        repository_id: 50,
+        selected_branch: "main".into(),
+    };
+    create_project(pool, &record).await.unwrap().unwrap()
+}
+
+fn snapshot(project_id: Uuid, generation: i64, sha: char) -> NewSnapshot {
+    NewSnapshot {
+        project_id,
+        generation,
+        target_sha: sha.to_string().repeat(40),
+        analyzer_version: "analysis-v1".into(),
+        config_hash: "0".repeat(64),
+        job_id: None,
+        results: vec![StageResult {
+            stage: "manifest".into(),
+            schema_version: "manifest-v1".into(),
+            result: json!({ "sha": sha.to_string() }),
+        }],
+    }
+}
+
+async fn count(pool: &PgPool, table: &str) -> i64 {
+    sqlx::query_scalar(&format!("SELECT count(*) FROM {table}"))
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn publishing_moves_the_pointer_and_keeps_snapshots_immutable(pool: PgPool) {
+    let owner = user(&pool).await;
+    let id = project(&pool, owner).await;
+    assert_eq!(current(&pool, owner, id).await.unwrap(), None);
+
+    let first = snapshot(id, 1, 'a');
+    let Publish::Published(first_id) = publish(&pool, owner, &first).await.unwrap() else {
+        panic!("first publish fenced");
+    };
+    let now = current(&pool, owner, id).await.unwrap().unwrap();
+    assert_eq!(now.snapshot_id, first_id);
+    assert_eq!(now.target_sha, first.target_sha);
+    assert_eq!(now.results, first.results);
+
+    let Publish::Published(second_id) = publish(&pool, owner, &snapshot(id, 1, 'b')).await.unwrap()
+    else {
+        panic!("second publish fenced");
+    };
+    assert_eq!(
+        current(&pool, owner, id)
+            .await
+            .unwrap()
+            .unwrap()
+            .snapshot_id,
+        second_id
+    );
+
+    // 같은 식별로 다시 게시하면 결과를 덮지 않고 기존 snapshot을 다시 가리킨다.
+    let mut again = snapshot(id, 1, 'a');
+    again.results[0].result = json!({ "changed": true });
+    assert_eq!(
+        publish(&pool, owner, &again).await.unwrap(),
+        Publish::Published(first_id)
+    );
+    let now = current(&pool, owner, id).await.unwrap().unwrap();
+    assert_eq!(now.snapshot_id, first_id);
+    assert_eq!(now.results, first.results);
+    assert_eq!(count(&pool, "analysis_snapshots").await, 2);
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn a_failed_publish_keeps_the_previous_publication(pool: PgPool) {
+    let owner = user(&pool).await;
+    let id = project(&pool, owner).await;
+    let Publish::Published(kept) = publish(&pool, owner, &snapshot(id, 1, 'a')).await.unwrap()
+    else {
+        panic!("publish fenced");
+    };
+
+    // 결과 행이 두 번째에서 실패하도록 같은 단계를 두 번 넣는다(PK 충돌).
+    let mut broken = snapshot(id, 1, 'b');
+    broken.results.push(broken.results[0].clone());
+    assert!(publish(&pool, owner, &broken).await.is_err());
+
+    // 계약 밖 값(SHA 형식)도 마찬가지다.
+    let mut invalid = snapshot(id, 1, 'c');
+    invalid.target_sha = "not-a-sha".into();
+    assert!(publish(&pool, owner, &invalid).await.is_err());
+    let mut bad_stage = snapshot(id, 1, 'd');
+    bad_stage.results[0].stage = "Manifest-Stage".into();
+    assert!(publish(&pool, owner, &bad_stage).await.is_err());
+    let mut oversized = snapshot(id, 1, 'e');
+    oversized.results[0].result = json!({ "blob": "x".repeat(1_048_577) });
+    assert!(publish(&pool, owner, &oversized).await.is_err());
+
+    assert_eq!(
+        current(&pool, owner, id)
+            .await
+            .unwrap()
+            .unwrap()
+            .snapshot_id,
+        kept
+    );
+    assert_eq!(count(&pool, "analysis_snapshots").await, 1);
+    assert_eq!(count(&pool, "analysis_snapshot_results").await, 1);
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn the_guard_fences_stale_generations_strangers_and_blocked_projects(pool: PgPool) {
+    let owner = user(&pool).await;
+    let stranger = user(&pool).await;
+    let id = project(&pool, owner).await;
+    publish(&pool, owner, &snapshot(id, 1, 'a')).await.unwrap();
+
+    assert_eq!(
+        publish(&pool, stranger, &snapshot(id, 1, 'b'))
+            .await
+            .unwrap(),
+        Publish::Fenced
+    );
+    assert_eq!(current(&pool, stranger, id).await.unwrap(), None);
+    assert_eq!(
+        publish(&pool, owner, &snapshot(id, 2, 'b')).await.unwrap(),
+        Publish::Fenced
+    );
+
+    let suspend = ConnectionTransition {
+        project_id: id,
+        owner_id: owner,
+        generation: 1,
+        target: ConnectionState::Suspended,
+    };
+    assert!(transition_connection(&pool, &suspend).await.unwrap());
+    // 소스를 가져올 때의 generation(1)으로는 게시할 수 없고, 읽기도 바로 막힌다.
+    assert_eq!(
+        publish(&pool, owner, &snapshot(id, 1, 'b')).await.unwrap(),
+        Publish::Fenced
+    );
+    assert_eq!(
+        publish(&pool, owner, &snapshot(id, 2, 'b')).await.unwrap(),
+        Publish::Fenced
+    );
+    assert_eq!(current(&pool, owner, id).await.unwrap(), None);
+    assert_eq!(count(&pool, "analysis_snapshots").await, 1);
+}
+
+async fn move_to(pool: &PgPool, owner: Uuid, id: Uuid, generation: i64, target: ConnectionState) {
+    let change = ConnectionTransition {
+        project_id: id,
+        owner_id: owner,
+        generation,
+        target,
+    };
+    assert!(transition_connection(pool, &change).await.unwrap());
+}
+
+/// 소유자가 다른 프로젝트를 만들고 snapshot 하나를 게시한다.
+async fn published(pool: &PgPool) -> (Uuid, Uuid) {
+    let owner = user(pool).await;
+    let id = project(pool, owner).await;
+    publish(pool, owner, &snapshot(id, 1, 'a')).await.unwrap();
+    (owner, id)
+}
+
+async fn snapshots_of(pool: &PgPool, id: Uuid) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM analysis_snapshots WHERE project_id = $1")
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+async fn backdate(pool: &PgPool, sql: &str) {
+    sqlx::query(sql).execute(pool).await.unwrap();
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn blocked_snapshots_are_purged_after_the_retention_only(pool: PgPool) {
+    use ConnectionState::*;
+    let week = Duration::from_secs(7 * 24 * 60 * 60);
+    let (s_owner, suspended) = published(&pool).await;
+    let (d_owner, disconnected) = published(&pool).await;
+    let (x_owner, deleting) = published(&pool).await;
+    let (r_owner, reactivated) = published(&pool).await;
+    let (_, active) = published(&pool).await;
+    move_to(&pool, s_owner, suspended, 1, Suspended).await;
+    move_to(&pool, d_owner, disconnected, 1, Disconnected).await;
+    move_to(&pool, x_owner, deleting, 1, Deleting).await;
+    move_to(&pool, r_owner, reactivated, 1, Suspended).await;
+
+    // 처음 보면 차단 시작 시각만 기록하고 아직 지우지 않는다.
+    assert_eq!(purge_blocked(&pool, week).await.unwrap(), 0);
+    backdate(
+        &pool,
+        "UPDATE analysis_publications SET blocked_since = now() - interval '8 days'",
+    )
+    .await;
+    backdate(
+        &pool,
+        "UPDATE projects SET updated_at = now() - interval '30 days'",
+    )
+    .await;
+    // 차단 상태끼리의 전이(정지 -> 연결 해제)는 기한을 다시 시작하지 않는다.
+    move_to(&pool, s_owner, suspended, 2, Disconnected).await;
+    // 다시 활성이 되면 기록이 지워지고 지우지 않는다.
+    move_to(&pool, r_owner, reactivated, 2, Active).await;
+
+    assert_eq!(purge_blocked(&pool, week).await.unwrap(), 3);
+    for id in [suspended, disconnected, deleting] {
+        assert_eq!(snapshots_of(&pool, id).await, 0);
+    }
+    for id in [reactivated, active] {
+        assert_eq!(snapshots_of(&pool, id).await, 1);
+    }
+    let cleared: bool = sqlx::query_scalar(
+        "SELECT blocked_since IS NULL FROM analysis_publications WHERE project_id = $1",
+    )
+    .bind(reactivated)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(cleared);
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn deleting_the_project_cascades_to_every_snapshot_row(pool: PgPool) {
+    let (_, id) = published(&pool).await;
+    // 프로젝트 행이 지워지면(#67) snapshot·결과·게시도 함께 지워진다.
+    sqlx::query("DELETE FROM projects WHERE id = $1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for table in [
+        "analysis_snapshots",
+        "analysis_snapshot_results",
+        "analysis_publications",
+    ] {
+        assert_eq!(count(&pool, table).await, 0, "{table}");
+    }
+}

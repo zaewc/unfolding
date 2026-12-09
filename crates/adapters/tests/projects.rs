@@ -658,12 +658,12 @@ async fn ensuring_a_suspended_project_reactivates_it_once_the_installation_is_us
     assert_eq!(state_of(&pool, id).await, ("suspended".into(), 2));
     assert_eq!(ensured(&pool, &record).await, None);
     lift_denials(&pool).await;
-    sqlx::query("UPDATE github_installations SET verified_at = NULL")
+    sqlx::query("UPDATE github_installations SET status = 'pending', verified_at = NULL")
         .execute(&pool)
         .await
         .unwrap();
     assert_eq!(ensured(&pool, &record).await, None);
-    sqlx::query("UPDATE github_installations SET verified_at = now()")
+    sqlx::query("UPDATE github_installations SET status = 'active', verified_at = now()")
         .execute(&pool)
         .await
         .unwrap();

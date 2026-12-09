@@ -562,6 +562,41 @@ fn route_receivers_resolve_by_scope_and_router_evidence() {
     );
 }
 
+/// #407: 기본 import 별칭·이름 import·별칭 이름 import로 만든 Express 수신 객체를 인정하고,
+/// 다른 모듈에서 가져온 같은 이름은 Express 수신 객체가 아니다.
+#[test]
+fn express_constructors_resolve_through_import_aliases() {
+    let rules = RuleSet::builtin().expect("rules");
+    let aliased = "import createApp, { Router, Router as R } from \"express\";\nimport * as ex from \"express\";\nconst app = createApp();\nconst a = Router();\nconst b = R();\nconst c = ex.Router();\napp.get(\"/app\", h);\na.post(\"/a\", h);\nb.put(\"/b\", h);\nc.delete(\"/c\", h);\n";
+    let other = "import express from \"express\";\nimport { Router } from \"other\";\nconst r = Router();\nr.get(\"/fake\", h);\n";
+    let files: Vec<_> = [("aliased.ts", aliased), ("other.ts", other)]
+        .iter()
+        .filter_map(|(path, content)| extract_all(path, content, Limits::default()))
+        .collect();
+    let d = detect_routes(&rules, &files, &[]);
+    let routes: Vec<_> = d
+        .routes
+        .iter()
+        .map(|r| (r.file.as_str(), r.method.as_str(), r.path.as_str()))
+        .collect();
+    assert_eq!(
+        routes,
+        vec![
+            ("aliased.ts", "GET", "/app"),
+            ("aliased.ts", "POST", "/a"),
+            ("aliased.ts", "PUT", "/b"),
+            ("aliased.ts", "DELETE", "/c"),
+        ]
+    );
+    assert!(d.unsupported.is_empty(), "{:?}", d.unsupported);
+    let ignored: Vec<_> = d
+        .ignored
+        .iter()
+        .map(|i| (i.file.as_str(), i.reason.as_str()))
+        .collect();
+    assert_eq!(ignored, vec![("other.ts", "receiver_not_express_instance")]);
+}
+
 /// PR #403 리뷰 재현 사례: 구조 분해 매개변수와 Rust 클로저 매개변수는 바깥 바인딩을 가리고,
 /// 블록 안 `var`는 함수 전체에서 보인다.
 #[test]

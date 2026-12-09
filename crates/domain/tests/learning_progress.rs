@@ -1,6 +1,7 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use unfolding_domain::learning::catalog::{Catalog, seed};
+use unfolding_domain::learning::mastery::LessonProgress;
 use unfolding_domain::learning::path::*;
 use unfolding_domain::learning::progress::*;
 
@@ -146,4 +147,34 @@ fn modules_link_to_every_path_that_contains_them() {
 
     let unused = module_links("rust.ownership", &features, &technologies);
     assert!(unused.features.is_empty() && unused.technologies.is_empty());
+}
+
+#[test]
+fn verified_lessons_complete_the_concept_on_both_paths() {
+    let c = catalog();
+    let feature = login(&c);
+    let technology = react(&c);
+
+    let mut progress: BTreeMap<String, LessonProgress> = BTreeMap::new();
+    for concept in ["js.modules", "react.components"] {
+        let lesson = progress.entry(concept.to_owned()).or_default();
+        lesson.start("v1");
+        lesson.practice("v1").expect("practice");
+        lesson.verify("v1").expect("verify");
+    }
+    // Practiced but not verified is not completed.
+    let async_lesson = progress.entry("js.async".to_owned()).or_default();
+    async_lesson.start("v1");
+    async_lesson.practice("v1").expect("practice");
+
+    let completed = completed_concepts(&progress);
+    assert_eq!(completed, set(&["js.modules", "react.components"]));
+    assert_eq!(path_progress(&feature.modules, &completed).completed, 2);
+    assert_eq!(path_progress(&technology.modules, &completed).completed, 2);
+
+    // A new lesson version asks for reverification but keeps the concept completed.
+    let components = progress.get_mut("react.components").expect("components");
+    components.start("v2");
+    assert!(components.needs_reverification());
+    assert_eq!(completed_concepts(&progress), completed);
 }

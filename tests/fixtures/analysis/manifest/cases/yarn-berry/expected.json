@@ -1,0 +1,17 @@
+{
+  "case": "yarn-berry",
+  "contract_version": "manifest-v1",
+  "manifests": [
+    {"path": "package.json", "ecosystem": "npm", "lockfile": "yarn.lock"},
+    {"path": "packages/app/package.json", "ecosystem": "npm", "lockfile": "yarn.lock"},
+    {"path": "packages/lib/package.json", "ecosystem": "npm", "lockfile": "yarn.lock"}
+  ],
+  "dependencies": [
+    {"ecosystem": "npm", "manifest_path": "package.json", "name": "typescript", "declared": "^5.4.0", "resolved": "5.4.5", "scope": "dev", "source": "registry"},
+    {"ecosystem": "npm", "manifest_path": "packages/app/package.json", "name": "@scope/pkg", "declared": "^2.0.0", "resolved": "2.1.0", "scope": "runtime", "source": "registry"},
+    {"ecosystem": "npm", "manifest_path": "packages/app/package.json", "name": "left-pad", "declared": "^1.3.0", "resolved": "1.3.0", "scope": "runtime", "source": "registry"},
+    {"ecosystem": "npm", "manifest_path": "packages/app/package.json", "name": "lib", "declared": "workspace:^", "resolved": null, "scope": "runtime", "source": "workspace"},
+    {"ecosystem": "npm", "manifest_path": "packages/app/package.json", "name": "missing", "declared": "^1.0.0", "resolved": null, "scope": "dev", "source": "registry"}
+  ],
+  "unsupported": []
+}

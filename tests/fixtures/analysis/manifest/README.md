@@ -1,7 +1,7 @@
 # Manifest·Lockfile 합성 fixture
 
 > **[제안]** #36 의존성 파서의 입출력 계약과 사례. 실제 저장소가 아니라 직접 작성한 합성 파일이다.
-> npm(`pnpm-lock.yaml` 6·9와 `yarn.lock` v1의 version 포함)·Go·Python(`requirements*.txt`·`pyproject.toml`·`Pipfile`)·Cargo(`Cargo.toml`·`Cargo.lock`) 파서는 `crates/domain/src/analysis/extraction/manifest.rs`에 있다. 이 fixture는 구현이 맞춰야 할 기대값이다.
+> npm(`pnpm-lock.yaml` 6·9와 `yarn.lock` v1·Berry의 version 포함)·Go·Python(`requirements*.txt`·`pyproject.toml`·`Pipfile`)·Cargo(`Cargo.toml`·`Cargo.lock`) 파서는 `crates/domain/src/analysis/extraction/manifest.rs`에 있다. 이 fixture는 구현이 맞춰야 할 기대값이다.
 > 입력 파일은 #35 inventory를 통과한 `include` 항목이라고 가정한다.
 
 ## 사례
@@ -13,6 +13,7 @@
 | `npm-lock-v3` | npm | runtime·dev·peer 구분, lock으로 resolved 채우기, peer는 lock에 없으면 `null` |
 | `npm-workspace` | npm | workspace 멤버 여러 개, `*` 내부 참조는 `workspace`, lock 없음 |
 | `yarn-lock-v1` | npm | `package-lock.json` 없이 `yarn.lock` v1의 `name@range` 키로 resolved 채우기, 스코프 패키지, lock에 없으면 `null` |
+| `yarn-berry` | npm | `__metadata`가 있는 Berry `yarn.lock`, `name@npm:range` 서술자를 선언 범위와 맞추기, 여러 서술자 키, 스코프 패키지, workspace 멤버가 루트 lock 사용 |
 | `pnpm-workspace` | npm | `pnpm-lock.yaml` v9의 `importers`로 멤버별 resolved 채우기, 피어 접미사 `(…)` 제거, `link:` 워크스페이스, 빈 importer, 여러 YAML 문서 |
 | `cargo-workspace` | Cargo | `=` 정확 고정, path 의존성, dev 의존성, 범위 선언을 `Cargo.lock`의 레지스트리 버전으로 채우기 |
 | `python-requirements` | Python | `==`만 resolved, 범위·무제약·git 의존성, `-r` 참조 미추적 |
@@ -66,7 +67,7 @@
   `crates/domain/src/analysis/extraction/manifest.rs`의 `fixture_cases_match_expected`가 소비한다 (2026-11-30).
 - **[미결정]** `cargo-workspace`와 Cargo 단위 테스트는 같은 테스트가 소비하지만, 이 환경에서는 빌드 스크립트 실행이 막혀 로컬 실행을 못 했으므로 CI 통과 전까지 확인되지 않았다.
 - **[미결정]** `python-pyproject`·`python-pipfile`·`pnpm-workspace`와 단위 테스트도 로컬 실행을 못 했으므로 CI 통과 전까지 확인되지 않았다.
-- lockfileVersion 6·9가 아닌 pnpm lockfile, Poetry·uv lockfile과 v1이 아닌 `yarn.lock`은 `lockfile_not_supported`로 남긴다.
+- lockfileVersion 6·9가 아닌 pnpm lockfile, Poetry·uv lockfile과 v1·Berry가 아닌 `yarn.lock`은 `lockfile_not_supported`로 남긴다.
 - pnpm 등 실제 도구가 만드는 형식의 세부는 구현 PR에서 공식 문서를 확인해 맞춘다.
 
 ## Cargo 근거
@@ -86,7 +87,8 @@
 
 - **[확인]** 2026-12-08 공식 Yarn 1(Classic) 문서 <https://classic.yarnpkg.com/en/docs/yarn-lock> 원문을 읽었다. 문서의 예시에서 확인한 것: 헤더 `# yarn lockfile v1`, 따옴표 없는 키 줄 `package-1@^1.0.0:`, 한 항목이 여러 범위를 쉼표로 묶는 `package-4@^4.0.0, package-4@^4.5.0:`, 두 칸 들여쓴 `version "1.0.3"`·`resolved "…"`, 중첩 `dependencies` 블록, 프로젝트 루트의 최상위 `yarn.lock` 하나만 쓰고 의존성 안의 `yarn.lock`은 무시한다는 문장.
 - **[미결정]** 문서에 없는 것: 스코프 패키지 등 특수 문자의 따옴표 규칙, `integrity`·`optionalDependencies` 필드, workspace 동작. 파서는 키의 큰따옴표를 벗기고(**[추론]**) `version`만 읽으며, workspace 멤버는 `package-lock.json`과 같은 규칙으로 `workspaces`를 선언한 상위 디렉터리의 `yarn.lock`을 쓴다(**[추론]**).
-- **[미결정]** Yarn Berry(2+) 형식은 공식 문서 페이지(<https://yarnpkg.com/features/lockfile>)가 2026-12-08에 404여서 확인하지 못했다. v1 헤더가 없는 `yarn.lock`은 읽지 않고 `lockfile_not_supported`로 둔다.
+- **[확인]** Yarn Berry(2+) 형식: 공식 문서 페이지(<https://yarnpkg.com/features/lockfile>, <https://yarnpkg.com/advanced/lockfile>)는 2026-12-09에도 404였다. 대신 Yarn 저장소 자체의 lockfile <https://raw.githubusercontent.com/yarnpkg/berry/master/yarn.lock> 앞부분을 2026-12-09에 확인했다: 주석 헤더, 최상위 `__metadata:`(`version: 10`, `cacheKey: 10`), 큰따옴표로 감싼 키에 `name@npm:range` 서술자를 `, `로 묶음(스코프 패키지 포함), 두 칸 들여쓴 따옴표 없는 `version: x.y.z`, `resolution`·`checksum`·`languageName`·`linkType` 필드, 네 칸 들여쓴 `dependencies` 값의 `npm:` 접두사.
+- **[미결정]** 위에서 읽은 부분에는 따옴표 없는 키, `@workspace:`·`patch:` 항목이 없었다. fixture의 workspace 항목(`0.0.0-use.local`)은 추론이다 **[추론]**. 파서는 `__metadata:` 줄이 있으면 Berry로 보고, 서술자를 그대로 넣고 `npm:` 서술자는 `name@range`로도 넣는다. 그래서 `package.json`의 선언 `^1.3.0`은 `name@npm:^1.3.0`과, `npm:other@^2` 같은 별칭 선언은 서술자 그대로 맞춰진다. 어느 쪽도 아니면 `lockfile_not_supported`다.
 
 ## pyproject 근거
 

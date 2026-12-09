@@ -1,0 +1,11 @@
+{
+  "name": "app",
+  "dependencies": {
+    "@scope/pkg": "^2.0.0",
+    "left-pad": "^1.3.0",
+    "lib": "workspace:^"
+  },
+  "devDependencies": {
+    "missing": "^1.0.0"
+  }
+}

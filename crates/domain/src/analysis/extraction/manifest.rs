@@ -5,8 +5,8 @@
 //! 계약과 기대값은 `tests/fixtures/analysis/manifest/`에 있다.
 //!
 //! 지원: npm(`package.json`, `package-lock.json` v1–v3, `yarn.lock` v1의 version), Python(`requirements*.txt`), Go(`go.mod`),
-//! Cargo(`Cargo.toml`, `Cargo.lock`, workspace 상속).
-//! pyproject·Pipfile manifest와 pnpm lockfile, v1이 아닌 `yarn.lock`은 `unsupported`로 남긴다.
+//! Cargo(`Cargo.toml`, `Cargo.lock`, workspace 상속), Python `pyproject.toml`(PEP 621·735, Poetry).
+//! Pipfile manifest와 pnpm·Poetry·uv lockfile, v1이 아닌 `yarn.lock`은 `unsupported`로 남긴다.
 
 use std::collections::{HashMap, HashSet};
 
@@ -182,11 +182,12 @@ pub fn extract<'a>(files: &'a [SourceFile<'a>]) -> Extraction {
                     cargo_state.used_locks.insert(lock);
                 }
             }
-            "pyproject.toml" | "Pipfile" => {
-                out.skip(f.path, UnsupportedReason::ParserNotImplemented, None)
-            }
+            "pyproject.toml" => pyproject(f, &mut out),
+            "Pipfile" => out.skip(f.path, UnsupportedReason::ParserNotImplemented, None),
             n if n.starts_with("requirements") && n.ends_with(".txt") => python(f, &mut out),
-            "pnpm-lock.yaml" => out.skip(f.path, UnsupportedReason::LockfileNotSupported, None),
+            "pnpm-lock.yaml" | "poetry.lock" | "uv.lock" => {
+                out.skip(f.path, UnsupportedReason::LockfileNotSupported, None)
+            }
             "yarn.lock" if !npm_state.yarn.iter().any(|(p, _)| *p == f.path) => {
                 out.skip(f.path, UnsupportedReason::LockfileNotSupported, None)
             }
@@ -750,21 +751,30 @@ fn cargo_spec(
     let t = value.as_table()?;
     let field = |k: &str| t.get(k).and_then(toml::Value::as_str);
     let name = field("package").unwrap_or(key).to_owned();
+    let (declared, source) = toml_source(t)?;
+    Some((name, declared, source))
+}
+
+/// Cargo·Poetry 의존성 표의 (declared, source). `git`이 있으면 git(`declared`는 `version`,
+/// 없으면 `@tag|branch|rev`), `path`가 있으면 path, `version`만 있으면 registry다.
+fn toml_source(t: &toml::Table) -> Option<(Option<String>, DependencySource)> {
+    let field = |k: &str| t.get(k).and_then(toml::Value::as_str);
     let version = field("version").map(str::to_owned);
-    let (declared, source) = if t.contains_key("git") {
+    if t.contains_key("git") {
         let git_ref = ["tag", "branch", "rev"]
             .iter()
             .find_map(|k| field(k))
             .map(|r| format!("@{r}"));
-        (version.or(git_ref), DependencySource::Git)
+        Some((version.or(git_ref), DependencySource::Git))
     } else if t.contains_key("path") {
-        (version, DependencySource::Path)
-    } else if version.is_some() {
-        (version, DependencySource::Registry)
+        Some((version, DependencySource::Path))
     } else {
-        return None;
-    };
-    Some((name, declared, source))
+        version.map(|v| (Some(v), DependencySource::Registry))
+    }
+}
+
+fn toml_table(v: Option<&toml::Value>) -> Option<&toml::Table> {
+    v.and_then(toml::Value::as_table)
 }
 
 /// `=1.2.3`처럼 세 자리가 모두 있는 `=` 요구사항만 정확한 버전이다. `=1.2`는 범위다.
@@ -973,6 +983,173 @@ fn pinned(declared: &str) -> Option<String> {
     (!v.is_empty() && !v.contains([',', '*'])).then(|| v.to_owned())
 }
 
+// ---- Python pyproject ----
+
+/// `pyproject.toml`. PEP 621 `[project]`, PEP 735 `[dependency-groups]`, Poetry `[tool.poetry]`를
+/// 읽는다. 빌드 백엔드가 채우는 `dynamic` 의존성은 실행하지 않고 `directive_not_applied`로 남긴다.
+fn pyproject(f: &SourceFile, out: &mut Extraction) {
+    let Ok(doc) = f.content.parse::<toml::Table>() else {
+        out.skip(f.path, UnsupportedReason::ParseError, None);
+        return;
+    };
+    out.manifests.push(Manifest {
+        path: f.path.to_owned(),
+        ecosystem: Ecosystem::Python,
+        lockfile: None,
+    });
+    if let Some(project) = toml_table(doc.get("project")) {
+        if let Some(list) = project.get("dependencies") {
+            pep508_list(f.path, "project.dependencies", list, Scope::Runtime, out);
+        }
+        for (extra, list) in toml_table(project.get("optional-dependencies"))
+            .into_iter()
+            .flatten()
+        {
+            let section = format!("project.optional-dependencies.{extra}");
+            pep508_list(f.path, &section, list, Scope::Runtime, out);
+        }
+        let dynamic = project.get("dynamic").and_then(toml::Value::as_array);
+        for key in dynamic
+            .into_iter()
+            .flatten()
+            .filter_map(toml::Value::as_str)
+        {
+            if key == "dependencies" || key == "optional-dependencies" {
+                out.skip(
+                    f.path,
+                    UnsupportedReason::DirectiveNotApplied,
+                    Some(format!("project.dynamic.{key}")),
+                );
+            }
+        }
+    }
+    for (group, list) in toml_table(doc.get("dependency-groups"))
+        .into_iter()
+        .flatten()
+    {
+        let section = format!("dependency-groups.{group}");
+        pep508_list(f.path, &section, list, Scope::Dev, out);
+    }
+    let Some(poetry) = toml_table(doc.get("tool")).and_then(|t| toml_table(t.get("poetry"))) else {
+        return;
+    };
+    let mut sections: Vec<(String, &toml::Table, Scope)> = Vec::new();
+    for (key, scope) in [
+        ("dependencies", Scope::Runtime),
+        ("dev-dependencies", Scope::Dev),
+    ] {
+        if let Some(deps) = toml_table(poetry.get(key)) {
+            sections.push((format!("tool.poetry.{key}"), deps, scope));
+        }
+    }
+    for (group, t) in toml_table(poetry.get("group")).into_iter().flatten() {
+        if let Some(deps) = toml_table(t.get("dependencies")) {
+            sections.push((
+                format!("tool.poetry.group.{group}.dependencies"),
+                deps,
+                Scope::Dev,
+            ));
+        }
+    }
+    for (section, deps, scope) in sections {
+        let mut found = Vec::new();
+        for (key, value) in deps {
+            // 주 의존성의 `python`은 패키지가 아니라 지원 Python 버전 제약이다 ([추론]).
+            if section == "tool.poetry.dependencies" && key == "python" {
+                continue;
+            }
+            let Some((declared, source)) = poetry_spec(value) else {
+                out.skip(
+                    f.path,
+                    UnsupportedReason::UnrecognizedEntry,
+                    Some(format!("{section}.{key}")),
+                );
+                continue;
+            };
+            let resolved = match (&declared, source) {
+                (Some(d), DependencySource::Registry) => poetry_exact(d),
+                _ => None,
+            };
+            found.push(Dependency {
+                ecosystem: Ecosystem::Python,
+                manifest_path: f.path.to_owned(),
+                name: key.clone(),
+                declared,
+                resolved,
+                scope,
+                source,
+            });
+        }
+        found.sort_by(|a, b| a.name.cmp(&b.name));
+        out.dependencies.extend(found);
+    }
+}
+
+/// PEP 508 문자열 배열 하나. `{include-group = "x"}`는 그 그룹을 따로 읽으므로 건너뛴다.
+fn pep508_list(path: &str, section: &str, list: &toml::Value, scope: Scope, out: &mut Extraction) {
+    let Some(items) = list.as_array() else {
+        out.skip(
+            path,
+            UnsupportedReason::UnrecognizedEntry,
+            Some(section.to_owned()),
+        );
+        return;
+    };
+    let mut found = Vec::new();
+    for item in items {
+        let include = item.as_table().is_some_and(|t| {
+            t.len() == 1 && t.get("include-group").is_some_and(toml::Value::is_str)
+        });
+        if include {
+            continue;
+        }
+        let Some((name, declared, source)) = item.as_str().and_then(python_requirement) else {
+            let detail = item
+                .as_str()
+                .map_or_else(|| section.to_owned(), |r| format!("{section}: {r}"));
+            out.skip(path, UnsupportedReason::UnrecognizedEntry, Some(detail));
+            continue;
+        };
+        let resolved = match (&declared, source) {
+            (Some(d), DependencySource::Registry) => pinned(d),
+            _ => None,
+        };
+        found.push(Dependency {
+            ecosystem: Ecosystem::Python,
+            manifest_path: path.to_owned(),
+            name,
+            declared,
+            resolved,
+            scope,
+            source,
+        });
+    }
+    found.sort_by(|a, b| a.name.cmp(&b.name));
+    out.dependencies.extend(found);
+}
+
+/// Poetry 의존성 값 → (declared, source). 여러 제약 배열과 `url` 의존성은 해석하지 않는다.
+fn poetry_spec(value: &toml::Value) -> Option<(Option<String>, DependencySource)> {
+    if let Some(version) = value.as_str() {
+        return Some((Some(version.to_owned()), DependencySource::Registry));
+    }
+    let t = value.as_table()?;
+    if t.contains_key("url") {
+        return None;
+    }
+    toml_source(t)
+}
+
+/// Poetry는 연산자 없는 버전(`1.2.3`)과 `==1.2.3`을 정확한 버전으로 본다.
+fn poetry_exact(declared: &str) -> Option<String> {
+    let v = declared.trim();
+    let v = v.strip_prefix("==").unwrap_or(v).trim();
+    let version_chars = v
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+' | '_'));
+    (v.starts_with(|c: char| c.is_ascii_digit()) && version_chars).then(|| v.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1056,6 +1233,11 @@ mod tests {
             expected!("python-requirements"),
         );
         check(
+            "python-pyproject",
+            &[fx!("python-pyproject", "pyproject.toml")],
+            expected!("python-pyproject"),
+        );
+        check(
             "cargo-workspace",
             &[
                 fx!("cargo-workspace", "Cargo.toml"),
@@ -1079,24 +1261,24 @@ mod tests {
     #[test]
     fn unimplemented_ecosystems_are_reported_not_dropped() {
         let files = [
-            file("pyproject.toml", "[project]\n"),
+            file("Pipfile", "[packages]\n"),
             file("web/pnpm-lock.yaml", "lockfileVersion: '9.0'\n"),
+            file("poetry.lock", "[[package]]\n"),
+            file("uv.lock", "version = 1\n"),
         ];
         let out = extract(&files);
         assert!(out.manifests.is_empty() && out.dependencies.is_empty());
         assert_eq!(
             reasons(&out),
             [
-                (
-                    "pyproject.toml",
-                    UnsupportedReason::ParserNotImplemented,
-                    None
-                ),
+                ("Pipfile", UnsupportedReason::ParserNotImplemented, None),
                 (
                     "web/pnpm-lock.yaml",
                     UnsupportedReason::LockfileNotSupported,
                     None
                 ),
+                ("poetry.lock", UnsupportedReason::LockfileNotSupported, None),
+                ("uv.lock", UnsupportedReason::LockfileNotSupported, None),
             ]
         );
     }
@@ -1594,6 +1776,113 @@ source = "git+https://example.com/tool.git?tag=v2#abc123"
             .map(|d| d.name)
             .collect();
         assert_eq!(names, ["alpha", "zeta"]);
+    }
+
+    const POETRY: &str = r#"
+[project]
+name = "app"
+dynamic = ["dependencies"]
+
+[tool.poetry.dependencies]
+python = "^3.11"
+django = "4.2.7"
+httpx = "^0.27"
+utils = { path = "../utils", develop = true }
+lib = { git = "https://example.com/lib.git", branch = "main" }
+tarball = { url = "https://example.com/t.tar.gz" }
+multi = [{ version = "<2", python = "<3.10" }, { version = "^2", python = ">=3.10" }]
+
+[tool.poetry.group.dev.dependencies]
+pytest = { version = "==8.3.3", extras = ["x"] }
+"#;
+
+    #[test]
+    fn poetry_dependencies_skip_python_and_report_what_is_not_parsed() {
+        let out = extract(&[file("pyproject.toml", POETRY)]);
+        assert_eq!(
+            deps(&out),
+            [
+                // Poetry는 연산자 없는 버전을 정확한 버전으로 본다.
+                (
+                    "django",
+                    Some("4.2.7"),
+                    Some("4.2.7"),
+                    DependencySource::Registry
+                ),
+                ("httpx", Some("^0.27"), None, DependencySource::Registry),
+                ("lib", Some("@main"), None, DependencySource::Git),
+                ("utils", None, None, DependencySource::Path),
+                (
+                    "pytest",
+                    Some("==8.3.3"),
+                    Some("8.3.3"),
+                    DependencySource::Registry
+                ),
+            ]
+        );
+        assert_eq!(out.dependencies[4].scope, Scope::Dev);
+        assert_eq!(
+            reasons(&out),
+            [
+                (
+                    "pyproject.toml",
+                    UnsupportedReason::DirectiveNotApplied,
+                    Some("project.dynamic.dependencies")
+                ),
+                (
+                    "pyproject.toml",
+                    UnsupportedReason::UnrecognizedEntry,
+                    Some("tool.poetry.dependencies.multi")
+                ),
+                (
+                    "pyproject.toml",
+                    UnsupportedReason::UnrecognizedEntry,
+                    Some("tool.poetry.dependencies.tarball")
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn pyproject_reports_bad_entries_and_parse_errors() {
+        let files = [
+            file(
+                "a/pyproject.toml",
+                "[project]\ndependencies = [\"ok>=1\", \"bad @ https://x/y.whl\", 3]\n",
+            ),
+            file("b/pyproject.toml", "[project\n"),
+        ];
+        let out = extract(&files);
+        assert_eq!(out.manifests.len(), 1);
+        assert_eq!(
+            deps(&out),
+            [("ok", Some(">=1"), None, DependencySource::Registry)]
+        );
+        assert_eq!(
+            reasons(&out),
+            [
+                (
+                    "a/pyproject.toml",
+                    UnsupportedReason::UnrecognizedEntry,
+                    Some("project.dependencies: bad @ https://x/y.whl")
+                ),
+                (
+                    "a/pyproject.toml",
+                    UnsupportedReason::UnrecognizedEntry,
+                    Some("project.dependencies")
+                ),
+                ("b/pyproject.toml", UnsupportedReason::ParseError, None),
+            ]
+        );
+    }
+
+    #[test]
+    fn poetry_exact_accepts_bare_and_double_equals_versions_only() {
+        assert_eq!(poetry_exact("1.2.3").as_deref(), Some("1.2.3"));
+        assert_eq!(poetry_exact("== 2.0.0rc1").as_deref(), Some("2.0.0rc1"));
+        for range in ["^1.2", "~1.2", ">=1.2", "1.*", "*", "1.2, <2", "===1.0"] {
+            assert_eq!(poetry_exact(range), None, "{range}");
+        }
     }
 
     #[test]

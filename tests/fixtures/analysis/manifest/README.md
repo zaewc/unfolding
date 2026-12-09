@@ -1,7 +1,7 @@
 # Manifest·Lockfile 합성 fixture
 
 > **[제안]** #36 의존성 파서의 입출력 계약과 사례. 실제 저장소가 아니라 직접 작성한 합성 파일이다.
-> npm(`yarn.lock` v1의 version 포함)·Go·Python(`requirements*.txt`)·Cargo(`Cargo.toml`·`Cargo.lock`) 파서는 `crates/domain/src/analysis/extraction/manifest.rs`에 있다. 이 fixture는 구현이 맞춰야 할 기대값이다.
+> npm(`yarn.lock` v1의 version 포함)·Go·Python(`requirements*.txt`·`pyproject.toml`)·Cargo(`Cargo.toml`·`Cargo.lock`) 파서는 `crates/domain/src/analysis/extraction/manifest.rs`에 있다. 이 fixture는 구현이 맞춰야 할 기대값이다.
 > 입력 파일은 #35 inventory를 통과한 `include` 항목이라고 가정한다.
 
 ## 사례
@@ -15,6 +15,7 @@
 | `yarn-lock-v1` | npm | `package-lock.json` 없이 `yarn.lock` v1의 `name@range` 키로 resolved 채우기, 스코프 패키지, lock에 없으면 `null` |
 | `cargo-workspace` | Cargo | `=` 정확 고정, path 의존성, dev 의존성, 범위 선언을 `Cargo.lock`의 레지스트리 버전으로 채우기 |
 | `python-requirements` | Python | `==`만 resolved, 범위·무제약·git 의존성, `-r` 참조 미추적 |
+| `python-pyproject` | Python | PEP 621 `dependencies`·`optional-dependencies`, PEP 735 그룹을 `dev`로, `include-group` 건너뛰기, 괄호·marker·extra·git URL |
 | `go-module` | Go | `require` 블록, `// indirect`를 `indirect` scope로 |
 
 ## 출력 계약 (manifest-v1)
@@ -30,6 +31,13 @@
 - npm `workspace` 판정: 선언이 `workspace:`로 시작하거나, 이름이 입력에 있는 다른 `package.json`의 `name`과 같으면 `workspace`다.
 - npm lockfile: 같은 디렉터리의 `package-lock.json`, 없으면 `workspaces`를 선언한 상위 디렉터리의 lockfile만 쓴다.
 - Python `requirements*.txt`: 줄 끝 `\`로 이어진 줄을 합친 뒤 해석한다. `name @ url`(공백 선택)은 git·file URL만 받는다. `--hash`는 무시하고 다른 줄 단위 옵션과 `-e` editable 설치는 `unrecognized_entry`로 남긴다. 이 규칙은 이 파서의 동작이며 pip 동작과 다를 수 있다 **[추론]**.
+- Python `pyproject.toml`: 섹션 안에서는 이름순이다. lockfile(`poetry.lock`·`uv.lock`)은 읽지 않아 `resolved`는 정확한 고정에서만 채우고, 두 lockfile은 `lockfile_not_supported`로 남긴다.
+  - PEP 621 `[project]`의 `dependencies`·`optional-dependencies.<extra>`는 `runtime`이다(npm `optionalDependencies`와 같은 규칙). 문자열은 `requirements*.txt`와 같은 해석을 쓰고 `==`만 resolved다.
+  - `dynamic`에 `dependencies`·`optional-dependencies`가 있으면 빌드 백엔드가 채우는 값이라 실행하지 않고 `directive_not_applied`(`project.dynamic.<key>`)로 남긴다.
+  - PEP 735 `[dependency-groups]`의 각 그룹은 `dev`다 **[제안]**. `{include-group = "x"}`는 그 그룹을 따로 읽으므로 건너뛴다.
+  - Poetry `[tool.poetry.dependencies]`는 `runtime`, `[tool.poetry.group.<g>.dependencies]`와 `[tool.poetry.dev-dependencies]`는 `dev`다. 주 의존성의 `python` 키는 Python 버전 제약으로 보고 내지 않는다 **[추론]**.
+  - Poetry 값: 문자열은 registry, 표는 Cargo와 같은 `git`·`path`·`version` 규칙이다. `url` 의존성과 여러 제약 배열은 `unrecognized_entry`다. 연산자 없는 버전(`1.2.3`)과 `==1.2.3`만 resolved다.
+  - PEP 621과 Poetry 표가 함께 있으면 둘 다 낸다. 같은 이름이 두 번 나올 수 있다 **[제안]**.
 - Go: `require`만 의존성으로 낸다. `exclude`·`retract`는 의존성을 추가하지 않아 무시한다.
 - Cargo: `dependencies`·`dev-dependencies`·`build-dependencies`와 `target.<cfg>.` 아래 같은 표를 읽고, 섹션 안에서는 이름순이다.
   - `build-dependencies`는 `dev` scope로 낸다 **[제안]**. 빌드 스크립트 전용이라 배포 산출물에 들어가지 않는다는 판단이며, 별도 scope는 계약 변경이라 두지 않았다.
@@ -49,7 +57,8 @@
 - **[확인]** `npm-lock-v3`·`npm-workspace`·`go-module`·`python-requirements`는
   `crates/domain/src/analysis/extraction/manifest.rs`의 `fixture_cases_match_expected`가 소비한다 (2026-11-30).
 - **[미결정]** `cargo-workspace`와 Cargo 단위 테스트는 같은 테스트가 소비하지만, 이 환경에서는 빌드 스크립트 실행이 막혀 로컬 실행을 못 했으므로 CI 통과 전까지 확인되지 않았다.
-- `pyproject.toml`·`Pipfile`은 `parser_not_implemented`, pnpm lockfile과 v1이 아닌 `yarn.lock`은 `lockfile_not_supported`로 남긴다.
+- **[미결정]** `python-pyproject`와 pyproject 단위 테스트도 로컬 실행을 못 했으므로 CI 통과 전까지 확인되지 않았다.
+- `Pipfile`은 `parser_not_implemented`, pnpm·Poetry·uv lockfile과 v1이 아닌 `yarn.lock`은 `lockfile_not_supported`로 남긴다.
 - pnpm 등 실제 도구가 만드는 형식의 세부는 구현 PR에서 공식 문서를 확인해 맞춘다.
 
 ## Cargo 근거
@@ -70,3 +79,10 @@
 - **[확인]** 2026-12-08 공식 Yarn 1(Classic) 문서 <https://classic.yarnpkg.com/en/docs/yarn-lock> 원문을 읽었다. 문서의 예시에서 확인한 것: 헤더 `# yarn lockfile v1`, 따옴표 없는 키 줄 `package-1@^1.0.0:`, 한 항목이 여러 범위를 쉼표로 묶는 `package-4@^4.0.0, package-4@^4.5.0:`, 두 칸 들여쓴 `version "1.0.3"`·`resolved "…"`, 중첩 `dependencies` 블록, 프로젝트 루트의 최상위 `yarn.lock` 하나만 쓰고 의존성 안의 `yarn.lock`은 무시한다는 문장.
 - **[미결정]** 문서에 없는 것: 스코프 패키지 등 특수 문자의 따옴표 규칙, `integrity`·`optionalDependencies` 필드, workspace 동작. 파서는 키의 큰따옴표를 벗기고(**[추론]**) `version`만 읽으며, workspace 멤버는 `package-lock.json`과 같은 규칙으로 `workspaces`를 선언한 상위 디렉터리의 `yarn.lock`을 쓴다(**[추론]**).
 - **[미결정]** Yarn Berry(2+) 형식은 공식 문서 페이지(<https://yarnpkg.com/features/lockfile>)가 2026-12-08에 404여서 확인하지 못했다. v1 헤더가 없는 `yarn.lock`은 읽지 않고 `lockfile_not_supported`로 둔다.
+
+## pyproject 근거
+
+- **[확인]** 2026-12-09 공식 문서 <https://packaging.python.org/en/latest/specifications/pyproject-toml/>: `dependencies`는 dependency specifier 문자열 배열, `optional-dependencies`는 extra 이름 → 문자열 배열 표, `dynamic`으로 빌드 백엔드에 맡길 수 있다.
+- **[확인]** 2026-12-09 <https://packaging.python.org/en/latest/specifications/dependency-groups/>: 그룹 값은 문자열과 표의 목록이고, 표는 키가 `include-group` 하나뿐인 include만 정의된다.
+- **[확인]** 2026-12-09 Poetry 문서(2.5) <https://python-poetry.org/docs/dependency-specification/>, <https://python-poetry.org/docs/managing-dependencies/>: `[tool.poetry.dependencies]`·`[tool.poetry.group.<name>.dependencies]`, 연산자 없는 `1.2.3`은 정확한 버전, `^`·`~`·와일드카드·부등식, 표 키 `version`·`git`(`branch`·`tag`·`rev`)·`path`·`url`, 여러 제약은 표 배열, Poetry 2.0부터 `project.dependencies`와 함께 쓸 수 있다.
+- **[미결정]** 위 Poetry 페이지에는 `[tool.poetry.dev-dependencies]`(구 형식)와 주 의존성의 `python` 키 설명이 없다. 파서는 둘 다 일반적인 Poetry 1.x 사용 형태로 보고 처리한다 **[추론]**.

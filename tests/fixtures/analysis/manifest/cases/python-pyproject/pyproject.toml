@@ -1,0 +1,16 @@
+[project]
+name = "sample-app"
+version = "0.1.0"
+dependencies = [
+  "requests (>=2.31,<3)",
+  "fastapi==0.115.0",
+  "pydantic[email]>=2.7; python_version >= '3.9'",
+  "internal-lib @ git+https://example.com/internal-lib.git@v1.4.0",
+]
+
+[project.optional-dependencies]
+postgres = ["psycopg>=3.1"]
+
+[dependency-groups]
+test = ["pytest==8.3.3", {include-group = "lint"}]
+lint = ["ruff"]

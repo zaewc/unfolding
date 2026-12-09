@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use unfolding_domain::analysis::extraction::graph::{CONTRACT_VERSION, build_graph};
+use unfolding_domain::analysis::extraction::routes::{EvidenceStatus, RuleSet, detect_routes};
 
 use super::*;
 
@@ -368,6 +369,115 @@ fn deep_nesting_does_not_overflow() {
     assert_eq!(f.symbols.len(), 1);
 }
 
+const ROUTE_FIXTURES: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../tests/fixtures/route-detection"
+);
+
+/// 기대값 객체에서 비교할 필드만 남긴다.
+fn project(v: &Value, keys: &[&str]) -> Vec<String> {
+    let mut items: Vec<String> = v
+        .as_array()
+        .expect("array")
+        .iter()
+        .map(|item| {
+            let picked: serde_json::Map<String, Value> = keys
+                .iter()
+                .map(|k| ((*k).to_owned(), item[*k].clone()))
+                .collect();
+            Value::Object(picked).to_string()
+        })
+        .collect();
+    items.sort();
+    items
+}
+
+#[test]
+fn route_fixtures_match_expected() {
+    let rules = RuleSet::builtin().expect("route rules");
+    for framework in ["nextjs", "express", "fastapi", "axum"] {
+        let root = Path::new(ROUTE_FIXTURES).join(framework);
+        let want: Value = serde_json::from_str(
+            &std::fs::read_to_string(root.join("expected.json")).expect("expected.json"),
+        )
+        .expect("json");
+        let files: Vec<_> = read_project(&root)
+            .iter()
+            .filter_map(|(path, content)| extract_all(path, content, Limits::default()))
+            .collect();
+        let detection = detect_routes(&rules, &files, &[]);
+        let got = serde_json::to_value(&detection).expect("serialize");
+        let route_keys = ["file", "line", "method", "path"];
+        assert_eq!(
+            project(&got["routes"], &route_keys),
+            project(&want["routes"], &route_keys),
+            "{framework} routes"
+        );
+        assert_eq!(
+            project(&got["ignored"], &["file", "reason"]),
+            project(&want["ignored"], &["file", "reason"]),
+            "{framework} ignored"
+        );
+        let unsupported_keys = ["file", "line", "method", "path", "reason"];
+        assert_eq!(
+            project(&got["unsupported"], &unsupported_keys),
+            project(&want["unsupported"], &unsupported_keys),
+            "{framework} unsupported"
+        );
+        let rule_ids: Vec<&str> = want["rule_ids"]
+            .as_array()
+            .expect("rule_ids")
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert!(
+            detection
+                .routes
+                .iter()
+                .all(|r| rule_ids.contains(&r.rule_id.as_str())),
+            "{framework} rule ids"
+        );
+        assert_eq!(detection.frameworks.len(), 1, "{framework} evidence");
+        assert_eq!(detection.frameworks[0].status, EvidenceStatus::Registered);
+    }
+}
+
+#[test]
+fn route_facts_capture_calls_decorators_and_bindings() {
+    let (_, facts) = extract_all(
+        "src/main.rs",
+        "fn app() -> Router { Router::new().route(\"/x\", get(a).post(b)).route(\"/y\", routing::put(c)) }\n",
+        Limits::default(),
+    )
+    .expect("rs");
+    let routes: Vec<_> = facts
+        .calls
+        .iter()
+        .filter(|c| c.method == "route")
+        .map(|c| (c.first_string.clone(), c.handler_calls.clone()))
+        .collect();
+    assert_eq!(
+        routes,
+        vec![
+            (Some("/y".to_owned()), vec!["put".to_owned()]),
+            (
+                Some("/x".to_owned()),
+                vec!["get".to_owned(), "post".to_owned()]
+            ),
+        ]
+    );
+    let (_, facts) = extract_all(
+        "main.py",
+        "import fastapi\napp = fastapi.FastAPI(title=\"t\")\n@app.post(f\"/{x}\")\ndef f(): ...\n",
+        Limits::default(),
+    )
+    .expect("py");
+    assert_eq!(facts.bindings[0].constructor, "fastapi.FastAPI");
+    assert_eq!(facts.bindings[0].kwargs, vec!["title".to_owned()]);
+    assert_eq!(facts.calls[0].first_string, None);
+    assert!(facts.calls[0].decorator);
+}
+
 #[test]
 fn local_export_clauses_mark_symbols_exported() {
     let src = "const handler = () => {};\nfunction helper() {}\nimport { other } from \"./o\";\nexport { handler as GET, helper, other };\nconst main = 1;\nexport default main;\n";
@@ -409,6 +519,99 @@ fn rust_path_attribute_is_found_among_stacked_attributes() {
             (Some(6), UnsupportedReason::UnresolvedModule),
         ]
     );
+}
+
+/// PR #354 리뷰 재현 사례: 스코프가 다른 같은 이름 바인딩, 매개변수 수신 객체,
+/// Router가 아닌 객체의 `.route`, `axum::routing`에서 오지 않은 `get`.
+#[test]
+fn route_receivers_resolve_by_scope_and_router_evidence() {
+    let rules = RuleSet::builtin().expect("rules");
+    let js = "const express = require(\"express\");\nconst app = express();\napp.get(\"/real\", handler);\nfunction helper() {\n  const app = new Map();\n  app.get(\"k\", 1);\n}\nfunction register(app) {\n  app.post(\"/param\", handler);\n}\n";
+    let rs = "use axum::Router;\nfn fake(fake: Fake) {\n    fake.route(\"/fake\", get(1));\n}\nfn real() -> Router {\n    let app = Router::new();\n    app.route(\"/ok\", axum::routing::get(h))\n}\nfn other() -> Router {\n    Router::new().route(\"/local\", get(h))\n}\n";
+    let files: Vec<_> = [("server.js", js), ("src/main.rs", rs)]
+        .iter()
+        .filter_map(|(path, content)| extract_all(path, content, Limits::default()))
+        .collect();
+    let d = detect_routes(&rules, &files, &[]);
+    let routes: Vec<_> = d
+        .routes
+        .iter()
+        .map(|r| (r.file.as_str(), r.method.as_str(), r.path.as_str()))
+        .collect();
+    assert_eq!(
+        routes,
+        vec![("server.js", "GET", "/real"), ("src/main.rs", "GET", "/ok")]
+    );
+    let unsupported: Vec<_> = d
+        .unsupported
+        .iter()
+        .map(|u| (u.line, u.path.as_str(), u.reason.as_str()))
+        .collect();
+    assert_eq!(
+        unsupported,
+        vec![
+            (9, "/param", "receiver_binding_unresolved"),
+            (3, "/fake", "router_receiver_not_resolved"),
+            (10, "/local", "method_router_not_resolved"),
+        ]
+    );
+    assert!(
+        d.ignored
+            .iter()
+            .any(|i| i.file == "server.js" && i.reason == "receiver_not_express_instance")
+    );
+}
+
+/// PR #403 리뷰 재현 사례: 구조 분해 매개변수와 Rust 클로저 매개변수는 바깥 바인딩을 가리고,
+/// 블록 안 `var`는 함수 전체에서 보인다.
+#[test]
+fn parameters_shadow_and_var_is_function_scoped() {
+    let rules = RuleSet::builtin().expect("rules");
+    let js = "const express = require(\"express\");\nconst app = express();\nfunction helper({app}) {\n  app.get(\"/fake\", h);\n}\nfunction register() {\n  if (true) {\n    var server = express();\n  }\n  server.get(\"/real\", h);\n}\n";
+    let rs = "use axum::Router;\nfn build() -> Router {\n    let app = Router::new();\n    let f = |app: Fake| app.route(\"/fake\", axum::routing::get(h));\n    app.route(\"/ok\", axum::routing::get(h))\n}\n";
+    let files: Vec<_> = [("server.js", js), ("src/main.rs", rs)]
+        .iter()
+        .filter_map(|(path, content)| extract_all(path, content, Limits::default()))
+        .collect();
+    let d = detect_routes(&rules, &files, &[]);
+    let routes: Vec<_> = d
+        .routes
+        .iter()
+        .map(|r| (r.file.as_str(), r.method.as_str(), r.path.as_str()))
+        .collect();
+    assert_eq!(
+        routes,
+        vec![("server.js", "GET", "/real"), ("src/main.rs", "GET", "/ok")]
+    );
+    let unsupported: Vec<_> = d
+        .unsupported
+        .iter()
+        .map(|u| (u.file.as_str(), u.line, u.reason.as_str()))
+        .collect();
+    assert_eq!(
+        unsupported,
+        vec![
+            ("server.js", 4, "receiver_binding_unresolved"),
+            ("src/main.rs", 4, "router_receiver_not_resolved"),
+        ]
+    );
+}
+
+#[test]
+fn destructured_declarations_shadow_outer_bindings() {
+    let (_, facts) = extract_all(
+        "a.js",
+        "const app = express();\nfunction f() {\n  const { app, other: [x = y] } = load();\n}\n",
+        Limits::default(),
+    )
+    .expect("js");
+    let mut names: Vec<_> = facts
+        .bindings
+        .iter()
+        .map(|b| (b.name.as_str(), b.constructor.as_str()))
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, vec![("app", ""), ("app", "express"), ("x", "")]);
 }
 
 #[test]

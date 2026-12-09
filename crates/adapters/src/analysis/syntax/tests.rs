@@ -695,6 +695,161 @@ app.use(\"/legacy\", legacy.router);
     assert_eq!(found.1, vec!["users.py:3 / router_prefix_not_resolved"]);
 }
 
+/// #429 Axum: 다른 모듈 함수가 꼬리 식(또는 돌려주는 `let`)으로 만든 Router를 `nest`하면
+/// `mod`·`use`를 #37 그래프로 따라가 prefix를 잇는다. 따라갈 수 없는 인자는 `unsupported`다.
+#[test]
+fn axum_nest_follows_functions_across_modules() {
+    let module = |body: &str| format!("use axum::{{routing::get, Router}};\n{body}");
+    let api = module(
+        "pub fn routes() -> Router {\n    Router::new().route(\"/items\", get(h))\n}\npub fn free() -> Router {\n    Router::new().route(\"/free\", get(h))\n}\n",
+    );
+    let users = module(
+        "pub fn routes() -> Router {\n    let r = Router::new().route(\"/{id}\", get(h));\n    r\n}\n",
+    );
+    let main = "use axum::{routing::get, Router};
+mod api;
+mod users;
+use crate::users::routes as user_routes;
+pub fn app() -> Router {
+    Router::new()
+        .nest(\"/api\", api::routes())
+        .nest(\"/users\", user_routes())
+        .route(\"/health\", get(h))
+}
+";
+    let project = |main: &str| {
+        detect_project(&[
+            ("src/main.rs", main),
+            ("src/api.rs", api.as_str()),
+            ("src/users.rs", users.as_str()),
+        ])
+    };
+    let (routes, unsupported) = project(main);
+    assert_eq!(
+        routes,
+        vec![
+            "src/api.rs:3 /api/items",
+            "src/api.rs:6 /free",
+            "src/main.rs:9 /health",
+            "src/users.rs:3 /users/{id}",
+        ]
+    );
+    assert!(unsupported.is_empty(), "{unsupported:?}");
+
+    // 메서드 호출·전체 경로는 어느 Router든 돌려줄 수 있다. 내보내지 않은 `let` Router는 그대로다.
+    let main = "use axum::{routing::get, Router};\nmod api;\nfn app(s: S) {\n    let local = Router::new().route(\"/local\", get(h));\n    serve(Router::new().nest(\"/x\", s.build()).nest(\"/y\", crate::api::routes()).merge(local));\n}\n";
+    let (routes, unsupported) = project(main);
+    assert_eq!(routes, vec!["src/main.rs:4 /local"]);
+    assert_eq!(
+        unsupported,
+        vec![
+            "src/api.rs:3 /items mount_prefix_not_resolved",
+            "src/api.rs:6 /free mount_prefix_not_resolved",
+            "src/users.rs:3 /{id} mount_prefix_not_resolved",
+        ]
+    );
+}
+
+/// #429 Axum 다른 모듈 `api.rs`: `routes()`·`free()`가 Router를 돌려준다.
+const AXUM_API: &str = "use axum::{routing::get, Router};
+pub fn routes() -> Router {
+    Router::new().route(\"/items\", get(h))
+}
+pub fn free() -> Router {
+    Router::new().route(\"/free\", get(h))
+}
+";
+
+/// #429 Axum: `Router::new()`를 바로 돌려주는 함수는 새 Router다. 다른 함수 결과를 그대로
+/// 돌려주는 함수(`inner()`)는 여전히 따라갈 수 없다.
+#[test]
+fn axum_nest_resolves_function_returning_router_new() {
+    let main = |tail: &str| {
+        format!(
+            "use axum::{{routing::get, Router}};\nmod api;\nfn empty() -> Router {{\n    {tail}\n}}\npub fn app() -> Router {{\n    Router::new()\n        .nest(\"/empty\", empty())\n        .nest(\"/api\", api::routes())\n}}\n"
+        )
+    };
+    let project = |main: &str| detect_project(&[("src/main.rs", main), ("src/api.rs", AXUM_API)]);
+    let (routes, unsupported) = project(&main("Router::new()"));
+    assert_eq!(
+        routes,
+        vec!["src/api.rs:3 /api/items", "src/api.rs:6 /free"]
+    );
+    assert!(unsupported.is_empty(), "{unsupported:?}");
+
+    let (routes, unsupported) = project(&main("inner()"));
+    assert!(routes.is_empty(), "{routes:?}");
+    assert_eq!(
+        unsupported,
+        vec![
+            "src/api.rs:3 /items mount_prefix_not_resolved",
+            "src/api.rs:6 /free mount_prefix_not_resolved",
+        ]
+    );
+}
+
+/// #429 Axum: `let api = ..` 값 바인딩은 `api::routes()`의 모듈 경로를 가리지 않는다.
+#[test]
+fn axum_nest_value_binding_does_not_shadow_module_path() {
+    let main = "use axum::{routing::get, Router};
+mod api;
+pub fn app() -> Router {
+    let api = 1;
+    Router::new().nest(\"/api\", api::routes())
+}
+";
+    let (routes, unsupported) = detect_project(&[("src/main.rs", main), ("src/api.rs", AXUM_API)]);
+    assert_eq!(
+        routes,
+        vec!["src/api.rs:3 /api/items", "src/api.rs:6 /free"]
+    );
+    assert!(unsupported.is_empty(), "{unsupported:?}");
+}
+
+/// #429 Axum: 블록 안 `fn routes()`는 그 블록에서 최상위 `routes()`를 가린다. 가려진 호출은
+/// 최상위 Router에 prefix를 붙이지 않고 `unsupported`이며, 가리지 않으면 그대로 풀린다.
+#[test]
+fn axum_nest_nested_fn_shadows_top_level_fn() {
+    let outer = "use axum::{routing::get, Router};
+fn routes() -> Router {
+    Router::new().route(\"/outer\", get(h))
+}
+";
+    let shadowed = format!(
+        "{outer}pub fn app() -> Router {{\n    fn routes() -> Router {{\n        Router::new().route(\"/inner\", get(h))\n    }}\n    Router::new().nest(\"/api\", routes())\n}}\n"
+    );
+    let (routes, unsupported) = detect_project(&[("src/main.rs", shadowed.as_str())]);
+    assert!(!routes.iter().any(|r| r.contains("/api/")), "{routes:?}");
+    assert!(
+        unsupported.contains(&"src/main.rs:3 /outer mount_prefix_not_resolved".to_owned()),
+        "{unsupported:?}"
+    );
+
+    let plain = format!(
+        "{outer}pub fn app() -> Router {{\n    Router::new().nest(\"/api\", routes())\n}}\n"
+    );
+    let (routes, unsupported) = detect_project(&[("src/main.rs", plain.as_str())]);
+    assert_eq!(routes, vec!["src/main.rs:3 /api/outer"]);
+    assert!(unsupported.is_empty(), "{unsupported:?}");
+}
+
+/// #429 Axum: `use self::routes as local_routes;`는 현재 파일 함수다.
+#[test]
+fn axum_nest_resolves_self_use_alias() {
+    let main = "use axum::{routing::get, Router};
+use self::routes as local_routes;
+fn routes() -> Router {
+    Router::new().route(\"/items\", get(h))
+}
+pub fn app() -> Router {
+    Router::new().nest(\"/api\", local_routes())
+}
+";
+    let (routes, unsupported) = detect_project(&[("src/main.rs", main)]);
+    assert_eq!(routes, vec!["src/main.rs:4 /api/items"]);
+    assert!(unsupported.is_empty(), "{unsupported:?}");
+}
+
 /// #407: 기본 import 별칭·이름 import·별칭 이름 import로 만든 Express 수신 객체를 인정하고,
 /// 다른 모듈에서 가져온 같은 이름은 Express 수신 객체가 아니다.
 #[test]

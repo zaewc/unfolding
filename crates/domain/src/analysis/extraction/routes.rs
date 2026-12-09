@@ -169,6 +169,9 @@ pub struct CallFact {
     pub last_module: Option<ModuleRef>,
     /// 마지막 위치 인자가 `식별자.속성`이면 두 이름 (`users.router`).
     pub last_member: Option<(String, String)>,
+    /// 마지막 위치 인자가 경로 함수 호출이면 그 경로 (`routes()` → `["routes"]`,
+    /// `api::routes()` → `["api", "routes"]`). Rust만 채운다.
+    pub last_call: Option<Vec<String>>,
 }
 
 /// 다른 모듈 값을 가리키는 참조. `line`은 #37 import 목록의 줄이라 그래프 간선과 맞춘다.
@@ -180,6 +183,9 @@ pub struct ModuleRef {
     pub imported: Option<String>,
     /// 지정자가 문자열 상수가 아니면(`require(name)`) `false`. 따라갈 수 없다.
     pub literal: bool,
+    /// Rust `use self::name`처럼 경로가 현재 파일의 항목을 가리키면 `true`. 그래프는 자기 자신
+    /// 간선을 버리므로 현재 파일의 export로 찾는다.
+    pub current_file: bool,
 }
 
 /// 모듈이 내보내는 이름 한 건. `module.exports = r`은 `module.exports`, `export default r`은
@@ -615,6 +621,7 @@ static AMBIGUOUS: ModuleRef = ModuleRef {
     line: 0,
     imported: None,
     literal: false,
+    current_file: false,
 };
 
 /// 참조를 #37 그래프 간선으로 따라가 대상 파일과 내보낸 이름을 찾는다.
@@ -622,13 +629,22 @@ fn resolve_ref(project: &Project, from: usize, r: &ModuleRef, member: Option<&st
     if !r.literal {
         return Target::Unknown(None);
     }
+    let rust = project.files[from].0.language == Language::Rust;
+    // Rust `mod api;`·`use crate::api;`은 이름 없는 모듈 간선이라 대상 모듈 이름으로 고른다.
+    let names_module = |e: &Edge, i: &str| {
+        rust && e.kind == EdgeKind::Module && e.symbols.is_empty() && rust_module_name(&e.to) == i
+    };
     let edges: Vec<&Edge> = project
         .by_line
         .get(&(from, r.line))
         .into_iter()
         .flatten()
         .map(|&i| &project.edges[i])
-        .filter(|e| r.imported.as_ref().is_none_or(|i| e.symbols.contains(i)))
+        .filter(|e| {
+            r.imported
+                .as_ref()
+                .is_none_or(|i| e.symbols.contains(i) || names_module(e, i))
+        })
         .collect();
     let edge = match edges.as_slice() {
         [edge] => *edge,
@@ -654,8 +670,73 @@ fn resolve_ref(project: &Project, from: usize, r: &ModuleRef, member: Option<&st
         .collect();
     if locals.len() == 1 {
         Target::Export(to, name.to_owned())
+    } else if rust {
+        // Rust 함수는 다른 모듈의 Router를 돌려줄 수 있어 대상 파일로 좁히지 않는다.
+        Target::Unknown(None)
     } else {
         Target::Unknown(Some(to))
+    }
+}
+
+/// Rust 모듈 파일의 모듈 이름 (`src/api.rs`·`src/api/mod.rs` → `api`).
+fn rust_module_name(path: &str) -> &str {
+    let mut parts = path.rsplit('/');
+    match parts.next().unwrap_or(path) {
+        "mod.rs" => parts.next().unwrap_or(""),
+        file => file.strip_suffix(".rs").unwrap_or(file),
+    }
+}
+
+/// Rust 마운트의 마지막 인자 `routes()`·`api::routes()`가 부르는 함수가 돌려주는 Router.
+/// import 이름은 #37 그래프로, import가 없으면 같은 파일 최상위 함수로 찾는다.
+/// 지역 변수·glob import·`crate::` 전체 경로처럼 확정할 수 없으면 `Unknown(None)`이다.
+fn resolve_call(project: &Project, from: usize, call: &CallFact, path: &[String]) -> Target {
+    let facts = &project.files[from].1;
+    let (head, member) = match path {
+        [name] => (name, None),
+        [module, name] => (module, Some(name.as_str())),
+        _ => return Target::Unknown(None),
+    };
+    let refs: Vec<&ModuleRef> = facts
+        .imports
+        .iter()
+        .filter(|(local, _)| local == head)
+        .map(|(_, r)| r)
+        .collect();
+    // 같은 이름 지역 변수(클로저 등)·블록 안 함수가 보이면 최상위 함수가 아니다. 값 이름은
+    // `api::routes()`의 모듈 경로를 가리지 않는다.
+    let shadowed = member.is_none()
+        && facts
+            .bindings
+            .iter()
+            .any(|b| &b.name == head && b.scope_start <= call.offset && call.offset < b.scope_end);
+    match (refs.as_slice(), member) {
+        // `use self::routes as local;`은 현재 파일 함수다. 그래프는 자기 자신 간선을 버린다.
+        ([r], None) if !shadowed && r.current_file => match r.imported.as_deref() {
+            Some(name) => local_fn(facts, from, name),
+            None => Target::Unknown(None),
+        },
+        ([r], _) if !shadowed => match resolve_ref(project, from, r, member) {
+            Target::Unknown(_) => Target::Unknown(None),
+            target => target,
+        },
+        ([], None) if !shadowed => local_fn(facts, from, head),
+        _ => Target::Unknown(None),
+    }
+}
+
+/// 파일 `from`의 최상위 함수 `name`이 돌려주는 Router. 같은 이름 export가 하나여야 한다.
+fn local_fn(facts: &RouteFacts, from: usize, name: &str) -> Target {
+    let locals: BTreeSet<&Option<String>> = facts
+        .exports
+        .iter()
+        .filter(|x| x.name == name)
+        .map(|x| &x.local)
+        .collect();
+    if locals.len() == 1 {
+        Target::Export(from, name.to_owned())
+    } else {
+        Target::Unknown(None)
     }
 }
 
@@ -724,10 +805,14 @@ fn mount_prefixes(
                 matches!(bound(facts, child, call.offset), Bound::Known(b) if std::ptr::eq(b, target))
             });
         if !same_file {
-            let Some((r, member)) = child_ref(facts, call) else {
-                continue;
+            let child = match &call.last_call {
+                Some(path) => resolve_call(project, from, call, path),
+                None => match child_ref(facts, call) {
+                    Some((r, member)) => resolve_ref(project, from, r, member),
+                    None => continue,
+                },
             };
-            match resolve_ref(project, from, r, member) {
+            match child {
                 Target::Export(to, name) if to == at && exported.contains(&name.as_str()) => {}
                 Target::Unknown(None) if !exported.is_empty() => return None,
                 Target::Unknown(Some(to)) if to == at => return None,
@@ -1179,6 +1264,7 @@ mod tests {
                 owner: None,
                 last_module: None,
                 last_member: None,
+                last_call: None,
             }],
             bindings: Vec::new(),
             ..Default::default()
@@ -1210,6 +1296,7 @@ mod tests {
                 owner: None,
                 last_module: None,
                 last_member: None,
+                last_call: None,
             }],
             bindings: vec![Binding {
                 name: "app".into(),

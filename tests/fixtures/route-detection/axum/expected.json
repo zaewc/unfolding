@@ -2,6 +2,7 @@
   "framework": "axum",
   "rule_ids": ["axum-route-call"],
   "routes": [
+    {"file": "src/api.rs", "line": 8, "method": "GET", "path": "/v1/orders"},
     {"file": "src/main.rs", "line": 12, "method": "POST", "path": "/api/items"},
     {"file": "src/main.rs", "line": 14, "method": "GET", "path": "/health"}
   ],

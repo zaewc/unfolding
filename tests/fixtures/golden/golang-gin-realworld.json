@@ -20,7 +20,7 @@
   ],
   "technologies": [
     {"name": "Go", "aliases": ["Golang"], "evidence": ["hello.go:1#package"]},
-    {"name": "Gin", "aliases": ["gin-gonic/gin", "github.com/gin-gonic/gin"], "evidence": ["hello.go:35#gin.Default"]},
+    {"name": "Gin", "aliases": ["gin-gonic/gin", "github.com/gin-gonic/gin"], "evidence": ["hello.go:7#gin-gonic/gin", "hello.go:35#gin.Default"]},
     {"name": "GORM", "aliases": ["gorm.io/gorm"], "evidence": ["common/database.go:57-61#gorm.Open"]},
     {"name": "SQLite", "evidence": ["common/database.go:57#sqlite.Open"]},
     {"name": "JWT", "aliases": ["golang-jwt", "golang-jwt/jwt", "golang-jwt/jwt/v5"], "evidence": ["common/utils.go:46-52#jwt"]},

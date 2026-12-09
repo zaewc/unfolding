@@ -16,7 +16,7 @@ use crate::analysis::extraction::graph::ModuleGraph;
 use crate::analysis::review::EvidenceLevel;
 
 /// 지시문이나 출력 형식을 바꾸면 올린다.
-pub const ANALYST_VERSION: &str = "architecture-technology-v1";
+pub const ANALYST_VERSION: &str = "architecture-technology-v2";
 /// 패턴은 여러 파일에 걸친 구조라, 서로 다른 구현 파일 수가 이보다 적으면 버린다.
 pub const MIN_PATTERN_FILES: usize = 2;
 const MAX_ITEMS: usize = 30;
@@ -42,7 +42,9 @@ Do not say why a technology was chosen unless the code or a comment there states
 A pattern needs evidence in at least 2 different source files. \
 Each item has 1 to 10 evidence references written as `path:start-end` or \
 `path:start-end#identifier`, using only paths and line numbers shown in `files`. \
-The identifier must appear literally in those lines. Omit anything you cannot support with code.";
+The identifier must appear literally in those lines. \
+For a technology, cite the narrowest lines where code imports or calls it \
+(the import statement, or the `uses:` line of a workflow step), not the top of the file. Omit anything you cannot support with code.";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

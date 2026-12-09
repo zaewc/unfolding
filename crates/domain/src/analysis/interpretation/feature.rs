@@ -223,14 +223,19 @@ fn is_scorable_path(path: &str) -> bool {
 fn is_agent_instruction(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     let name = lower.rsplit(['/', '\\']).next().unwrap_or(&lower);
-    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    // 소스 파일(`claude.py`)은 이름이 같아도 지시 문서가 아니다. 문서 확장자나 확장자 없음만 본다.
+    let stem = match name.rsplit_once('.') {
+        Some((stem, "md" | "mdx" | "txt" | "rst")) => stem,
+        Some(_) => "",
+        None => name,
+    };
     matches!(
         stem,
         "agents" | "claude" | "gemini" | "copilot-instructions"
     ) || stem.ends_with("_instructions")
         || stem.ends_with("-instructions")
         || matches!(name, ".cursorrules" | ".windsurfrules")
-        || lower.starts_with(".cursor/rules/")
+        || format!("/{lower}").contains("/.cursor/rules/")
 }
 
 /// 마스킹 표식(`[REDACTED:규칙]`)은 원본에 없는 글자라 식별자 대조에서 뺀다.

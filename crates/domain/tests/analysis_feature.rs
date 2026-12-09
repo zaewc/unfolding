@@ -245,3 +245,22 @@ fn agent_instruction_documents_are_never_evidence() {
     assert_eq!(verified.features[0].evidence.len(), 1);
     assert_eq!(verified.features[0].evidence[0].path, "app.py");
 }
+
+#[test]
+fn source_files_named_like_instruction_documents_stay_eligible() {
+    let excerpts = [
+        excerpt("src/llm/claude.py", 1, "x = 1\n"),
+        excerpt("packages/web/.cursor/rules/style.mdc", 1, "rule\n"),
+        excerpt(".cursor/rules-extra/a.ts", 1, "y = 2\n"),
+    ];
+    assert_eq!(one("src/llm/claude.py:1", &excerpts).features.len(), 1);
+    assert_eq!(
+        one(".cursor/rules-extra/a.ts:1", &excerpts).features.len(),
+        1
+    );
+    assert!(
+        one("packages/web/.cursor/rules/style.mdc:1", &excerpts)
+            .features
+            .is_empty()
+    );
+}

@@ -226,6 +226,11 @@ async fn run_worker(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         config.purge_interval,
         stopped.clone(),
     ));
+    let ops = tokio::spawn(unfolding_app::ops_metrics::run(
+        pool.clone(),
+        unfolding_app::ops_metrics::INTERVAL,
+        stopped.clone(),
+    ));
     // Job kinds register here as their issues land (analysis, lessons, ...).
     let mut registry = worker::Registry::default();
     if let Some(settings) = unfolding_app::document_parse::ParseSettings::from_env()? {
@@ -274,6 +279,7 @@ async fn run_worker(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     worker::run(pool, registry, worker::Settings::default(), stopped).await;
     // Let an in-flight purge finish instead of cutting its DELETE short.
     let _ = tokio::time::timeout(std::time::Duration::from_secs(5), purge).await;
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(5), ops).await;
     Ok(())
 }
 

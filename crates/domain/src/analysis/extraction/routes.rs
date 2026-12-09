@@ -1,4 +1,4 @@
-//! #38 프레임워크별 진입점·Route 탐지 (route-rules-v2).
+//! #38 프레임워크별 진입점·Route 탐지 (route-rules-v3).
 //!
 //! 순수 함수만 둔다. 규칙은 데이터(`route_rules.json`)라서 규칙을 추가할 때 코드를 바꾸지 않는다.
 //! 입력은 #37 추출 결과(import·심볼)와 adapters가 모은 호출·바인딩 사실이다.
@@ -7,11 +7,11 @@
 //! manifest 선언만으로는 Route를 만들지 않는다. Route는 파일 안의 import와 실제 등록 코드가
 //! 함께 있을 때만 나온다. 프레임워크별로 선언·import·등록 근거를 따로 보고한다.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::graph::{FileExtraction, ImportSpec, Language, SymbolKind};
+use super::graph::{Edge, EdgeKind, FileExtraction, ImportSpec, Language, SymbolKind, build_graph};
 
 /// 내장 규칙 데이터.
 pub const RULES_JSON: &str = include_str!("route_rules.json");
@@ -39,9 +39,34 @@ pub struct Rule {
     pub languages: Vec<Language>,
     pub version_range: String,
     pub sources: Vec<String>,
+    /// 라우터를 다른 라우터 아래 붙이는 호출. 다른 파일의 라우터는 #37 import로 따라간다.
+    #[serde(default)]
+    pub mount: Option<MountRule>,
     #[serde(flatten)]
     pub detect: Detect,
 }
+
+/// `parent.<method>(prefix, child)` 또는 `parent.<method>(child, <prefix_kwarg>=prefix)`.
+/// 붙는 라우터는 마지막 위치 인자의 변수, import한 이름, `require("./m")`, 모듈 속성
+/// (`users.router`)이다. 인자가 하나뿐이면 prefix 없이 붙인다.
+#[derive(Debug, Clone, Deserialize)]
+pub struct MountRule {
+    pub method: String,
+    #[serde(default)]
+    pub prefix_kwarg: Option<String>,
+    /// 라우터 생성자의 자기 prefix 키워드 인자 (`APIRouter(prefix=...)`).
+    #[serde(default)]
+    pub receiver_kwarg: Option<String>,
+    /// prefix와 경로를 그대로 잇는다 (FastAPI: `/items` + `/` → `/items/`). 아니면 경로 `/`는
+    /// prefix 자체가 된다 (Express·Axum).
+    #[serde(default)]
+    pub literal_join: bool,
+    /// prefix가 문자열 상수가 아니거나 붙인 쪽을 확정할 수 없을 때 `unsupported` 사유.
+    pub reason: String,
+}
+
+/// 마운트를 따라가는 최대 깊이. 순환 마운트도 여기서 멈춘다.
+const MAX_MOUNT_DEPTH: usize = 8;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -55,6 +80,8 @@ pub enum Detect {
         other_stems: BTreeMap<String, String>,
         outside_reason: String,
         no_export_reason: String,
+        /// 앱 루트 후보가 여럿이고 `packages`를 선언한 manifest로 고를 수 없을 때 `unsupported` 사유.
+        ambiguous_root_reason: String,
         /// 이 접두사로 시작하는 디렉터리 세그먼트 아래의 route 파일은 Route로 보지 않고 사유와 함께
         /// `ignored`로 남긴다 (Next.js 병렬 라우트 `@slot`, 가로채기 `(.)`·`(..)`·`(...)`).
         #[serde(default)]
@@ -90,8 +117,6 @@ pub struct CallRule {
     pub min_args: u32,
     pub min_args_reason: String,
     pub requires: Vec<Requirement>,
-    #[serde(default)]
-    pub unsupported_when: Vec<UnsupportedWhen>,
 }
 
 /// 순서대로 확인하고, 처음 실패한 조건의 사유를 쓴다.
@@ -115,13 +140,6 @@ fn default_unresolved() -> String {
     "receiver_binding_unresolved".to_owned()
 }
 
-#[derive(Debug, Clone, Deserialize)]
-pub struct UnsupportedWhen {
-    /// 수신 변수를 만든 호출에 이 키워드 인자가 있으면 경로를 확정할 수 없다.
-    pub receiver_kwarg: String,
-    pub reason: String,
-}
-
 /// adapters가 구문 트리에서 모은 호출 한 건.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallFact {
@@ -141,6 +159,37 @@ pub struct CallFact {
     /// 메서드 라우터 체인 맨 안쪽 호출 대상 표기 (`get`, `routing::get`, `axum::routing::get`).
     pub handler_path: Option<String>,
     pub decorator: bool,
+    /// 마지막 위치 인자가 식별자면 그 이름 (`app.use("/api", router)` → `router`).
+    pub last_ident: Option<String>,
+    /// 키워드 인자 이름과 문자열 상수 값 (`prefix="/v1"`). 상수가 아니면 값은 `None`.
+    pub kwargs: Vec<(String, Option<String>)>,
+    /// 수신 객체가 호출 체인이고 그 체인이 `let name = ...`의 값이면 `name`.
+    pub owner: Option<String>,
+    /// 마지막 위치 인자가 `require(..)` 호출이면 그 모듈 참조.
+    pub last_module: Option<ModuleRef>,
+    /// 마지막 위치 인자가 `식별자.속성`이면 두 이름 (`users.router`).
+    pub last_member: Option<(String, String)>,
+}
+
+/// 다른 모듈 값을 가리키는 참조. `line`은 #37 import 목록의 줄이라 그래프 간선과 맞춘다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModuleRef {
+    pub line: u32,
+    /// import가 가져온 원래 이름 (`default`, `router`, Python 서브모듈 `users`).
+    /// 모듈 전체(`require`)면 `None`이고 대상의 `module.exports`를 가리킨다.
+    pub imported: Option<String>,
+    /// 지정자가 문자열 상수가 아니면(`require(name)`) `false`. 따라갈 수 없다.
+    pub literal: bool,
+}
+
+/// 모듈이 내보내는 이름 한 건. `module.exports = r`은 `module.exports`, `export default r`은
+/// `default`, Python은 최상위 대입 이름이다. 값이 식별자가 아니면 `local`은 `None`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportFact {
+    pub name: String,
+    pub local: Option<String>,
+    /// 내보내는 문장 위치(바이트). `local` 바인딩을 고를 때 쓴다.
+    pub offset: usize,
 }
 
 /// `name = Constructor(...)` 바인딩, 또는 생성자를 알 수 없는 함수 매개변수.
@@ -149,7 +198,8 @@ pub struct Binding {
     pub name: String,
     /// 호출 대상 표기 (`express`, `express.Router`, `FastAPI`, `Router::new`). 매개변수는 빈 문자열.
     pub constructor: String,
-    pub kwargs: Vec<String>,
+    /// 생성자 호출의 키워드 인자 이름과 문자열 상수 값.
+    pub kwargs: Vec<(String, Option<String>)>,
     /// 이 이름이 보이는 스코프(바이트 범위).
     pub scope_start: usize,
     pub scope_end: usize,
@@ -159,6 +209,9 @@ pub struct Binding {
 pub struct RouteFacts {
     pub calls: Vec<CallFact>,
     pub bindings: Vec<Binding>,
+    /// 최상위 import·`require`가 만든 지역 이름과 모듈 참조.
+    pub imports: Vec<(String, ModuleRef)>,
+    pub exports: Vec<ExportFact>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -217,26 +270,33 @@ pub struct RouteDetection {
     pub frameworks: Vec<FrameworkEvidence>,
 }
 
-/// 파일별 추출 결과에 규칙을 적용한다. `declared`는 #36 manifest의 직접 의존성 이름이다.
+/// 파일별 추출 결과에 규칙을 적용한다. `declared`는 #36 manifest의 직접 의존성이다
+/// (`(manifest 경로, 의존성 이름)`). manifest 위치는 하위 디렉터리 앱의 루트 판별 근거다.
 pub fn detect_routes(
     rules: &RuleSet,
     files: &[(FileExtraction, RouteFacts)],
-    declared: &[&str],
+    declared: &[(&str, &str)],
 ) -> RouteDetection {
     let mut out = Out::default();
+    let project = Project::new(rules, files);
     for rule in &rules.rules {
-        let is_declared = rule.packages.iter().any(|p| declared.contains(&p.as_str()));
+        // 규칙 패키지를 선언한 manifest가 있는 디렉터리 (저장소 루트는 "").
+        let roots: Vec<&str> = declared
+            .iter()
+            .filter(|(_, name)| rule.packages.iter().any(|p| p.as_str() == *name))
+            .map(|(manifest, _)| manifest.rsplit_once('/').map_or("", |(dir, _)| dir))
+            .collect();
+        let is_declared = !roots.is_empty();
         let is_imported = files
             .iter()
             .any(|(f, _)| rule.packages.iter().any(|p| imports(f, p)));
         let before = out.routes.len();
         // 근거가 없는 프로젝트에서는 비슷한 호출(`map.get("k")`)을 보고하지 않는다.
         if is_declared || is_imported {
-            for (file, facts) in files
-                .iter()
-                .filter(|(f, _)| rule.languages.contains(&f.language))
-            {
-                apply(rule, file, facts, &mut out);
+            for (at, (file, _)) in files.iter().enumerate() {
+                if rule.languages.contains(&file.language) {
+                    apply(rule, &project, at, &roots, &mut out);
+                }
             }
         }
         let routes = out.routes.len() - before;
@@ -331,6 +391,7 @@ fn imports(file: &FileExtraction, module: &str) -> bool {
             .find(|s| !s.is_empty())
             .is_some_and(|s| s == module),
         ImportSpec::RustExternCrate { name } => name == module,
+        ImportSpec::GoImport { path } => within(path, '/'),
     })
 }
 
@@ -423,6 +484,293 @@ fn receiver_constructor<'a>(facts: &'a RouteFacts, call: &'a CallFact) -> Option
     }
 }
 
+/// 호출이 등록되는 라우터 바인딩. 수신 변수, 없으면 체인을 값으로 받은 `let` 변수.
+/// 변수는 있지만 바인딩을 확정할 수 없으면 `Err`.
+fn router_binding<'a>(facts: &'a RouteFacts, call: &CallFact) -> Result<Option<&'a Binding>, ()> {
+    match call.receiver.as_deref().or(call.owner.as_deref()) {
+        Some(name) => match bound(facts, name, call.offset) {
+            Bound::Known(b) => Ok(Some(b)),
+            Bound::Unknown => Err(()),
+        },
+        None => Ok(None),
+    }
+}
+
+/// prefix와 경로를 잇는다. `literal`이 아니면 경로 `/`는 prefix 자체가 된다.
+fn join_path(prefix: &str, path: &str, literal: bool) -> String {
+    if literal {
+        return format!("{prefix}{path}");
+    }
+    let prefix = prefix.trim_end_matches('/');
+    match path {
+        _ if prefix.is_empty() => path.to_owned(),
+        "" | "/" => prefix.to_owned(),
+        _ => format!("{prefix}{path}"),
+    }
+}
+
+/// 다른 파일까지 보는 마운트 해석 입력: 파일별 사실, #37 모듈 그래프 간선(파일·줄별),
+/// 규칙들의 마운트 메서드 호출.
+struct Project<'a> {
+    files: &'a [(FileExtraction, RouteFacts)],
+    edges: Vec<Edge>,
+    by_line: HashMap<(usize, u32), Vec<usize>>,
+    external: HashSet<(usize, u32)>,
+    index: HashMap<&'a str, usize>,
+    mounts: Vec<(usize, &'a CallFact)>,
+}
+
+impl<'a> Project<'a> {
+    /// 그래프는 파싱한 파일만으로 만든다. 그 밖의 파일은 라우터가 아니다.
+    fn new(rules: &RuleSet, files: &'a [(FileExtraction, RouteFacts)]) -> Self {
+        let extractions: Vec<FileExtraction> = files.iter().map(|(f, _)| f.clone()).collect();
+        let graph = build_graph(&extractions, &[]);
+        let index: HashMap<&str, usize> = files
+            .iter()
+            .enumerate()
+            .map(|(i, (f, _))| (f.path.as_str(), i))
+            .collect();
+        let mut by_line: HashMap<(usize, u32), Vec<usize>> = HashMap::new();
+        for (i, e) in graph.edges.iter().enumerate() {
+            if let Some(&from) = index.get(e.from.as_str()) {
+                by_line.entry((from, e.line)).or_default().push(i);
+            }
+        }
+        let external = graph
+            .external
+            .iter()
+            .filter_map(|x| index.get(x.from.as_str()).map(|&from| (from, x.line)))
+            .collect();
+        let methods: Vec<&str> = rules
+            .rules
+            .iter()
+            .filter_map(|r| r.mount.as_ref().map(|m| m.method.as_str()))
+            .collect();
+        let mounts = files
+            .iter()
+            .enumerate()
+            .flat_map(|(i, (_, facts))| facts.calls.iter().map(move |c| (i, c)))
+            .filter(|(_, c)| !c.decorator && methods.contains(&c.method.as_str()))
+            .collect();
+        Self {
+            files,
+            edges: graph.edges,
+            by_line,
+            external,
+            index,
+            mounts,
+        }
+    }
+}
+
+/// 마운트 인자가 가리키는 다른 모듈 값.
+enum Target {
+    /// 파일(`files` 위치)이 이 이름으로 내보낸 값.
+    Export(usize, String),
+    /// 저장소 밖 패키지이거나 파싱하지 않은 파일. 라우트를 가진 라우터가 아니다.
+    Outside,
+    /// 따라갈 수 없다. 파일을 알면 그 위치.
+    Unknown(Option<usize>),
+}
+
+/// 마운트 호출의 마지막 위치 인자가 가리키는 다른 모듈 값과 그 속성 이름.
+/// 같은 이름의 지역 바인딩(최상위 `require` 결과 제외)이 보이면 이 파일의 값이다.
+fn child_ref<'a>(
+    facts: &'a RouteFacts,
+    call: &'a CallFact,
+) -> Option<(&'a ModuleRef, Option<&'a str>)> {
+    if let Some(r) = &call.last_module {
+        return Some((r, None));
+    }
+    let (name, member) = match (&call.last_ident, &call.last_member) {
+        (Some(name), _) => (name, None),
+        (None, Some((object, member))) => (object, Some(member.as_str())),
+        (None, None) => return None,
+    };
+    let local = facts.bindings.iter().any(|b| {
+        &b.name == name
+            && b.scope_start <= call.offset
+            && call.offset < b.scope_end
+            && b.constructor != "require"
+    });
+    if local {
+        return None;
+    }
+    let refs: Vec<&ModuleRef> = facts
+        .imports
+        .iter()
+        .filter(|(local, _)| local == name)
+        .map(|(_, r)| r)
+        .collect();
+    match refs.as_slice() {
+        [] => None,
+        [r] => Some((*r, member)),
+        // 같은 이름을 여러 import가 만들면 어느 쪽이 남는지 실행 순서에 달렸다.
+        _ => Some((&AMBIGUOUS, None)),
+    }
+}
+
+/// 따라갈 수 없는 참조 (같은 지역 이름을 여러 import가 만든다).
+static AMBIGUOUS: ModuleRef = ModuleRef {
+    line: 0,
+    imported: None,
+    literal: false,
+};
+
+/// 참조를 #37 그래프 간선으로 따라가 대상 파일과 내보낸 이름을 찾는다.
+fn resolve_ref(project: &Project, from: usize, r: &ModuleRef, member: Option<&str>) -> Target {
+    if !r.literal {
+        return Target::Unknown(None);
+    }
+    let edges: Vec<&Edge> = project
+        .by_line
+        .get(&(from, r.line))
+        .into_iter()
+        .flatten()
+        .map(|&i| &project.edges[i])
+        .filter(|e| r.imported.as_ref().is_none_or(|i| e.symbols.contains(i)))
+        .collect();
+    let edge = match edges.as_slice() {
+        [edge] => *edge,
+        [] if project.external.contains(&(from, r.line)) => return Target::Outside,
+        _ => return Target::Unknown(None),
+    };
+    let Some(&to) = project.index.get(edge.to.as_str()) else {
+        return Target::Outside;
+    };
+    // 모듈 전체(`require`)는 `module.exports`, 서브모듈 import는 그 모듈의 속성이다.
+    let name = match (edge.kind, r.imported.as_deref(), member) {
+        (EdgeKind::Module, Some(_), Some(m)) => m,
+        (EdgeKind::Module, _, _) | (_, _, Some(_)) => return Target::Unknown(Some(to)),
+        (_, None, None) => "module.exports",
+        (_, Some(i), None) => i,
+    };
+    let locals: BTreeSet<&Option<String>> = project.files[to]
+        .1
+        .exports
+        .iter()
+        .filter(|x| x.name == name)
+        .map(|x| &x.local)
+        .collect();
+    if locals.len() == 1 {
+        Target::Export(to, name.to_owned())
+    } else {
+        Target::Unknown(Some(to))
+    }
+}
+
+/// `target`을 내보내는 이름들.
+fn export_names<'a>(facts: &'a RouteFacts, target: &Binding) -> Vec<&'a str> {
+    facts
+        .exports
+        .iter()
+        .filter(|x| {
+            x.local.as_deref().is_some_and(
+                |l| matches!(bound(facts, l, x.offset), Bound::Known(b) if std::ptr::eq(b, target)),
+            )
+        })
+        .map(|x| x.name.as_str())
+        .collect()
+}
+
+/// 마운트 호출이 붙이는 prefix. 문자열 상수가 아니면 `None`.
+fn call_prefix(mount: &MountRule, call: &CallFact) -> Option<String> {
+    Some(match &mount.prefix_kwarg {
+        Some(k) => match call.kwargs.iter().find(|(name, _)| name == k) {
+            Some((_, value)) => value.clone()?,
+            None => String::new(),
+        },
+        None if call.args >= 2 => call.first_string.clone()?,
+        None => String::new(),
+    })
+}
+
+/// 라우터 `target`(파일 `at`)에 붙는 전체 prefix 후보. 같은 파일의 마운트와, #37 import로
+/// 이 라우터를 가져와 붙이는 다른 파일의 마운트를 따라간다. 붙이는 곳이 없으면 자기 prefix만
+/// 쓴다. `None`이면 prefix를 확정할 수 없다: prefix가 상수가 아니거나, 순환·깊이 초과이거나,
+/// 따라갈 수 없는 모듈 참조를 붙이는 마운트가 이 라우터를 붙였을 수 있다.
+fn mount_prefixes(
+    rule: &Rule,
+    mount: &MountRule,
+    project: &Project,
+    at: usize,
+    target: Option<&Binding>,
+    depth: usize,
+) -> Option<Vec<String>> {
+    let Some(target) = target else {
+        return Some(vec![String::new()]);
+    };
+    if depth > MAX_MOUNT_DEPTH {
+        return None;
+    }
+    let own = match mount
+        .receiver_kwarg
+        .as_ref()
+        .and_then(|k| target.kwargs.iter().find(|(name, _)| name == k))
+    {
+        Some((_, value)) => value.clone()?,
+        None => String::new(),
+    };
+    let exported = export_names(&project.files[at].1, target);
+    let mut out = Vec::new();
+    let mut mounted = false;
+    for &(from, call) in &project.mounts {
+        let (file, facts) = &project.files[from];
+        if call.method != mount.method || !rule.languages.contains(&file.language) {
+            continue;
+        }
+        let same_file = from == at
+            && call.last_ident.as_ref().is_some_and(|child| {
+                matches!(bound(facts, child, call.offset), Bound::Known(b) if std::ptr::eq(b, target))
+            });
+        if !same_file {
+            let Some((r, member)) = child_ref(facts, call) else {
+                continue;
+            };
+            match resolve_ref(project, from, r, member) {
+                Target::Export(to, name) if to == at && exported.contains(&name.as_str()) => {}
+                Target::Unknown(None) if !exported.is_empty() => return None,
+                Target::Unknown(Some(to)) if to == at => return None,
+                _ => continue,
+            }
+        }
+        mounted = true;
+        let prefix = call_prefix(mount, call)?;
+        let parent = router_binding(facts, call).ok()?;
+        for p in mount_prefixes(rule, mount, project, from, parent, depth + 1)? {
+            let literal = mount.literal_join;
+            out.push(join_path(&join_path(&p, &prefix, literal), &own, literal));
+        }
+    }
+    if !mounted {
+        out.push(own);
+    }
+    Some(out)
+}
+
+/// 마운트 prefix를 붙인 경로들. `Err`는 `unsupported` 사유다.
+fn mounted_paths<'r>(
+    rule: &'r Rule,
+    project: &Project,
+    at: usize,
+    call: &CallFact,
+    path: &str,
+) -> Result<Vec<String>, &'r str> {
+    let Some(mount) = &rule.mount else {
+        return Ok(vec![path.to_owned()]);
+    };
+    let unresolved = mount.reason.as_str();
+    let target = router_binding(&project.files[at].1, call).map_err(|()| unresolved)?;
+    let prefixes = mount_prefixes(rule, mount, project, at, target, 0).ok_or(unresolved)?;
+    let mut paths: Vec<String> = prefixes
+        .iter()
+        .map(|p| join_path(p, path, mount.literal_join))
+        .collect();
+    paths.sort();
+    paths.dedup();
+    Ok(paths)
+}
+
 /// `Router::<S>::new` → `Router::new`.
 fn strip_generics(s: &str) -> String {
     let mut out = String::new();
@@ -502,7 +850,8 @@ fn failed<'r>(
     })
 }
 
-fn apply(rule: &Rule, file: &FileExtraction, facts: &RouteFacts, out: &mut Out) {
+fn apply(rule: &Rule, project: &Project, at: usize, roots: &[&str], out: &mut Out) {
+    let (file, facts) = &project.files[at];
     match &rule.detect {
         Detect::FileExport {
             app_dirs,
@@ -511,14 +860,15 @@ fn apply(rule: &Rule, file: &FileExtraction, facts: &RouteFacts, out: &mut Out) 
             other_stems,
             outside_reason,
             no_export_reason,
+            ambiguous_root_reason,
             segment_reasons,
         } => {
             let name = file.path.rsplit('/').next().unwrap_or(&file.path);
             // Only the final extension is dropped: `route.test.ts` is not `route`.
             let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
-            let route_dir = app_route_dir(&file.path, app_dirs);
+            let route_dir = app_route_dir(&file.path, app_dirs, roots);
             if stem == file_stem.as_str() {
-                let Some(route_path) = route_dir else {
+                let Some((route_path, resolved)) = route_dir else {
                     out.ignore(rule, file, outside_reason);
                     return;
                 };
@@ -531,10 +881,13 @@ fn apply(rule: &Rule, file: &FileExtraction, facts: &RouteFacts, out: &mut Out) 
                     out.ignore(rule, file, &r.reason);
                     return;
                 }
-                let before = out.routes.len();
+                let before = (out.routes.len(), out.unsupported.len());
                 for s in &file.symbols {
                     let callable = matches!(s.kind, SymbolKind::Function | SymbolKind::Variable);
-                    if s.exported && callable && exports.contains(&s.name) {
+                    if !(s.exported && callable && exports.contains(&s.name)) {
+                        continue;
+                    }
+                    if resolved {
                         out.routes.push(Route {
                             file: file.path.clone(),
                             line: s.line,
@@ -542,17 +895,26 @@ fn apply(rule: &Rule, file: &FileExtraction, facts: &RouteFacts, out: &mut Out) 
                             path: route_path.clone(),
                             rule_id: rule.id.clone(),
                         });
+                    } else {
+                        out.unsupported.push(RouteUnsupported {
+                            file: file.path.clone(),
+                            line: s.line,
+                            method: s.name.clone(),
+                            path: route_path.clone(),
+                            reason: ambiguous_root_reason.clone(),
+                            rule_id: rule.id.clone(),
+                        });
                     }
                 }
-                if out.routes.len() == before {
+                if (out.routes.len(), out.unsupported.len()) == before {
                     out.ignore(rule, file, no_export_reason);
                 }
             } else if let (Some(reason), Some(_)) = (other_stems.get(stem), route_dir) {
                 out.ignore(rule, file, reason);
             }
         }
-        Detect::MethodCall(call_rule) => apply_calls(rule, call_rule, false, file, facts, out),
-        Detect::Decorator(call_rule) => apply_calls(rule, call_rule, true, file, facts, out),
+        Detect::MethodCall(call_rule) => apply_calls(rule, call_rule, false, project, at, out),
+        Detect::Decorator(call_rule) => apply_calls(rule, call_rule, true, project, at, out),
         Detect::RouteCall {
             method,
             verbs,
@@ -606,14 +968,23 @@ fn apply(rule: &Rule, file: &FileExtraction, facts: &RouteFacts, out: &mut Out) 
                     out.unresolved(rule, file, call, "", path, routing_reason);
                     continue;
                 }
+                let paths = match mounted_paths(rule, project, at, call, path) {
+                    Ok(paths) => paths,
+                    Err(reason) => {
+                        out.unresolved(rule, file, call, "", path, reason);
+                        continue;
+                    }
+                };
                 for m in methods {
-                    out.routes.push(Route {
-                        file: file.path.clone(),
-                        line: call.line,
-                        method: m.to_uppercase(),
-                        path: path.clone(),
-                        rule_id: rule.id.clone(),
-                    });
+                    for p in &paths {
+                        out.routes.push(Route {
+                            file: file.path.clone(),
+                            line: call.line,
+                            method: m.to_uppercase(),
+                            path: p.clone(),
+                            rule_id: rule.id.clone(),
+                        });
+                    }
                 }
             }
         }
@@ -624,10 +995,11 @@ fn apply_calls(
     rule: &Rule,
     call_rule: &CallRule,
     decorator: bool,
-    file: &FileExtraction,
-    facts: &RouteFacts,
+    project: &Project,
+    at: usize,
     out: &mut Out,
 ) {
+    let (file, facts) = &project.files[at];
     for call in facts.calls.iter().filter(|c| c.decorator == decorator) {
         if !call_rule.methods.contains(&call.method) {
             continue;
@@ -651,48 +1023,50 @@ fn apply_calls(
             out.ignore(rule, file, &call_rule.min_args_reason);
             continue;
         }
-        let kwargs = receiver_constructor(facts, call)
-            .map(|b| b.kwargs.as_slice())
-            .unwrap_or_default();
-        match call_rule
-            .unsupported_when
-            .iter()
-            .find(|u| kwargs.contains(&u.receiver_kwarg))
-        {
-            Some(u) => out.unsupported.push(RouteUnsupported {
+        match mounted_paths(rule, project, at, call, path) {
+            Ok(paths) => out.routes.extend(paths.into_iter().map(|p| Route {
                 file: file.path.clone(),
                 line: call.line,
-                method,
-                path: path.clone(),
-                reason: u.reason.clone(),
+                method: method.clone(),
+                path: p,
                 rule_id: rule.id.clone(),
-            }),
-            None => out.routes.push(Route {
-                file: file.path.clone(),
-                line: call.line,
-                method,
-                path: path.clone(),
-                rule_id: rule.id.clone(),
-            }),
+            })),
+            Err(reason) => out.unresolved(rule, file, call, &method, path, reason),
         }
     }
 }
 
-/// `app/` 아래 파일이면 그 디렉터리의 URL 경로. 라우트 그룹 `(name)`은 경로에서 뺀다.
-fn app_route_dir(path: &str, app_dirs: &[String]) -> Option<String> {
-    let rest = app_dirs.iter().find_map(|d| {
-        path.strip_prefix(&format!("{d}/")).or_else(|| {
-            path.find(&format!("/{d}/"))
-                .map(|i| &path[i + d.len() + 2..])
-        })
-    })?;
-    let segments: Vec<&str> = rest
-        .rsplit_once('/')
-        .map_or("", |(dir, _)| dir)
-        .split('/')
-        .filter(|s| !s.is_empty() && !(s.starts_with('(') && s.ends_with(')')))
-        .collect();
-    Some(format!("/{}", segments.join("/")))
+/// 앱 디렉터리 아래 파일이면 그 디렉터리의 URL 경로와, 앱 루트를 확정했는지 여부.
+/// 라우트 그룹 `(name)`은 경로에서 뺀다.
+///
+/// 경로 안의 모든 앱 디렉터리 후보(`packages/` + `app/`, `packages/app/` + `src/app/` ...)를 본다.
+/// 패키지를 선언한 manifest 디렉터리(`roots`)와 맞는 후보가 있으면 가장 깊은 것을 쓰고, 없으면
+/// 후보들의 URL 경로가 모두 같을 때만 확정한다. 확정하지 못하면 가장 깊은 후보의 경로와 `false`.
+fn app_route_dir(path: &str, app_dirs: &[String], roots: &[&str]) -> Option<(String, bool)> {
+    let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
+    let mut candidates: Vec<(&str, String)> = Vec::new();
+    for d in app_dirs {
+        for (i, _) in path.match_indices(&format!("{d}/")) {
+            if i > 0 && !path[..i].ends_with('/') {
+                continue;
+            }
+            let root = path[..i].trim_end_matches('/');
+            let segments: Vec<&str> = dir
+                .get(i + d.len() + 1..)
+                .unwrap_or("")
+                .split('/')
+                .filter(|s| !s.is_empty() && !(s.starts_with('(') && s.ends_with(')')))
+                .collect();
+            candidates.push((root, format!("/{}", segments.join("/"))));
+        }
+    }
+    candidates.sort_by_key(|(root, _)| std::cmp::Reverse(root.len()));
+    if let Some((_, route)) = candidates.iter().find(|(root, _)| roots.contains(root)) {
+        return Some((route.clone(), true));
+    }
+    let (_, deepest) = candidates.first()?;
+    let resolved = candidates.iter().all(|(_, route)| route == deepest);
+    Some((deepest.clone(), resolved))
 }
 
 #[cfg(test)]
@@ -740,7 +1114,7 @@ mod tests {
     #[test]
     fn builtin_rules_parse_and_have_sources() {
         let rules = RuleSet::builtin().expect("route_rules.json");
-        assert_eq!(rules.contract_version, "route-rules-v2");
+        assert_eq!(rules.contract_version, "route-rules-v3");
         let ids: Vec<&str> = rules.rules.iter().map(|r| r.id.as_str()).collect();
         assert_eq!(
             ids,
@@ -766,7 +1140,7 @@ mod tests {
             file("src/index.js", Language::JavaScript, &[], &[]),
             RouteFacts::default(),
         )];
-        let got = detect_routes(&rules, &files, &["express"]);
+        let got = detect_routes(&rules, &files, &[("package.json", "express")]);
         assert!(got.routes.is_empty());
         assert_eq!(got.frameworks.len(), 1);
         assert_eq!(got.frameworks[0].status, EvidenceStatus::ManifestOnly);
@@ -800,8 +1174,14 @@ mod tests {
                 first_string: Some("k".into()),
                 handler_calls: Vec::new(),
                 decorator: false,
+                last_ident: None,
+                kwargs: Vec::new(),
+                owner: None,
+                last_module: None,
+                last_member: None,
             }],
             bindings: Vec::new(),
+            ..Default::default()
         };
         let files = [(file("cache.js", Language::JavaScript, &[], &[]), facts)];
         assert_eq!(
@@ -825,6 +1205,11 @@ mod tests {
                 first_string: Some("title".into()),
                 handler_calls: Vec::new(),
                 decorator: false,
+                last_ident: None,
+                kwargs: Vec::new(),
+                owner: None,
+                last_module: None,
+                last_member: None,
             }],
             bindings: vec![Binding {
                 name: "app".into(),
@@ -833,6 +1218,7 @@ mod tests {
                 scope_start: 0,
                 scope_end: 100,
             }],
+            ..Default::default()
         };
         let files = [(
             file(
@@ -850,18 +1236,60 @@ mod tests {
 
     #[test]
     fn next_route_groups_are_dropped_from_the_path() {
+        let dirs: [String; 2] = ["app".into(), "src/app".into()];
         assert_eq!(
-            app_route_dir(
-                "apps/web/src/app/(shop)/cart/route.ts",
-                &["app".into(), "src/app".into()]
+            app_route_dir("apps/web/src/app/(shop)/cart/route.ts", &dirs, &[]),
+            Some(("/cart".into(), true))
+        );
+        assert_eq!(
+            app_route_dir("app/route.ts", &dirs, &[]),
+            Some(("/".into(), true))
+        );
+        assert_eq!(app_route_dir("components/route.ts", &dirs, &[]), None);
+    }
+
+    #[test]
+    fn a_nested_app_root_comes_from_the_manifest_that_declares_next() {
+        let dirs: [String; 2] = ["app".into(), "src/app".into()];
+        let path = "packages/app/src/app/api/route.ts";
+        assert_eq!(
+            app_route_dir(path, &dirs, &["packages/app"]),
+            Some(("/api".into(), true))
+        );
+        // `packages/` + `app/`와 `packages/app/` + `src/app/` 중 고를 근거가 없다.
+        for roots in [&[][..], &[""][..]] {
+            assert_eq!(
+                app_route_dir(path, &dirs, roots),
+                Some(("/api".into(), false))
+            );
+        }
+        // 앱 디렉터리 안의 `app` 세그먼트도 루트 manifest가 있어야 확정한다.
+        assert_eq!(
+            app_route_dir("app/dashboard/app/route.ts", &dirs, &[]),
+            Some(("/".into(), false))
+        );
+        assert_eq!(
+            app_route_dir("app/dashboard/app/route.ts", &dirs, &[""]),
+            Some(("/dashboard/app".into(), true))
+        );
+
+        let rules = RuleSet::builtin().expect("rules");
+        let files = [(
+            file(path, Language::TypeScript, &[], &[("GET", 1)]),
+            RouteFacts::default(),
+        )];
+        let got = detect_routes(&rules, &files, &[("packages/app/package.json", "next")]);
+        assert_eq!(got.routes.len(), 1);
+        assert_eq!(got.routes[0].path, "/api");
+        let got = detect_routes(&rules, &files, &[("package.json", "next")]);
+        assert!(got.routes.is_empty());
+        assert_eq!(
+            (
+                got.unsupported[0].path.as_str(),
+                got.unsupported[0].reason.as_str()
             ),
-            Some("/cart".into())
+            ("/api", "app_root_unresolved")
         );
-        assert_eq!(
-            app_route_dir("app/route.ts", &["app".into()]),
-            Some("/".into())
-        );
-        assert_eq!(app_route_dir("components/route.ts", &["app".into()]), None);
     }
 
     #[test]
@@ -872,7 +1300,7 @@ mod tests {
                 file(path, Language::TypeScript, &[], &[("GET", 1)]),
                 RouteFacts::default(),
             )];
-            detect_routes(&rules, &files, &["next"])
+            detect_routes(&rules, &files, &[("package.json", "next")])
         };
         let cases = [
             (
@@ -910,6 +1338,14 @@ mod tests {
     }
 
     #[test]
+    fn mount_prefixes_join_per_framework_rule() {
+        assert_eq!(join_path("/items", "/", true), "/items/");
+        assert_eq!(join_path("/api/", "/", false), "/api");
+        assert_eq!(join_path("/api", "/users", false), "/api/users");
+        assert_eq!(join_path("", "/x", false), "/x");
+    }
+
+    #[test]
     fn innermost_scope_binding_wins_and_parameters_are_unknown() {
         let b = |name: &str, ctor: &str, scope_start: usize, scope_end: usize| Binding {
             name: name.into(),
@@ -925,6 +1361,7 @@ mod tests {
                 b("app", "Map", 50, 80),
                 b("app", "", 20, 40),
             ],
+            ..Default::default()
         };
         assert!(matches!(bound(&facts, "app", 10), Bound::Known(x) if x.constructor == "express"));
         assert!(matches!(bound(&facts, "app", 60), Bound::Known(x) if x.constructor == "Map"));
@@ -991,7 +1428,7 @@ mod tests {
                 file(path, Language::TypeScript, &[], &[("GET", 1)]),
                 RouteFacts::default(),
             )];
-            detect_routes(&rules, &files, &["next"]).routes
+            detect_routes(&rules, &files, &[("package.json", "next")]).routes
         };
         assert!(route("app/api/route.test.ts").is_empty());
         let routes = route("app/api/route.ts");

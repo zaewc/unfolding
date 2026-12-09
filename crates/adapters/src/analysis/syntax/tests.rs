@@ -473,9 +473,13 @@ fn route_facts_capture_calls_decorators_and_bindings() {
     )
     .expect("py");
     assert_eq!(facts.bindings[0].constructor, "fastapi.FastAPI");
-    assert_eq!(facts.bindings[0].kwargs, vec!["title".to_owned()]);
-    assert_eq!(facts.calls[0].first_string, None);
-    assert!(facts.calls[0].decorator);
+    assert_eq!(
+        facts.bindings[0].kwargs,
+        vec![("title".to_owned(), Some("t".to_owned()))]
+    );
+    let decorated: Vec<_> = facts.calls.iter().filter(|c| c.decorator).collect();
+    assert_eq!(decorated.len(), 1);
+    assert_eq!(decorated[0].first_string, None);
 }
 
 #[test]
@@ -560,6 +564,135 @@ fn route_receivers_resolve_by_scope_and_router_evidence() {
             .iter()
             .any(|i| i.file == "server.js" && i.reason == "receiver_not_express_instance")
     );
+}
+
+/// #408 같은 파일 마운트: 중첩 prefix, 두 곳에 붙인 라우터, 순환 마운트.
+#[test]
+fn same_file_mounts_join_prefixes() {
+    let rules = RuleSet::builtin().expect("rules");
+    let js = "const express = require(\"express\");
+const app = express();
+const api = express.Router();
+const users = express.Router();
+users.get(\"/\", h);
+api.use(\"/users\", users);
+app.use(\"/api\", api);
+app.use(\"/v2/users\", users);
+const a = express.Router();
+const b = express.Router();
+a.use(\"/b\", b);
+b.use(\"/a\", a);
+b.get(\"/loop\", h);
+";
+    let files: Vec<_> = extract_all("server.js", js, Limits::default())
+        .into_iter()
+        .collect();
+    let d = detect_routes(&rules, &files, &[]);
+    let routes: Vec<_> = d.routes.iter().map(|r| (r.line, r.path.as_str())).collect();
+    assert_eq!(routes, vec![(5, "/api/users"), (5, "/v2/users")]);
+    let unsupported: Vec<_> = d
+        .unsupported
+        .iter()
+        .map(|u| (u.line, u.path.as_str(), u.reason.as_str()))
+        .collect();
+    assert_eq!(
+        unsupported,
+        vec![(13, "/loop", "mount_prefix_not_resolved")]
+    );
+}
+
+type Found = (Vec<String>, Vec<String>);
+
+/// 여러 파일 프로젝트의 Route(`file:line path`)와 unsupported(`file:line path reason`).
+fn detect_project(sources: &[(&str, &str)]) -> Found {
+    let rules = RuleSet::builtin().expect("rules");
+    let files: Vec<_> = sources
+        .iter()
+        .filter_map(|(path, src)| extract_all(path, src, Limits::default()))
+        .collect();
+    let d = detect_routes(&rules, &files, &[]);
+    let routes = d.routes.iter();
+    let unsupported = d.unsupported.iter();
+    (
+        routes
+            .map(|r| format!("{}:{} {}", r.file, r.line, r.path))
+            .collect(),
+        unsupported
+            .map(|u| format!("{}:{} {} {}", u.file, u.line, u.path, u.reason))
+            .collect(),
+    )
+}
+
+/// #429 다른 파일 마운트: `require` 변수·인라인 `require`·ESM 기본 import를 #37 그래프로 따라가
+/// prefix를 잇는다. `exports.x` 속성, 순환, 동적 `require`, 해석 못 한 import는 `unsupported`다.
+#[test]
+fn cross_file_mounts_follow_the_import_graph() {
+    let router = |name: &str, path: &str, tail: &str| {
+        format!(
+            "const express = require(\"express\");\nconst {name} = express.Router();\n{name}.get(\"{path}\", h);\n{tail}\n"
+        )
+    };
+    let users = router("r", "/:id", "module.exports = r;");
+    let items = router("router", "/", "module.exports = router;");
+    let legacy = router("router", "/old", "exports.router = router;");
+    let free = router("router", "/free", "module.exports = router;");
+    let a = "const express = require(\"express\");\nconst r = express.Router();\nr.use(\"/b\", require(\"./b\"));\nr.get(\"/a\", h);\nmodule.exports = r;\n";
+    let b = a
+        .replace("\"/b\", require(\"./b\")", "\"/a\", require(\"./a\")")
+        .replace("\"/a\", h", "\"/b\", h");
+    let orders = "import { Router } from \"express\";\nconst router = Router();\nrouter.get(\"/:id\", h);\nexport default router;\n";
+    let app = "import express from \"express\";\nimport orders from \"./orders.mjs\";\nconst app = express();\napp.use(\"/orders\", orders);\n";
+    let server = "const express = require(\"express\");
+const users = require(\"./users\");
+const legacy = require(\"./legacy\");
+const app = express();
+const api = express.Router();
+api.use(\"/users\", users);
+app.use(\"/api\", api);
+app.use(\"/items\", require(\"./items\"));
+app.use(\"/legacy\", legacy.router);
+";
+    let (routes, unsupported) = detect_project(&[
+        ("server.js", server),
+        ("users.js", users.as_str()),
+        ("items.js", items.as_str()),
+        ("legacy.js", legacy.as_str()),
+        ("free.js", free.as_str()),
+        ("a.js", a),
+        ("b.js", b.as_str()),
+        ("orders.mjs", orders),
+        ("app.mjs", app),
+    ]);
+    assert_eq!(
+        routes,
+        vec![
+            "free.js:3 /free",
+            "items.js:3 /items",
+            "orders.mjs:3 /orders/:id",
+            "users.js:3 /api/users/:id",
+        ]
+    );
+    assert_eq!(
+        unsupported,
+        vec![
+            "a.js:4 /a mount_prefix_not_resolved",
+            "b.js:4 /b mount_prefix_not_resolved",
+            "legacy.js:3 /old mount_prefix_not_resolved",
+        ]
+    );
+
+    // 동적 `require`는 어느 라우터든 붙였을 수 있다. 내보내지 않은 `app`은 그대로다.
+    let server = "const express = require(\"express\");\nconst app = express();\napp.get(\"/health\", h);\napp.use(\"/plugin\", require(name));\n";
+    let found = detect_project(&[("server.js", server), ("users.js", users.as_str())]);
+    assert_eq!(found.0, vec!["server.js:3 /health"]);
+    assert_eq!(found.1, vec!["users.js:3 /:id mount_prefix_not_resolved"]);
+
+    // FastAPI: 해석하지 못한 상대 import를 붙이면 최상위 라우터의 prefix를 확정할 수 없다.
+    let main = "from fastapi import FastAPI\nfrom .gone import router\napp = FastAPI()\napp.include_router(router, prefix=\"/x\")\n";
+    let users = "from fastapi import APIRouter\nrouter = APIRouter(prefix=\"/users\")\n@router.get(\"/\")\ndef f():\n    return 1\n";
+    let found = detect_project(&[("main.py", main), ("users.py", users)]);
+    assert!(found.0.is_empty());
+    assert_eq!(found.1, vec!["users.py:3 / router_prefix_not_resolved"]);
 }
 
 /// #407: 기본 import 별칭·이름 import·별칭 이름 import로 만든 Express 수신 객체를 인정하고,
@@ -666,4 +799,71 @@ fn constant_templates_resolve_and_wide_use_lists_are_bounded() {
         vec![(Some(1), UnsupportedReason::ParseAborted)]
     );
     assert_eq!(f.issues[0].detail.as_deref(), Some("use_tree_limit"));
+}
+
+#[test]
+fn go_single_grouped_aliased_and_blank_imports() {
+    let src = "package main\n\nimport \"fmt\"\nimport (\n\t\"net/http\"\n\tg \"github.com/gin-gonic/gin\"\n\t_ \"gorm.io/driver/sqlite\"\n\t. \"example.com/app/users\"\n\traw `example.com/app/raw`\n)\n\nfunc main() {}\n";
+    let f = extract_file("hello.go", src).expect("go");
+    let go = |path: &str| ImportSpec::GoImport { path: path.into() };
+    assert_eq!(
+        imports(&f),
+        vec![
+            (3, go("fmt")),
+            (5, go("net/http")),
+            (6, go("github.com/gin-gonic/gin")),
+            (7, go("gorm.io/driver/sqlite")),
+            (8, go("example.com/app/users")),
+            (9, go("example.com/app/raw")),
+        ]
+    );
+}
+
+#[test]
+fn go_imports_split_into_local_edges_and_external_modules() {
+    let sources = [
+        (
+            "hello.go",
+            "package main\nimport (\n\t\"github.com/gin-gonic/gin\"\n\t\"example.com/app/users\"\n\t\"net/http\"\n)\n",
+        ),
+        (
+            "users/routers.go",
+            "package users\nimport \"github.com/gin-gonic/gin\"\n",
+        ),
+        ("users/models.go", "package users\n"),
+        ("users/unit_test.go", "package users\n"),
+    ];
+    let files: Vec<_> = sources
+        .iter()
+        .map(|(path, src)| extract_file(path, src).expect("go"))
+        .collect();
+    let paths: Vec<_> = sources.iter().map(|(path, _)| *path).collect();
+    let graph = build_graph(&files, &paths);
+    // 내부 패키지는 테스트 아닌 파일마다 간선이 된다.
+    let edges: Vec<_> = graph
+        .edges
+        .iter()
+        .map(|e| (e.from.as_str(), e.to.as_str()))
+        .collect();
+    assert_eq!(
+        edges,
+        [
+            ("hello.go", "users/models.go"),
+            ("hello.go", "users/routers.go")
+        ]
+    );
+    // 외부 import는 module 경로를 그대로 남긴다. 표준 라이브러리도 외부다.
+    let external: Vec<_> = graph
+        .external
+        .iter()
+        .map(|e| (e.from.as_str(), e.module.as_str()))
+        .collect();
+    assert_eq!(
+        external,
+        [
+            ("hello.go", "github.com/gin-gonic/gin"),
+            ("hello.go", "net/http"),
+            ("users/routers.go", "github.com/gin-gonic/gin"),
+        ]
+    );
 }

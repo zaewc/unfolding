@@ -99,7 +99,26 @@ pub(super) struct Packed<'a> {
     pub room: usize,
 }
 
-/// 다른 파일이 많이 import하는 파일부터(같으면 입력 순서) 한도에 드는 만큼 번호 붙인 코드를 담는다.
+/// 소스(0)를 문서(1)와 테스트(2)보다 먼저 보낸다. 큰 테스트와 문서가 한도를 채워 소스가 빠지는 것을 막는다.
+fn send_rank(path: &str) -> u8 {
+    let (dirs, name) = path.rsplit_once('/').unwrap_or(("", path));
+    if dirs
+        .split('/')
+        .any(|dir| matches!(dir, "test" | "tests" | "__tests__"))
+        || name.contains("_test.")
+        || name.contains(".test.")
+        || name.contains(".spec.")
+        || name.starts_with("test_")
+    {
+        2
+    } else if name.ends_with(".md") || name.ends_with(".txt") || name.ends_with(".rst") {
+        1
+    } else {
+        0
+    }
+}
+
+/// 소스, 문서, 테스트 순으로 각각 다른 파일이 많이 import하는 파일부터(같으면 입력 순서) 한도에 드는 만큼 번호 붙인 코드를 담는다.
 pub(super) fn pack<'a>(
     files: &'a [SourceFile],
     graph: &ModuleGraph,
@@ -110,7 +129,12 @@ pub(super) fn pack<'a>(
     let mut excerpts = Vec::new();
     let mut omitted = Vec::new();
     let mut ordered: Vec<_> = files.iter().collect();
-    ordered.sort_by_key(|file| Reverse(graph.reverse_index.get(file.path()).map_or(0, Vec::len)));
+    ordered.sort_by_key(|file| {
+        (
+            send_rank(file.path()),
+            Reverse(graph.reverse_index.get(file.path()).map_or(0, Vec::len)),
+        )
+    });
     for file in ordered {
         if file.masked_content().trim().is_empty() {
             continue;

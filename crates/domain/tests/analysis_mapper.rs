@@ -319,3 +319,26 @@ async fn import_edge_budget_counts_the_kind() {
     let request: serde_json::Value = serde_json::from_str(&sent).unwrap();
     assert!(request["imports"].as_array().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn test_files_are_sent_after_source_files() {
+    let provider = Fixed::new(serde_json::json!({ "features": [] }));
+    let files = [
+        file("articles/unit_test.go", &"func T() {}\n".repeat(5)),
+        file("users/routers.go", "func R() {}\n"),
+    ];
+    // 파일 하나만 들어가는 한도: 입력 순서가 앞선 테스트가 아니라 소스가 들어간다.
+    let mapping = run(&provider, 40, &files, &[]).await.unwrap();
+    assert_eq!(mapping.omitted, ["articles/unit_test.go"]);
+}
+
+#[tokio::test]
+async fn documents_are_sent_after_source_files() {
+    let provider = Fixed::new(serde_json::json!({ "features": [] }));
+    let files = [
+        file("AGENTS.md", &"# rule\n".repeat(5)),
+        file("users/routers.go", "func R() {}\n"),
+    ];
+    let mapping = run(&provider, 40, &files, &[]).await.unwrap();
+    assert_eq!(mapping.omitted, ["AGENTS.md"]);
+}

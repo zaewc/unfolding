@@ -3,10 +3,15 @@
   "rule_ids": ["express-method-call"],
   "routes": [
     {"file": "server.js", "line": 6, "method": "GET", "path": "/health"},
-    {"file": "server.js", "line": 10, "method": "POST", "path": "/items"}
+    {"file": "server.js", "line": 10, "method": "POST", "path": "/api/items"},
+    {"file": "items.js", "line": 5, "method": "GET", "path": "/items"},
+    {"file": "orders.js", "line": 5, "method": "GET", "path": "/api/orders/:id"}
   ],
   "ignored": [
     {"file": "cache.js", "reason": "no_express_import"}
   ],
-  "unsupported": []
+  "unsupported": [
+    {"file": "admin.js", "line": 7, "method": "GET", "path": "/stats", "reason": "mount_prefix_not_resolved"},
+    {"file": "legacy.js", "line": 5, "method": "GET", "path": "/old", "reason": "mount_prefix_not_resolved"}
+  ]
 }

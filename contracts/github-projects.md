@@ -1,6 +1,7 @@
 # GitHub 연결 계약
 
 > **[확인]** 2026-12-08 #286 `POST /projects`·#287 범위 `GET /projects/{project_id}`를 포함한 #279의 설치·사용자 Integration, #285의 Project 영속화(설치·저장소 차단 반영)와 #280 설치 webhook 수신·live reconciliation, #281 연결 시 사용자 접근 검증, #282 설치 시작·setup·재인증 callback, #284 선택 가능 저장소 목록, #321 차단 기록의 Project 제한, #286 Project 생성 route, #287의 접근 차단 조회 계약(조회 시 현재 접근 재확인과 403/503 보류 포함), #34 사용자 연결 해제와 자격 증명 저장 정책이다.
+> **[확인]** 2026-12-09 #379 Project 캐시 목록(코드 기준)을 기록했다. **[추론]** 요약 캐시의 Project FK cascade는 CI 확인 전이다. 세부는 #379 절에 있다.
 > 근거: `crates/domain/src/github_integration.rs`, `crates/adapters/src/github_integrations.rs`,
 > `crates/adapters/migrations/20261201154000_create_github_integrations.sql`, `crates/adapters/src/projects.rs`,
 > `crates/adapters/migrations/20261201170000_create_projects.sql`, `crates/adapters/src/github_user_access.rs`, `crates/app/src/github_connect.rs`,
@@ -321,7 +322,34 @@ provider_unavailable/503이고 rate limit만 `Retry-After: 60`을 붙인다. 저
 
 **[미결정]** 이 PR은 #287을 닫지 않는다. 남은 후속:
 (1) worker·source fetch·publish 경로의 `guard_project` 연결과 stale job 거부, (2) 정지 해제·저장소 재추가 후 재활성화 흐름과 non-active Project의 재생성 규칙,
-(3) 캐시 무효화와 #34/#67 삭제 인계. route는 #286과 같은 조건(GitHub 로그인 + App 자격 증명 설정)에서만 열린다. #287 이슈는 이 후속이 끝나기 전까지 실제 데이터 사용을 위한 활성화를 막으라고 하므로(#287 Dependencies), 후속 완료 전에는 실제 사용자 데이터로 켜지 않는다. 별도 `type:decision` 이슈는 없다. 조회의 현재 접근 재확인은 위와 같이 들어갔지만, worker·source fetch·publish 경로(1)에는 아직 guard가 없어 지연된 job이 차단 뒤에도 결과를 게시할 수 있다([추론] 이 간극은 합성 데이터 M1 개발 단계에서만 허용된다).
+(3) 캐시 무효화와 #34/#67 삭제 인계(캐시 목록과 요약 캐시 삭제는 아래 #379 절, 삭제 실행은 #67). route는 #286과 같은 조건(GitHub 로그인 + App 자격 증명 설정)에서만 열린다. #287 이슈는 이 후속이 끝나기 전까지 실제 데이터 사용을 위한 활성화를 막으라고 하므로(#287 Dependencies), 후속 완료 전에는 실제 사용자 데이터로 켜지 않는다. 별도 `type:decision` 이슈는 없다. 조회의 현재 접근 재확인은 위와 같이 들어갔지만, worker·source fetch·publish 경로(1)에는 아직 guard가 없어 지연된 job이 차단 뒤에도 결과를 게시할 수 있다([추론] 이 간극은 합성 데이터 M1 개발 단계에서만 허용된다).
+
+## #379 Project 캐시 무효화와 삭제 인계
+
+**[확인]** 2026-12-09 코드 기준 Project 내용이나 그 파생물을 다시 내줄 수 있는 캐시와 무효화 방식이다.
+근거: `crates/adapters/src/ai/summary_cache.rs`·`crates/domain/src/analysis/interpretation/summary.rs`(`Scope`, `SummaryKey`),
+`crates/adapters/src/commit_source.rs`(`SourceWorkspace`), `crates/app/src/projects.rs`·`crates/app/src/auth.rs`(`no-store`),
+`apps/web/src/shared/api/api.ts`·`apps/web/src/shared/api/projects.ts`(`cache: "no-store"`), `crates/adapters/src/github_installation_token.rs`(토큰 캐시),
+`crates/adapters/src/ai/explanation_cache.rs`, `apps/web/src/widgets/knowledge-atlas/model/graph.ts`.
+
+| 캐시 | 위치 | Project 내용 | fence 후 재사용 | 삭제 |
+| --- | --- | --- | --- | --- |
+| 파일 요약 `file_summaries`(#42) | Postgres, 암호화 | 있음(소스 파생) | 없음. 키에 `project`와 `access_generation`이 들어가 generation이 오르면 새 키는 미스다. | Project 행 FK `ON DELETE CASCADE`(계정 삭제 포함). 행을 남기는 상태 전이에서는 `PgSummaryCache::delete_project` |
+| 소스 작업 디렉터리 `SourceWorkspace` | 임시 디렉터리(Unix 0700) | 있음 | 없음. 매번 새 경로를 만든다. | `Drop`에서 삭제 |
+| HTTP 응답 | `POST`·`GET /projects`, auth 응답 | 메타데이터 | 없음. `Cache-Control: no-store`, 웹 fetch도 `cache: "no-store"` | 해당 없음 |
+| 설치 토큰 | API·worker 프로세스 메모리, (설치, 저장소 집합) 키 | 없음(자격 증명) | 만료 직전까지 재사용된다. | 만료로만 사라진다. |
+
+Project 범위가 아닌 공용 개념 설명 `concept_explanations`(#51)와 웹 `knowledge-atlas`의 합성 그래프 캐시는 Project 내용이 없어 대상이 아니다.
+
+**[추론]** 2026-12-09 `crates/adapters/migrations/20261209120000_link_file_summaries_to_projects.sql`은 기존 Project를 가리키지 않는 요약 행(테스트·측정 이름, 이미 지워진 Project)을 버리고
+`file_summaries.project`를 `projects(id)` uuid FK로 바꾼다. 요약 범위 `Scope::project`는 `projects.id`여야 하며, 아니면 저장하지 않고 `CacheError`다.
+근거 테스트 `crates/adapters/tests/summary_cache.rs`(Project 행 삭제·계정 삭제 cascade, Project가 아닌 범위 거부)는 로컬에서 실행하지 못해 CI 통과 전까지 검증되지 않았다.
+
+**[제안]** #67 삭제 인계: `deleting` Project를 넘겨받은 삭제 흐름은 Project 행을 지워 `file_summaries`·`review_overrides`·`project_members`를 cascade로 지운다.
+행을 `deleted` 상태로 남긴다면 `delete_project`로 요약을 먼저 지운다. `jobs.project_id` FK에는 cascade가 없으므로 job 정리 순서는 #67에서 정한다. 삭제 기한은 #101 결정을 따른다.
+
+**[미결정]** 설치 토큰 메모리 캐시는 정지·저장소 제거 뒤에도 만료 전까지 남는다. 조회 경로는 provider 호출 전에 저장된 판정으로 막지만, worker 경로에는 guard가 없다(#377).
+회수 뒤 GitHub가 그 토큰을 거부하는지는 확인하지 않았다. fence 시 토큰 캐시 비우기는 #377과 함께 정한다.
 
 ## #34 사용자 연결 해제와 자격 증명 저장 정책
 

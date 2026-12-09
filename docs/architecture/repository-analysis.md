@@ -60,7 +60,7 @@ first-parent 20개 commit을 오래된 순서로 한 캐시에 요약했다. 적
 키에 경로가 들어 있어 내용이 같아도 이름이 바뀐 파일은 미스다. 파일이 바뀌면 그 파일의 청크가 모두 미스이고, 이 값은 연속 commit 기준이다.
 inventory 설정은 제품 설정이 아직 없어 골든 측정 테스트의 설정을 쓰며, UTF-8이 아닌 파일은 뺀다. **[추론]** 실제 재분석 간격은 commit 하나보다 길 수 있어 적중률이 더 낮을 수 있다.
 폐기된 마스터 키의 행은 미스로 보고 다시 요약해 덮어쓰며, 그 밖에 열 수 없는 행은 오류다.
-분석 job 연결·보관 기한은 아직 없고, #285로 projects 테이블이 생겼지만 `file_summaries`에는 project FK가 아직 없다.
+분석 job 연결·보관 기한은 아직 없다. **[추론]** #379로 `file_summaries.project`는 `projects(id)` FK(`ON DELETE CASCADE`)가 되어 Project·계정 삭제 때 함께 지워진다(CI 확인 전, [GitHub 연결 계약](../../contracts/github-projects.md) #379 절).
 
 **[확인]** 2026-12-07 #43 [기능 근거 검증 코드](../../crates/domain/src/analysis/interpretation/feature.rs):
 모델에 보낸 발췌에 없는 경로·줄 범위·식별자 참조를 버리고, 근거가 남지 않은 후보를 제거한다.

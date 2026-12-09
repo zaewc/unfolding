@@ -1,8 +1,11 @@
 //! 파일 요약 캐시의 Postgres 저장소(#42). 요약은 암호화해서만 저장하고,
 //! 오류에는 내용이나 식별자를 담지 않는다.
+//! 행은 `projects`를 FK로 가리켜 Project가 지워지면 함께 지워진다(#379). 그래서 `Scope::project`는
+//! `projects.id`여야 하고, UUID가 아니면 저장하지 않고 `CacheError`를 낸다.
 
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
+use sqlx::types::Uuid;
 use unfolding_domain::analysis::interpretation::summary::{CacheError, SummaryCache, SummaryKey};
 use unfolding_domain::credentials::{CredentialCipher, CredentialError, SealedCredential};
 
@@ -15,10 +18,14 @@ fn unavailable<E>(_: E) -> CacheError {
     CacheError
 }
 
-/// JSON 배열로 직렬화해 필드 경계가 섞이지 않게 한다.
+/// JSON 배열로 직렬화해 필드 경계가 섞이지 않게 한다. project는 정규 UUID 문자열로 바꿔
+/// 대문자·중괄호 표기가 같은 Project의 다른 키가 되지 않게 한다.
 fn key_hash(key: &SummaryKey) -> Result<[u8; 32], CacheError> {
+    let project = Uuid::parse_str(&key.project)
+        .map_err(unavailable)?
+        .to_string();
     let fields = (
-        &key.project,
+        &project,
         key.access_generation,
         &key.blob_sha,
         &key.path,
@@ -40,8 +47,9 @@ impl<'a> PgSummaryCache<'a> {
         Self { pool, cipher }
     }
 
-    /// project의 요약을 모두 지우고 지운 수를 돌려준다.
-    pub async fn delete_project(&self, project: &str) -> Result<u64, CacheError> {
+    /// project의 요약을 모두 지우고 지운 수를 돌려준다. Project 행 삭제는 FK cascade로 지우므로,
+    /// 행을 남기는 상태 전이(`deleting`·`deleted`)에서 쓴다.
+    pub async fn delete_project(&self, project: Uuid) -> Result<u64, CacheError> {
         sqlx::query("DELETE FROM file_summaries WHERE project = $1")
             .bind(project)
             .execute(&self.pool)
@@ -81,6 +89,7 @@ impl SummaryCache for PgSummaryCache<'_> {
 
     async fn put(&self, key: SummaryKey, summary: String) -> Result<(), CacheError> {
         let hash = key_hash(&key)?;
+        let project = Uuid::parse_str(&key.project).map_err(unavailable)?;
         let sealed = self
             .cipher
             .seal(summary.as_bytes(), &context(&hash))
@@ -93,7 +102,7 @@ impl SummaryCache for PgSummaryCache<'_> {
                  ciphertext = EXCLUDED.ciphertext, created_at = now()",
         )
         .bind(hash.as_slice())
-        .bind(&key.project)
+        .bind(project)
         .bind(sealed.key_id)
         .bind(sealed.wrapped_key)
         .bind(sealed.ciphertext)

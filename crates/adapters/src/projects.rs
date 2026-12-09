@@ -90,12 +90,17 @@ pub enum Ensured {
     Created(Project),
     /// Same owner, repository, branch and integration, still active.
     Existing(Project),
+    /// Same owner, repository, branch and integration, brought back from `suspended` or
+    /// `disconnected` through `transition_connection` (#378). The generation moved on,
+    /// so nothing derived under an earlier generation counts; it needs re-analysis.
+    Reactivated(Project),
 }
 
 /// Idempotent `create_project` for the HTTP route (#286). Requires independently verified
 /// current repository access. None means the Integration/installation/repository is not
 /// available, or the owner already has a Project for this repository and branch that
-/// belongs to another Integration or is not active (indistinguishable to the caller).
+/// belongs to another Integration, is `deleting`, or could not be reactivated
+/// (indistinguishable to the caller). A `deleted` tombstone no longer holds the key.
 /// Concurrent identical calls serialize on the unique key: one creates, the others wait
 /// for its commit and return the same Project, never a unique violation.
 pub async fn ensure_project(
@@ -123,7 +128,8 @@ pub async fn ensure_project(
     let created: Option<Project> = sqlx::query_as(
         "INSERT INTO projects (owner_id, integration_id, repository_id, selected_branch)
          VALUES ($1,$2,$3,$4)
-         ON CONFLICT (owner_id, repository_id, selected_branch) DO NOTHING RETURNING *",
+         ON CONFLICT (owner_id, repository_id, selected_branch)
+             WHERE connection_state <> 'deleted' DO NOTHING RETURNING *",
     )
     .bind(record.owner_id)
     .bind(record.integration_id)
@@ -141,20 +147,61 @@ pub async fn ensure_project(
         return Ok(Some(Ensured::Created(project)));
     }
     // The conflicting row is committed (DO NOTHING waited for any concurrent insert).
-    let existing: Option<Project> = sqlx::query_as(
+    let existing = live_project(&mut tx, record).await?;
+    tx.commit().await?;
+    let Some(existing) = existing else {
+        return Ok(None);
+    };
+    match existing.connection_state {
+        ConnectionState::Active => return Ok(Some(Ensured::Existing(existing))),
+        ConnectionState::Suspended | ConnectionState::Disconnected => {}
+        ConnectionState::Deleting | ConnectionState::Deleted => return Ok(None),
+    }
+    // Reactivation (#378) goes through the same rules, installation lock and stored
+    // access checks as every other transition, in its own transaction, so a denial that
+    // commits meanwhile wins. A concurrent identical request may win the generation race;
+    // the re-read then returns its result as `Existing`.
+    let reactivated = transition_connection(
+        pool,
+        &ConnectionTransition {
+            project_id: existing.id,
+            owner_id: record.owner_id,
+            generation: existing.generation,
+            target: ConnectionState::Active,
+        },
+    )
+    .await?;
+    let mut tx = pool.begin().await?;
+    let current = live_project(&mut tx, record).await?;
+    tx.commit().await?;
+    Ok(current
+        .filter(|p| p.id == existing.id && p.connection_state == ConnectionState::Active)
+        .map(|p| {
+            if reactivated {
+                Ensured::Reactivated(p)
+            } else {
+                Ensured::Existing(p)
+            }
+        }))
+}
+
+/// The owner's non-deleted Project for this repository, branch and Integration.
+async fn live_project(
+    tx: &mut Transaction<'_, Postgres>,
+    record: &NewProject,
+) -> Result<Option<Project>, sqlx::Error> {
+    sqlx::query_as(
         "SELECT p.* FROM projects p
          JOIN project_members m ON m.project_id = p.id AND m.user_id = p.owner_id
          WHERE p.owner_id = $1 AND p.repository_id = $2 AND p.selected_branch = $3
-           AND p.integration_id = $4 AND p.connection_state = 'active' AND m.role = 'owner'",
+           AND p.integration_id = $4 AND p.connection_state <> 'deleted' AND m.role = 'owner'",
     )
     .bind(record.owner_id)
     .bind(record.repository_id)
     .bind(&record.selected_branch)
     .bind(record.integration_id)
-    .fetch_optional(&mut *tx)
-    .await?;
-    tx.commit().await?;
-    Ok(existing.map(Ensured::Existing))
+    .fetch_optional(&mut **tx)
+    .await
 }
 
 /// Why an owner's read of one Project is or is not allowed (#287).
@@ -237,8 +284,9 @@ pub struct ConnectionTransition {
     pub target: ConnectionState,
 }
 
-/// Internal lifecycle primitive for #287; reactivation requires fresh access verification
-/// and is refused while the installation or repository has a denial.
+/// Internal lifecycle primitive for #287; reactivation (from `suspended` or, since #378,
+/// `disconnected`) requires fresh access verification by the caller and is refused while
+/// the installation or repository has a denial or the stored access is not usable.
 pub async fn transition_connection(
     pool: &PgPool,
     change: &ConnectionTransition,
@@ -268,7 +316,7 @@ pub async fn transition_connection(
                        WHERE m.project_id = p.id AND m.user_id = $3 AND m.role = 'owner')
            AND ((p.connection_state = 'active' AND $1 IN ('suspended','disconnected','deleting'))
              OR (p.connection_state = 'suspended' AND $1 IN ('active','disconnected','deleting'))
-             OR (p.connection_state = 'disconnected' AND $1 = 'deleting')
+             OR (p.connection_state = 'disconnected' AND $1 IN ('active','deleting'))
              OR (p.connection_state = 'deleting' AND $1 = 'deleted'))
            AND ($1 <> 'active' OR EXISTS (SELECT 1 FROM github_integrations g
              JOIN github_installations i ON i.id = g.installation_id

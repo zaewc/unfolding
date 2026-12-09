@@ -142,6 +142,9 @@ async fn lifecycle_fences_stale_changes_and_blocks_reads(pool: PgPool) {
     }
     change.target = ConnectionState::Active;
     assert!(!transition_connection(&pool, &change).await.unwrap());
+    // A finished deletion releases the key (#378); a live Project still holds it.
+    let renewed = create_project(&pool, &record).await.unwrap().unwrap();
+    assert_ne!(renewed, id);
     assert!(
         create_project(&pool, &record)
             .await
@@ -618,4 +621,144 @@ async fn a_racing_reactivation_cannot_outlive_an_installation_denial(pool: PgPoo
     tx.commit().await.unwrap();
     assert!(!reactivate.await.unwrap());
     assert_eq!(state_of(&pool, id).await, ("suspended".into(), 2));
+}
+
+async fn ensured(pool: &PgPool, record: &NewProject) -> Option<(&'static str, Uuid, i64)> {
+    ensure_project(pool, record)
+        .await
+        .unwrap()
+        .map(|e| match e {
+            Ensured::Created(p) => ("created", p.id, p.generation),
+            Ensured::Existing(p) => ("existing", p.id, p.generation),
+            Ensured::Reactivated(p) => ("reactivated", p.id, p.generation),
+        })
+}
+
+async fn deny(pool: &PgPool, repository: i64) {
+    sqlx::query("INSERT INTO github_installation_denials VALUES (10,'development',20,$1)")
+        .bind(repository)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+async fn lift_denials(pool: &PgPool) {
+    sqlx::query("DELETE FROM github_installation_denials")
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn ensuring_a_suspended_project_reactivates_it_once_the_installation_is_usable(pool: PgPool) {
+    let record = fixture(&pool).await;
+    let id = create_project(&pool, &record).await.unwrap().unwrap();
+    deny(&pool, 0).await;
+    fence(&pool, 20, &[0]).await;
+    assert_eq!(state_of(&pool, id).await, ("suspended".into(), 2));
+    assert_eq!(ensured(&pool, &record).await, None);
+    lift_denials(&pool).await;
+    sqlx::query("UPDATE github_installations SET verified_at = NULL")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(ensured(&pool, &record).await, None);
+    sqlx::query("UPDATE github_installations SET verified_at = now()")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(ensured(&pool, &record).await, Some(("reactivated", id, 3)));
+    assert_eq!(ensured(&pool, &record).await, Some(("existing", id, 3)));
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM projects")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 1);
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn ensuring_a_disconnected_project_reactivates_it_once_the_repository_is_back(pool: PgPool) {
+    let record = fixture(&pool).await;
+    let id = create_project(&pool, &record).await.unwrap().unwrap();
+    deny(&pool, 50).await;
+    fence(&pool, 20, &[50]).await;
+    assert_eq!(state_of(&pool, id).await, ("disconnected".into(), 2));
+    assert_eq!(ensured(&pool, &record).await, None);
+    lift_denials(&pool).await;
+    // Another owner's request for the same repository never touches it.
+    let mut stranger = fixture(&pool).await;
+    stranger.repository_id = record.repository_id;
+    assert_eq!(ensured(&pool, &stranger).await.unwrap().0, "created");
+    assert_eq!(state_of(&pool, id).await, ("disconnected".into(), 2));
+    assert_eq!(ensured(&pool, &record).await, Some(("reactivated", id, 3)));
+    assert!(
+        read_project(&pool, record.owner_id, id)
+            .await
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn a_deleting_project_is_never_revived_and_a_deleted_one_frees_the_key(pool: PgPool) {
+    let record = fixture(&pool).await;
+    let id = create_project(&pool, &record).await.unwrap().unwrap();
+    let mut change = ConnectionTransition {
+        project_id: id,
+        owner_id: record.owner_id,
+        generation: 1,
+        target: ConnectionState::Deleting,
+    };
+    assert!(transition_connection(&pool, &change).await.unwrap());
+    assert_eq!(ensured(&pool, &record).await, None);
+    assert_eq!(state_of(&pool, id).await, ("deleting".into(), 2));
+    change.generation = 2;
+    change.target = ConnectionState::Deleted;
+    assert!(transition_connection(&pool, &change).await.unwrap());
+    let (kind, renewed, generation) = ensured(&pool, &record).await.unwrap();
+    assert_eq!((kind, generation), ("created", 1));
+    assert_ne!(renewed, id);
+    assert_eq!(state_of(&pool, id).await, ("deleted".into(), 3));
+}
+
+/// A denial that commits while a reactivation waits for the installation lock wins.
+async fn racing_denial(pool: &PgPool, start: ConnectionState, denied: i64, end: (&str, i64)) {
+    let record = fixture(pool).await;
+    let id = create_project(pool, &record).await.unwrap().unwrap();
+    let change = ConnectionTransition {
+        project_id: id,
+        owner_id: record.owner_id,
+        generation: 1,
+        target: start,
+    };
+    assert!(transition_connection(pool, &change).await.unwrap());
+
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("INSERT INTO github_installation_denials VALUES (10,'development',20,$1)")
+        .bind(denied)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    fence_denials(&mut tx, (10, "development"), 20, &[denied])
+        .await
+        .unwrap();
+    let racing = pool.clone();
+    let reactivate = tokio::spawn(async move { ensured(&racing, &record).await });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!reactivate.is_finished());
+    tx.commit().await.unwrap();
+    assert_eq!(reactivate.await.unwrap(), None);
+    assert_eq!(state_of(pool, id).await, (end.0.into(), end.1));
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn a_repository_removal_during_reactivation_of_a_suspended_project_wins(pool: PgPool) {
+    racing_denial(&pool, ConnectionState::Suspended, 50, ("disconnected", 3)).await;
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn an_installation_suspension_during_reactivation_of_a_disconnected_project_wins(
+    pool: PgPool,
+) {
+    racing_denial(&pool, ConnectionState::Disconnected, 0, ("disconnected", 2)).await;
 }

@@ -15,7 +15,8 @@
       "exports": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
       "other_stems": {"page": "page_not_route"},
       "outside_reason": "not_under_app_dir",
-      "no_export_reason": "no_http_method_export"
+      "no_export_reason": "no_http_method_export",
+      "ambiguous_root_reason": "app_root_unresolved"
     },
     {
       "id": "express-method-call",

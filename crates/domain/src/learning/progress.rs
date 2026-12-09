@@ -3,11 +3,13 @@
 //! 진척은 경로가 아니라 개념(모듈) 키에 붙는다. 그래서 기능 경로에서 완료한 개념은
 //! 같은 개념을 가진 기술 경로에도 그대로 완료로 보인다(domain-model.md 불변 조건 4).
 //! 서로 다른 프로젝트의 진척은 섞지 않는다. 호출자가 프로젝트 하나의 완료 집합만 넘긴다.
+//! 완료 집합은 #57 `LessonProgress`에서 [`completed_concepts`]로 만든다.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
+use super::mastery::LessonProgress;
 use super::path::{FeaturePath, PathModule, TechnologyPath};
 
 /// 경로 하나의 진척 요약.
@@ -17,6 +19,17 @@ pub struct PathProgress {
     pub total: usize,
     /// 아직 완료하지 않았고 선수 개념을 모두 완료한 첫 모듈. 모두 완료하면 None.
     pub next: Option<String>,
+}
+
+/// 개념 키별 진행 상태에서 완료한 개념을 고른다. 완료는 한 번이라도 어떤 레슨 버전을
+/// 검증한 것이다. 새 버전으로 옮겨 다시 Learning이 되어도 완료를 지우지 않고, 재검증 필요는
+/// `LessonProgress::needs_reverification`이 따로 알린다(domain-model.md 불변 조건 5).
+pub fn completed_concepts(progress: &BTreeMap<String, LessonProgress>) -> BTreeSet<String> {
+    progress
+        .iter()
+        .filter(|(_, p)| p.last_verified().is_some())
+        .map(|(concept, _)| concept.clone())
+        .collect()
 }
 
 pub fn path_progress(modules: &[PathModule], completed: &BTreeSet<String>) -> PathProgress {

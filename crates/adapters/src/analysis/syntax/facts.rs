@@ -3,6 +3,9 @@
 //! 규칙 판단은 domain `routes`가 한다. 여기서는 구문 트리에서 사실만 모은다.
 //! 바인딩에는 그 이름이 보이는 스코프(바이트 범위)를 붙여, 다른 함수의 같은 이름 지역 변수와
 //! 섞이지 않게 한다. 함수 매개변수는 생성자를 알 수 없는 바인딩으로 남긴다.
+//! TS/JS 호출 대상 표기는 파일의 import 이름을 원본으로 바꿔 적는다
+//! (`import createApp from "express"`의 `createApp` → `express`,
+//! `import { Router as R } from "express"`의 `R` → `express.Router`).
 
 use tree_sitter::Node;
 use unfolding_domain::analysis::extraction::graph::Language;
@@ -16,13 +19,20 @@ const MAX_CHAIN: usize = 64;
 pub(super) fn collect(root: Node, src: Source, language: Language) -> RouteFacts {
     let mut facts = RouteFacts::default();
     let js = matches!(language, Language::TypeScript | Language::JavaScript);
+    let aliases = if js {
+        js_import_aliases(root, src)
+    } else {
+        Vec::new()
+    };
     walk(root, |n| {
         if n.is_error() {
             return false;
         }
         match n.kind() {
-            "call_expression" if js => facts.calls.extend(js_call(n, src)),
-            "variable_declarator" if js => facts.bindings.extend(js_bindings(n, src)),
+            "call_expression" if js => facts.calls.extend(js_call(n, src, &aliases)),
+            "variable_declarator" if js => {
+                facts.bindings.extend(js_bindings(n, src, &aliases));
+            }
             "formal_parameters" | "arrow_function" if js => {
                 facts.bindings.extend(js_params(n, src));
             }
@@ -126,7 +136,65 @@ const JS_FUNCTIONS: [&str; 6] = [
     "method_definition",
 ];
 
-fn js_call(call: Node, src: Source) -> Option<CallFact> {
+/// 최상위 import가 만든 지역 이름과 원본 표기. 기본·네임스페이스 import는 모듈 지정자,
+/// 이름 import는 `모듈.원래이름`이다.
+fn js_import_aliases(root: Node, src: Source) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for stmt in named_children(root) {
+        if stmt.kind() != "import_statement" {
+            continue;
+        }
+        let Some(module) = stmt
+            .child_by_field_name("source")
+            .and_then(|s| js_string(s, src))
+        else {
+            continue;
+        };
+        for clause in named_children(stmt)
+            .into_iter()
+            .filter(|c| c.kind() == "import_clause")
+        {
+            for c in named_children(clause) {
+                match c.kind() {
+                    "identifier" => out.push((src.text(c).to_owned(), module.to_owned())),
+                    "namespace_import" => out.extend(
+                        named_children(c)
+                            .into_iter()
+                            .filter(|i| i.kind() == "identifier")
+                            .map(|i| (src.text(i).to_owned(), module.to_owned())),
+                    ),
+                    "named_imports" => {
+                        for spec in named_children(c)
+                            .into_iter()
+                            .filter(|s| s.kind() == "import_specifier")
+                        {
+                            let Some(name) = spec.child_by_field_name("name") else {
+                                continue;
+                            };
+                            let local = spec.child_by_field_name("alias").unwrap_or(name);
+                            let original = js_string(name, src).unwrap_or_else(|| src.text(name));
+                            out.push((src.text(local).to_owned(), format!("{module}.{original}")));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    out
+}
+
+/// 호출 대상 표기의 첫 구간이 import 이름이면 원본 표기로 바꾼다.
+fn js_resolve(callee: &str, aliases: &[(String, String)]) -> String {
+    let (head, rest) = callee.split_once('.').unwrap_or((callee, ""));
+    match aliases.iter().find(|(local, _)| local == head) {
+        Some((_, original)) if rest.is_empty() => original.clone(),
+        Some((_, original)) => format!("{original}.{rest}"),
+        None => callee.to_owned(),
+    }
+}
+
+fn js_call(call: Node, src: Source, aliases: &[(String, String)]) -> Option<CallFact> {
     let function = call.child_by_field_name("function")?;
     let (receiver, chain, at) = match function.kind() {
         "member_expression" => {
@@ -138,7 +206,8 @@ fn js_call(call: Node, src: Source) -> Option<CallFact> {
                 "call_expression",
                 &["member_expression"],
                 "object",
-            );
+            )
+            .map(|c| js_resolve(&c, aliases));
             (receiver, chain, function.child_by_field_name("property")?)
         }
         "identifier" => (None, None, function),
@@ -176,7 +245,7 @@ const JS_VAR_SCOPES: [&str; 7] = [
 /// `const app = express()`, `const r = express.Router()`, `const m = new Map()`.
 /// 그 밖의 값으로 만든 바인딩과 구조 분해(`const {app} = x`)의 이름도 바깥 이름을 가리므로
 /// 생성자 없이 남긴다. `var`는 함수 스코프, `let`·`const`는 블록 스코프다.
-fn js_bindings(decl: Node, src: Source) -> Vec<Binding> {
+fn js_bindings(decl: Node, src: Source, aliases: &[(String, String)]) -> Vec<Binding> {
     let Some(name) = decl.child_by_field_name("name") else {
         return Vec::new();
     };
@@ -202,8 +271,8 @@ fn js_bindings(decl: Node, src: Source) -> Vec<Binding> {
         });
     let constructor = callee
         .filter(|c| matches!(c.kind(), "identifier" | "member_expression"))
-        .map_or("", |c| src.text(c));
-    vec![binding(src.text(name), constructor, Vec::new(), scope)]
+        .map_or_else(String::new, |c| js_resolve(src.text(c), aliases));
+    vec![binding(src.text(name), &constructor, Vec::new(), scope)]
 }
 
 /// 매개변수·구조 분해 패턴이 새로 만드는 이름. 기본값(`{a = b}`의 `b`)과 속성 키는 넣지 않는다.

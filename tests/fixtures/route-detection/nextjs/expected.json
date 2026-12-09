@@ -8,7 +8,9 @@
   "ignored": [
     {"file": "app/api/helpers/route.ts", "reason": "no_http_method_export"},
     {"file": "components/route.ts", "reason": "not_under_app_dir"},
-    {"file": "app/blog/page.tsx", "reason": "page_not_route"}
+    {"file": "app/blog/page.tsx", "reason": "page_not_route"},
+    {"file": "app/dashboard/@analytics/route.ts", "reason": "parallel_slot_not_route"},
+    {"file": "app/feed/(..)photo/[id]/route.ts", "reason": "intercepting_segment_not_route"}
   ],
   "unsupported": [
     {"file": "packages/app/src/app/api/route.ts", "line": 1, "method": "GET", "path": "/api", "reason": "app_root_unresolved"}

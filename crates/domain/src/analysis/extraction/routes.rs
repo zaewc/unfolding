@@ -57,6 +57,10 @@ pub enum Detect {
         no_export_reason: String,
         /// 앱 루트 후보가 여럿이고 `packages`를 선언한 manifest로 고를 수 없을 때 `unsupported` 사유.
         ambiguous_root_reason: String,
+        /// 이 접두사로 시작하는 디렉터리 세그먼트 아래의 route 파일은 Route로 보지 않고 사유와 함께
+        /// `ignored`로 남긴다 (Next.js 병렬 라우트 `@slot`, 가로채기 `(.)`·`(..)`·`(...)`).
+        #[serde(default)]
+        segment_reasons: Vec<SegmentReason>,
     },
     /// `recv.<method>(path, ...)` 호출 (Express).
     MethodCall(CallRule),
@@ -74,6 +78,12 @@ pub enum Detect {
         /// 메서드 라우터 함수의 출처를 import로 확인하지 못했을 때 `unsupported` 사유.
         routing_reason: String,
     },
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SegmentReason {
+    pub prefix: String,
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -511,6 +521,7 @@ fn apply(rule: &Rule, file: &FileExtraction, facts: &RouteFacts, roots: &[&str],
             outside_reason,
             no_export_reason,
             ambiguous_root_reason,
+            segment_reasons,
         } => {
             let name = file.path.rsplit('/').next().unwrap_or(&file.path);
             // Only the final extension is dropped: `route.test.ts` is not `route`.
@@ -521,6 +532,15 @@ fn apply(rule: &Rule, file: &FileExtraction, facts: &RouteFacts, roots: &[&str],
                     out.ignore(rule, file, outside_reason);
                     return;
                 };
+                let excluded = route_path.split('/').find_map(|seg| {
+                    segment_reasons
+                        .iter()
+                        .find(|r| seg.starts_with(r.prefix.as_str()))
+                });
+                if let Some(r) = excluded {
+                    out.ignore(rule, file, &r.reason);
+                    return;
+                }
                 let before = (out.routes.len(), out.unsupported.len());
                 for s in &file.symbols {
                     let callable = matches!(s.kind, SymbolKind::Function | SymbolKind::Variable);
@@ -922,6 +942,51 @@ mod tests {
             ),
             ("/api", "app_root_unresolved")
         );
+    }
+
+    #[test]
+    fn next_parallel_and_intercepting_segments_are_not_routes() {
+        let rules = RuleSet::builtin().expect("rules");
+        let detect = |path: &str| {
+            let files = [(
+                file(path, Language::TypeScript, &[], &[("GET", 1)]),
+                RouteFacts::default(),
+            )];
+            detect_routes(&rules, &files, &[("package.json", "next")])
+        };
+        let cases = [
+            (
+                "app/dashboard/@analytics/route.ts",
+                "parallel_slot_not_route",
+            ),
+            ("app/@modal/(.)login/route.ts", "parallel_slot_not_route"),
+            (
+                "app/feed/(.)photo/route.ts",
+                "intercepting_segment_not_route",
+            ),
+            (
+                "app/feed/(..)photo/[id]/route.ts",
+                "intercepting_segment_not_route",
+            ),
+            (
+                "app/a/b/(..)(..)photo/route.ts",
+                "intercepting_segment_not_route",
+            ),
+            (
+                "src/app/(shop)/(...)photo/route.ts",
+                "intercepting_segment_not_route",
+            ),
+        ];
+        for (path, reason) in cases {
+            let got = detect(path);
+            assert!(got.routes.is_empty(), "{path}");
+            assert_eq!(got.ignored.len(), 1, "{path}");
+            assert_eq!(got.ignored[0].reason, reason, "{path}");
+        }
+        // A route group is still dropped and is not mistaken for interception.
+        let got = detect("app/(api)/photo/route.ts");
+        assert_eq!(got.routes.len(), 1);
+        assert_eq!(got.routes[0].path, "/photo");
     }
 
     #[test]

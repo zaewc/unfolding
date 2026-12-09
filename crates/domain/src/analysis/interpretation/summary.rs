@@ -53,15 +53,15 @@ impl SourceFile {
         }
     }
 
-    pub(super) fn path(&self) -> &str {
+    pub(crate) fn path(&self) -> &str {
         &self.path
     }
 
-    pub(super) fn blob_sha(&self) -> &str {
+    pub(crate) fn blob_sha(&self) -> &str {
         &self.blob_sha
     }
 
-    pub(super) fn masked_content(&self) -> &str {
+    pub(crate) fn masked_content(&self) -> &str {
         &self.masked_content
     }
 }

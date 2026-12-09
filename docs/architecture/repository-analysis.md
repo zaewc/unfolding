@@ -84,6 +84,12 @@ Feature Mapper와 같은 순서·한도로 코드를 보내고, 보낸 파일의
 그 밖(manifest·문서만, 이름이 맞지 않는 import, `pg`와 PostgreSQL 같은 별칭, Fetch 같은 플랫폼 API)은 부족이라 게시하지 않는다. 패턴은 서로 다른 구현 파일 2개 이상에 근거가 남아야 주장하며, 미달은 개수만 보고한다.
 사용 방식·패턴 설명 글이 근거와 맞는지, 기술 선택 이유를 근거 없이 단정하는지는 확인하지 않는다(지시문으로 금지만 한다). 검증은 손으로 쓴 응답으로 [CI 테스트](../../crates/domain/tests/analysis_technology.rs)가 확인하며, 실제 모델 측정 결과는 아직 없다.
 
+**[확인]** 2026-12-09 #49 [기능 경로 개념 선택](../../crates/domain/src/learning/concept_selection.rs):
+근거 부족이 아닌 검증된 기능 하나의 근거 줄(같은 blob의 마스킹 내용, 실제 줄 번호)과 카탈로그 개념 목록(id·기술·제목)을 보내 한 번 호출한다.
+카탈로그에 있는 개념과 보낸 근거 참조만 남기고, 남은 개념으로 [기능 경로](../../crates/domain/src/learning/path.rs)가 선수 개념을 채워 정렬한다.
+파일이 없거나 blob이 다르거나 입력 한도에 들지 않은 근거는 범위 밖으로 돌려주며, 보낼 근거가 없으면 호출하지 않는다. 근거 줄이 그 개념을 실제로 쓰는지는 확인하지 않는다(지시문으로 요구만 한다).
+골든셋(react-redux-realworld) 기능 4개의 근거 참조와 고정 응답으로 경로 생성까지를 [CI 테스트](../../crates/domain/tests/learning_concept_selection.rs)가 확인한다. 실제 모델 측정·경로 저장·분석 job 연결은 아직 없다.
+
 ## 증분 처리
 
 **[제안]** 이벤트 서명·delivery 중복 검사 → 선택 ref 확인 → GitHub의 현재 head 조회 →

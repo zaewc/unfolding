@@ -7,7 +7,8 @@
 //! 지원: npm(`package.json`, `package-lock.json` v1–v3, `yarn.lock` v1의 version), Python(`requirements*.txt`), Go(`go.mod`),
 //! Cargo(`Cargo.toml`, `Cargo.lock`, workspace 상속), Python `pyproject.toml`(PEP 621·735, Poetry),
 //! `Pipfile`(`Pipfile.lock`), npm의 `pnpm-lock.yaml`(lockfileVersion 6·9).
-//! Poetry·uv lockfile, 다른 버전의 pnpm lockfile, v1이 아닌 `yarn.lock`은 `unsupported`로 남긴다.
+//! `yarn.lock`은 v1과 Berry(v2+)를 읽는다. Poetry·uv lockfile, 다른 버전의 pnpm lockfile,
+//! v1·Berry가 아닌 `yarn.lock`은 `unsupported`로 남긴다.
 
 use std::collections::{HashMap, HashSet};
 
@@ -111,7 +112,7 @@ struct Npm<'a> {
     names: Vec<String>,
     /// `package-lock.json` 경로와 파싱 결과(실패면 `None`).
     locks: Vec<(&'a str, Option<Value>)>,
-    /// v1 형식으로 읽은 `yarn.lock`: (경로, `name@range` → version). v1이 아니면 없다.
+    /// v1·Berry 형식으로 읽은 `yarn.lock`: (경로, `name@range` → version). 둘 다 아니면 없다.
     yarn: Vec<(&'a str, HashMap<String, String>)>,
     /// lockfileVersion 6·9로 읽은 `pnpm-lock.yaml`. 다른 버전이면 없다.
     pnpm: Vec<(&'a str, PnpmLock)>,
@@ -157,7 +158,7 @@ pub fn extract<'a>(files: &'a [SourceFile<'a>]) -> Extraction {
         yarn: files
             .iter()
             .filter(|f| file_name(f.path) == "yarn.lock")
-            .filter_map(|f| yarn_v1(f.content).map(|y| (f.path, y)))
+            .filter_map(|f| yarn_lock(f.content).map(|y| (f.path, y)))
             .collect(),
         pnpm: files
             .iter()
@@ -313,7 +314,7 @@ fn npm<'a>(f: &SourceFile<'a>, st: &mut Npm<'a>, out: &mut Extraction) {
         })
         .unwrap_or("");
     let lock_json = lock.and_then(|i| st.locks[i].1.as_ref());
-    // package-lock.json, pnpm-lock.yaml, yarn.lock(v1) 순서로 하나만 쓴다. 가려진 lockfile도
+    // package-lock.json, pnpm-lock.yaml, yarn.lock(v1·Berry) 순서로 하나만 쓴다. 가려진 lockfile도
     // manifest가 있는 lockfile이므로 "manifest 없는 lockfile"로 보고하지 않는다.
     let pnpm_found = find_pnpm_lock(st, dir);
     if let Some((i, _)) = &pnpm_found {
@@ -460,6 +461,54 @@ fn github_shorthand(spec: &str) -> bool {
         && repo
             .split_once('/')
             .is_some_and(|(o, r)| valid(o) && valid(r))
+}
+
+/// `yarn.lock`을 v1, 아니면 Berry(v2+) 형식으로 읽어 `name@range` → version 표를 만든다.
+/// 둘 다 아니면 `None`이다.
+fn yarn_lock(content: &str) -> Option<HashMap<String, String>> {
+    yarn_v1(content).or_else(|| yarn_berry(content))
+}
+
+/// Yarn Berry lockfile. 최상위 `__metadata:` 블록이 있어야 한다. 항목은 큰따옴표로 감싼 서술자
+/// (`name@npm:range`)를 `, `로 묶은 키 줄 아래 두 칸 들여쓴 `version: x` 줄이다. 서술자는 그대로
+/// 넣고, `npm:` 서술자는 `name@range`로도 넣어 `package.json`의 선언과 바로 맞춘다.
+/// workspace·patch 항목도 들어가지만 레지스트리 선언과 키가 달라 맞춰지지 않는다.
+fn yarn_berry(content: &str) -> Option<HashMap<String, String>> {
+    if !content.lines().any(|l| l.trim_end() == "__metadata:") {
+        return None;
+    }
+    let mut versions = HashMap::new();
+    let mut keys: Vec<String> = Vec::new();
+    for line in content.lines() {
+        if line.starts_with('#') || line.trim().is_empty() {
+            continue;
+        }
+        if !line.starts_with(' ') {
+            keys = line
+                .trim_end()
+                .strip_suffix(':')
+                .filter(|k| *k != "__metadata")
+                .map(|k| k.trim_matches('"').split(", ").map(str::to_owned).collect())
+                .unwrap_or_default();
+        } else if let Some(v) = line.strip_prefix("  version: ") {
+            let version = v.trim().trim_matches('"');
+            for k in &keys {
+                versions.insert(k.clone(), version.to_owned());
+                if let Some((name, range)) = split_descriptor(k)
+                    && let Some(range) = range.strip_prefix("npm:")
+                {
+                    versions.insert(format!("{name}@{range}"), version.to_owned());
+                }
+            }
+        }
+    }
+    Some(versions)
+}
+
+/// `@scope/pkg@npm:^1` → (`@scope/pkg`, `npm:^1`). 스코프의 첫 `@`는 구분자가 아니다.
+fn split_descriptor(d: &str) -> Option<(&str, &str)> {
+    let at = d.get(1..)?.find('@')? + 1;
+    Some((&d[..at], &d[at + 1..]))
 }
 
 /// Yarn 1 lockfile에서 `name@range` → version 표를 만든다. 헤더 `# yarn lockfile v1`이 없으면
@@ -1520,6 +1569,16 @@ mod tests {
             expected!("pnpm-workspace"),
         );
         check(
+            "yarn-berry",
+            &[
+                fx!("yarn-berry", "package.json"),
+                fx!("yarn-berry", "packages/app/package.json"),
+                fx!("yarn-berry", "packages/lib/package.json"),
+                fx!("yarn-berry", "yarn.lock"),
+            ],
+            expected!("yarn-berry"),
+        );
+        check(
             "yarn-lock-v1",
             &[
                 fx!("yarn-lock-v1", "package.json"),
@@ -1720,11 +1779,10 @@ mod tests {
     }
 
     #[test]
-    fn a_yarn_lock_that_is_not_v1_stays_unsupported_and_resolves_nothing() {
-        let berry = "__metadata:\n  version: 8\n\n\"left-pad@npm:^1.3.0\":\n  version: 1.3.0\n";
+    fn a_yarn_lock_that_is_neither_v1_nor_berry_stays_unsupported() {
         let files = [
             file("package.json", r#"{"dependencies":{"left-pad":"^1.3.0"}}"#),
-            file("yarn.lock", berry),
+            file("yarn.lock", "\"left-pad@npm:^1.3.0\":\n  version: 1.3.0\n"),
         ];
         let out = extract(&files);
         assert_eq!(out.manifests[0].lockfile, None);
@@ -1733,6 +1791,49 @@ mod tests {
             reasons(&out),
             [("yarn.lock", UnsupportedReason::LockfileNotSupported, None)]
         );
+    }
+
+    #[test]
+    fn yarn_berry_matches_npm_descriptors_and_raw_protocol_specs() {
+        let berry = "__metadata:\n  version: 10\n  cacheKey: 10\n\n\
+            \"left-pad@npm:^1.3.0, left-pad@npm:^1.3.1\":\n  version: 1.3.1\n  resolution: \"left-pad@npm:1.3.1\"\n\n\
+            \"alias@npm:other@^2\":\n  version: 2.0.0\n";
+        let files = [
+            file(
+                "package.json",
+                r#"{"dependencies":{"left-pad":"^1.3.0","alias":"npm:other@^2","nope":"^9"}}"#,
+            ),
+            file("yarn.lock", berry),
+        ];
+        let out = extract(&files);
+        assert_eq!(out.manifests[0].lockfile.as_deref(), Some("yarn.lock"));
+        let resolved: Vec<_> = out
+            .dependencies
+            .iter()
+            .map(|d| (d.name.as_str(), d.resolved.as_deref()))
+            .collect();
+        assert_eq!(
+            resolved,
+            [
+                ("alias", Some("2.0.0")),
+                ("left-pad", Some("1.3.1")),
+                ("nope", None)
+            ]
+        );
+        assert!(out.unsupported.is_empty());
+    }
+
+    #[test]
+    fn split_descriptor_keeps_the_scope_at() {
+        assert_eq!(
+            split_descriptor("@scope/pkg@npm:^2.0.0"),
+            Some(("@scope/pkg", "npm:^2.0.0"))
+        );
+        assert_eq!(
+            split_descriptor("pkg@npm:1.0.0"),
+            Some(("pkg", "npm:1.0.0"))
+        );
+        assert_eq!(split_descriptor("pkg"), None);
     }
 
     #[test]

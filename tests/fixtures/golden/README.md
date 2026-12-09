@@ -98,6 +98,21 @@ API 테스트 근거로 `BACKEND_INSTRUCTIONS.md`를 인용했다. 기술은 Git
 입력 한도로 Go 소스가 빠진 영향으로 보이나 빠진 파일 수로 확인하지 않았다.
 측정 테스트는 합성 사례를 만들지 않으므로 채점기는 `synthetic-injection`을 `skipped`로 보고한다.
 
+**[확인]** 2026-12-09 `flash-next` 재측정(파일 전송 순서를 소스, 문서, 테스트로 바꾼 뒤, 같은 고정 commit, 1회): 저장소 3종 모두 `missing_references`·`forbidden_*` 0, 누적 821.1크레딧
+(files-to-prompt 167.4, golang-gin-realworld 374.0, react-redux-realworld 279.7). 기준값을 넘은 지표는 없다.
+
+| 저장소 | 기능 recall / precision | 기술 recall / precision | `evidence_accuracy` | `forbidden_evidence` | `omitted_files` |
+| --- | --- | --- | --- | --- | --- |
+| files-to-prompt | 0.50 / 0.60 | 0.50 / 0.67 | 0.40 | 0 | 0 |
+| react-redux-realworld | 0.06 / 0.11 | 0.75 / 0.75 | 0.19 | 0 | 0 |
+| golang-gin-realworld | 0.38 / 0.29 | 0.00 / 0.00 | 0.11 | 0 | 6 |
+
+**[확인]** 같은 날 AI 호출 없이 실제 inventory·모듈 그래프·`map_features` 경로로 세었을 때 golang-gin-realworld의 `omitted_files`는 순서 변경 전 12, 후 6이다
+(후: 문서 2·테스트 4, Go 소스는 모두 전송). 나머지 두 저장소는 0으로 같다. `forbidden_evidence` 3은 0이 됐다.
+**[추론]** 기능 지표는 1회 실행이라 편차를 알 수 없다. react-redux-realworld는 전송 파일이 같은데도 recall이 0.13에서 0.06으로 내려, 순서 변경이 기능 정확도를 올렸다고 말할 수 없다.
+golang-gin-realworld 결과의 `technologies`는 비어 있다. 그래프 간선이 0이라 외부 import 근거를 못 얻어 Gin·GORM 등이 Insufficient로 걸러졌을 가능성이 있으나
+걸러진 항목을 출력하지 않아 확인하지 못했다. #444에서 다룬다.
+
 ```sh
 # UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED=true, UNFOLDING_JEB_EVAL_TOKEN을 환경 변수로 둔다.
 UNFOLDING_GOLDEN_SOURCE=<dir> UNFOLDING_GOLDEN_RESULTS=<out> cargo test -p unfolding-adapters --test golden_feature_map -- --ignored --nocapture

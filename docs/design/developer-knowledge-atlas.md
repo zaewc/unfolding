@@ -4,6 +4,7 @@
 > **[확인]** 2026-11-29 승인 방향 [#170](https://github.com/zaewc/unfolding/issues/170)과 [공간 시스템](spatial-design-system.md)을 따른다. 기존 Atlas는 설계이며 렌더 컴포넌트는 아직 없다.
 > **[확인]** 2026-12-01 소유자가 #186/#187 구조를 승인했다. **[미결정]** 프로토타입·학습 효과·사용성 검증(NOT RUN) 후 구현한다. 이번 작업은 화면/컴포넌트를 만들지 않는다.
 > **[제안]** 2026-12-04 [Timeline 세부 계약 초안 (#187)](#timeline-세부-계약-초안-187)을 추가했다. #186이 아직 확정되지 않아 함께 바뀔 수 있는 초안이다.
+> **[확인]** 2026-12-09 소유자가 이 세부 계약을 승인했다(G2, [#187 코멘트](https://github.com/zaewc/unfolding/issues/187#issuecomment-7541537567)). #186 확정 후 재검토(G3)와 G4·G5는 남아 있다.
 
 ## 배경과 문제 / 목표 / 비목표
 
@@ -283,7 +284,7 @@ Timeline은 표준 React 목록/시간축이며 Atlas와 같은 Claim/Experience
 ## Timeline 세부 계약 초안 (#187)
 
 > **[확인]** 2026-12-04 `gh issue view 186` 기준 [#186](https://github.com/zaewc/unfolding/issues/186)은 열려 있고 수락 기준이 충족되지 않았다. **[미결정]** 프로토타입·가시량 상한·렌더 adapter. 이 절은 그 위에 올린 **초안**이며 #186 확정 결과에 따라 바뀔 수 있다.
-> **[추론]** 이 절은 위 [Experience Timeline 계약 (#187)](#experience-timeline-계약-187)부터 검토 판정까지(2026-12-01 소유자 구조 승인)를 수정하지 않고 세부만 추가한다. 승인 내용을 넓히는 항목은 따로 표시하고 G2 판정을 기다린다. 용어는 [Evidence Mapping #183](../architecture/evidence-mapping.md#세부-계약--축-상태--정정-이력-183), 필드는 [Document Ingestion](../architecture/document-ingestion.md)·[Developer Knowledge Graph](../architecture/developer-knowledge-graph.md)를 따른다.
+> **[추론]** 이 절은 위 [Experience Timeline 계약 (#187)](#experience-timeline-계약-187)부터 검토 판정까지(2026-12-01 소유자 구조 승인)를 수정하지 않고 세부만 추가한다. 승인 내용을 넓히는 항목은 따로 표시했고, 2026-12-09 G2 승인이 기록돼 열린 항목은 G3~G5다. 용어는 [Evidence Mapping #183](../architecture/evidence-mapping.md#세부-계약--축-상태--정정-이력-183), 필드는 [Document Ingestion](../architecture/document-ingestion.md)·[Developer Knowledge Graph](../architecture/developer-knowledge-graph.md)를 따른다.
 
 ### 기간: 원문·AI 후보·사용자 정정 분리
 
@@ -343,8 +344,8 @@ Evidence·Code Anatomy·레슨에서 돌아오면 `timeline_window`와 해당 �
 
 ### 충돌·철회·삭제 세부
 
-**[제안]** 위 상태 처리 표를 그대로 따르며 다음을 더한다.
-문서 삭제 시 원문 층은 “원문 삭제됨”으로 바뀐다. 사용자가 유지를 고른 확정 Experience의 기간 값은 남는다([Graph 삭제 규칙](../architecture/developer-knowledge-graph.md)). **[미결정]** 이는 승인된 상태 처리 표의 “삭제” 행을 넓히는 제안이며 G2 소유자 판정 전에는 승인 사항이 아니다.
+**[제안]** 위 상태 처리 표를 그대로 따르며 다음을 더한다. 아래 기간 유지 확장은 2026-12-09 G2에서 승인됐다.
+문서 삭제 시 원문 층은 “원문 삭제됨”으로 바뀐다. 사용자가 유지를 고른 확정 Experience의 기간 값은 남는다([Graph 삭제 규칙](../architecture/developer-knowledge-graph.md)). **[확인]** 2026-12-09 소유자가 G2에서 이 확장(원본 삭제 뒤에도 확정 Experience의 기간 유지)을 승인했다([#187 코멘트](https://github.com/zaewc/unfolding/issues/187#issuecomment-7541537567)).
 동의·접근 철회는 해당 근거와 이를 암시하는 개수·라벨·비교 열을 즉시 지운다. Experience 삭제는 Timeline에서 행을 지우되 AssessmentAttempt는 남긴다(ADR-0001).
 철회·삭제로 선택 대상이 없어지면 위 복귀 규칙대로 남은 부모로 이동한다.
 
@@ -418,10 +419,10 @@ PartialDate { year, month?, day? }           // 정밀도는 있는 필드로만
 
 ### 검토 게이트와 NOT RUN
 
-| 게이트 | 내용 | 상태 (2026-12-04) |
+| 게이트 | 내용 | 상태 (2026-12-04, G2는 2026-12-09) |
 | --- | --- | --- |
 | G1 문서 검토 | `check_docs.py`·규칙 검토·이 PR 리뷰 | 이 PR에서 진행 |
-| G2 소유자 판정 | 이 세부 계약(기간 층·근거 검사·복귀·비교·데이터 계약) 승인/수정 | **[미결정]** 대기 |
+| G2 소유자 판정 | 이 세부 계약(기간 층·근거 검사·복귀·비교·데이터 계약) 승인/수정 | **[확인]** 2026-12-09 승인([#187 코멘트](https://github.com/zaewc/unfolding/issues/187#issuecomment-7541537567)) |
 | G3 #186 확정 정렬 | #186 확정 후 선택 상태·가시량·adapter와 맞는지 재검토 | **[미결정]** #186 열림 |
 | G4 합성 fixture 프로토타입 | 별도 승인 이슈에서 TL-S/TL-L로 360/390/768/1280·키보드·touch·무모션·스크린리더·200% 검사 | NOT RUN |
 | G5 사용자 과제 | 시간축 대 목록 이해도, 날짜 순서를 실력 순서로 오해하는지 관찰 | NOT RUN |
@@ -434,4 +435,4 @@ PartialDate { year, month?, day? }           // 정밀도는 있는 필드로만
 **[확인]** 2026-12-01 소유자가 #187 Timeline 구조를 승인했다(구조 검토 통과, 대화 응답).
 **[미결정]** 프로토타입·학습 효과 판정, 시간축의 구체 시각 형태(행 높이·구간 단위)는 프로토타입 후 정한다.
 **NOT RUN**: 사용자 과제와 학습 효과 검증, 실제 touch·스크린리더 검사는 수행하지 않았다.
-**[제안]** 2026-12-04 세부 계약 초안을 추가했다. 소유자 판정(G2)과 #186 확정 후 재검토(G3)가 남아 있어 #187은 열어 둔다.
+**[제안]** 2026-12-04 세부 계약 초안을 추가했다. 소유자 판정(G2)은 2026-12-09 승인됐고(위 게이트 표), #186 확정 후 재검토(G3)와 G4·G5가 남아 있어 #187은 열어 둔다.

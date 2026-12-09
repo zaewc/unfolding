@@ -31,8 +31,17 @@ pub struct NewSnapshot {
     pub target_sha: String,
     pub analyzer_version: String,
     pub config_hash: String,
-    pub job_id: Option<Uuid>,
+    /// 게시하는 job. 있으면 같은 트랜잭션에서 그 job이 아직 이 fence로 실행 중이고
+    /// 취소 요청이 없는지 확인한다.
+    pub job: Option<JobRef>,
     pub results: Vec<StageResult>,
+}
+
+/// 실행 중인 job과 그 fence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JobRef {
+    pub id: Uuid,
+    pub fence: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +50,8 @@ pub enum Publish {
     Published(Uuid),
     /// 프로젝트가 차단되었거나 generation이 바뀌었거나 소유자가 아니다. 아무것도 쓰지 않았다.
     Fenced,
+    /// job이 lease를 잃었거나 취소 요청을 받았다. 아무것도 쓰지 않았다.
+    StaleJob,
 }
 
 /// 현재 게시 snapshot과 그 단계 결과(단계 이름 순).
@@ -68,6 +79,20 @@ pub async fn publish(
     {
         return Ok(Publish::Fenced);
     }
+    if let Some(job) = snapshot.job {
+        let live: Option<i32> = sqlx::query_scalar(
+            "SELECT 1 FROM jobs
+             WHERE id = $1 AND fence = $2 AND state = 'running' AND NOT cancel_requested
+             FOR UPDATE",
+        )
+        .bind(job.id)
+        .bind(job.fence)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if live.is_none() {
+            return Ok(Publish::StaleJob);
+        }
+    }
     let inserted: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO analysis_snapshots
              (project_id, target_sha, analyzer_version, config_hash, generation, job_id)
@@ -80,7 +105,7 @@ pub async fn publish(
     .bind(&snapshot.analyzer_version)
     .bind(&snapshot.config_hash)
     .bind(snapshot.generation)
-    .bind(snapshot.job_id)
+    .bind(snapshot.job.map(|job| job.id))
     .fetch_optional(&mut *tx)
     .await?;
     let id = match inserted {

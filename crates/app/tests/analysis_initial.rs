@@ -1,0 +1,217 @@
+//! `analysis_initial` job (#428): fixture 저장소의 고정 SHA로 한 번 실행하면 게시 snapshot이
+//! 저장되고, 소스·펜스·lease 실패에서는 이전 게시가 유지되며 작업 공간이 남지 않는다.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use flate2::{Compression, write::GzEncoder};
+use sqlx::{PgPool, types::Uuid};
+use unfolding_adapters::analysis_snapshots::current;
+use unfolding_adapters::jobs::{self, Claimed};
+use unfolding_adapters::projects::{NewProject, create_project};
+use unfolding_app::analysis_initial::{
+    ANALYZER_VERSION, InitialAnalysis, JOB_KIND, Locator, new_job,
+};
+use unfolding_app::worker::JobError;
+use unfolding_domain::source::{
+    CommitArchiveSource, CommitRef, FetchError, InstallationToken, SourceLimits,
+};
+
+const SHA_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const SHA_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+/// 공급자 장애를 흉내 내는 SHA.
+const SHA_DOWN: &str = "dddddddddddddddddddddddddddddddddddddddd";
+
+struct FixtureLocator;
+
+impl Locator for FixtureLocator {
+    async fn locate(
+        &self,
+        _project_id: Uuid,
+        sha: &str,
+    ) -> Result<(CommitRef, InstallationToken), JobError> {
+        Ok((
+            CommitRef::new("fixture", "repo", sha).unwrap(),
+            InstallationToken::new("fixture-token"),
+        ))
+    }
+}
+
+/// fixture 저장소를 돌려준다. SHA_DOWN만 공급자 장애로 실패한다.
+struct FixtureSource;
+
+impl CommitArchiveSource for FixtureSource {
+    async fn fetch(
+        &self,
+        commit: &CommitRef,
+        _token: &InstallationToken,
+        _max_bytes: u64,
+    ) -> Result<Vec<u8>, FetchError> {
+        if commit.sha() == SHA_DOWN {
+            Err(FetchError::Unavailable)
+        } else {
+            Ok(archive())
+        }
+    }
+}
+
+fn archive() -> Vec<u8> {
+    let mut tar = tar::Builder::new(Vec::new());
+    for (path, data) in [
+        ("repo-sha/README.md", &b"# fixture"[..]),
+        ("repo-sha/src/main.rs", &b"fn main() {}"[..]),
+    ] {
+        let mut header = tar::Header::new_gnu();
+        header.set_mode(0o644);
+        header.set_size(data.len() as u64);
+        header.set_cksum();
+        tar.append_data(&mut header, path, data).unwrap();
+    }
+    let mut gzip = GzEncoder::new(Vec::new(), Compression::default());
+    gzip.write_all(&tar.into_inner().unwrap()).unwrap();
+    gzip.finish().unwrap()
+}
+
+fn workspace_base() -> PathBuf {
+    let base = std::env::temp_dir().join(format!("unfolding-analysis-{}", Uuid::new_v4()));
+    std::fs::create_dir(&base).unwrap();
+    base
+}
+
+fn entries(base: &Path) -> usize {
+    std::fs::read_dir(base).unwrap().count()
+}
+
+fn job(pool: &PgPool, base: &Path) -> InitialAnalysis<FixtureLocator, FixtureSource> {
+    InitialAnalysis {
+        pool: pool.clone(),
+        locator: FixtureLocator,
+        source: FixtureSource,
+        limits: SourceLimits::default(),
+        workspace_base: base.to_path_buf(),
+    }
+}
+
+async fn project(pool: &PgPool) -> (Uuid, Uuid) {
+    let owner_id: Uuid = sqlx::query_scalar("INSERT INTO users DEFAULT VALUES RETURNING id")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    let installation_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO github_installations (app_id, environment, installation_id, account_id,
+         account_type, repository_selection, contents_read, metadata_read, status, verified_at)
+         VALUES (10,'development',20,30,'Organization','selected',true,true,'active',now())
+         RETURNING id",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let integration_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO github_integrations (user_id, installation_id, github_user_id, status,
+         verified_at) VALUES ($1,$2,40,'active',now()) RETURNING id",
+    )
+    .bind(owner_id)
+    .bind(installation_id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let record = NewProject {
+        owner_id,
+        integration_id,
+        repository_id: 50,
+        selected_branch: "main".into(),
+    };
+    let id = create_project(pool, &record).await.unwrap().unwrap();
+    (owner_id, id)
+}
+
+async fn enqueue_and_claim(
+    pool: &PgPool,
+    owner: Uuid,
+    id: Uuid,
+    generation: i64,
+    sha: &str,
+) -> Claimed {
+    jobs::enqueue(pool, &new_job(owner, id, generation, sha))
+        .await
+        .unwrap()
+        .unwrap();
+    jobs::claim(pool, &[JOB_KIND.to_owned()], Duration::from_secs(60))
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn one_run_on_a_fixture_sha_publishes_a_snapshot(pool: PgPool) {
+    let base = workspace_base();
+    let (owner, id) = project(&pool).await;
+    let claimed = enqueue_and_claim(&pool, owner, id, 1, SHA_A).await;
+    job(&pool, &base).run(claimed).await.unwrap();
+
+    let published = current(&pool, owner, id).await.unwrap().unwrap();
+    assert_eq!(published.target_sha, SHA_A);
+    assert_eq!(published.analyzer_version, ANALYZER_VERSION);
+    assert!(published.results.is_empty());
+    assert_eq!(entries(&base), 0, "workspace must be removed");
+
+    // 같은 프로젝트·SHA는 다시 넣지 않는다.
+    assert!(
+        jobs::enqueue(&pool, &new_job(owner, id, 1, SHA_A))
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn failures_keep_the_previous_publication_and_no_workspace(pool: PgPool) {
+    let base = workspace_base();
+    let (owner, id) = project(&pool).await;
+    let first = enqueue_and_claim(&pool, owner, id, 1, SHA_A).await;
+    job(&pool, &base).run(first.clone()).await.unwrap();
+    assert!(jobs::complete(&pool, first.id, first.fence).await.unwrap());
+    let kept = current(&pool, owner, id)
+        .await
+        .unwrap()
+        .unwrap()
+        .snapshot_id;
+
+    // 소스를 가져오지 못하면 재시도 가능한 오류다.
+    let unavailable = enqueue_and_claim(&pool, owner, id, 1, SHA_DOWN).await;
+    let error = job(&pool, &base)
+        .run(unavailable.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "source_provider_unavailable");
+    assert!(error.retryable);
+    jobs::cancel(&pool, unavailable.id).await.unwrap();
+
+    // 소스를 가져온 뒤 generation이 맞지 않으면 게시하지 않는다.
+    let stale = enqueue_and_claim(&pool, owner, id, 2, SHA_B).await;
+    let error = job(&pool, &base).run(stale).await.unwrap_err();
+    assert_eq!((error.code, error.retryable), ("project_fenced", false));
+
+    assert_eq!(
+        current(&pool, owner, id)
+            .await
+            .unwrap()
+            .unwrap()
+            .snapshot_id,
+        kept
+    );
+    assert_eq!(entries(&base), 0, "workspaces must be removed");
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn a_cancelled_job_publishes_nothing(pool: PgPool) {
+    let base = workspace_base();
+    let (owner, id) = project(&pool).await;
+    let claimed = enqueue_and_claim(&pool, owner, id, 1, SHA_A).await;
+    assert!(jobs::cancel(&pool, claimed.id).await.unwrap());
+    let error = job(&pool, &base).run(claimed).await.unwrap_err();
+    assert_eq!((error.code, error.retryable), ("stale_job", false));
+    assert_eq!(current(&pool, owner, id).await.unwrap(), None);
+    assert_eq!(entries(&base), 0);
+}

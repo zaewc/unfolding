@@ -4,7 +4,7 @@
 use std::time::{Duration, UNIX_EPOCH};
 
 use sqlx::PgPool;
-use unfolding_domain::ai::budget::{Limits, Refusal, Spend, admit, next_reset, used};
+use unfolding_domain::ai::budget::{Limits, Refusal, Spend, admit, admit_user, next_reset, used};
 use unfolding_domain::ai::{
     BeginError, CallStart, Charge, ErrorKind, LedgerError, Usage, UsageLedger, UsageRecord,
 };
@@ -101,18 +101,58 @@ impl UsageLedger for PgLedger {
         if running >= limits.concurrent_calls as usize {
             return Err(BeginError::LaneBusy);
         }
+        let spend = |amount: i64, settled_at: Option<i64>| {
+            let amount = amount.max(0) as u64;
+            match settled_at {
+                None => Spend::Reserved(amount),
+                Some(secs) => Spend::Settled {
+                    amount,
+                    at: at(secs),
+                },
+            }
+        };
+        // 사용자별 상한(#69): 상한이 있는 계정에서 사용자를 아는 호출만 본다. 한 사용자의
+        // 사용액은 계정의 모든 서비스를 합치므로 lane 잠금과 별도로 사용자 잠금을 잡는다.
+        if let (Some(_), Some(user)) = (limits.user_daily_micro_credits, &call.user_id) {
+            sqlx::query(
+                "SELECT pg_advisory_xact_lock(hashtextextended($1, hashtextextended($2, 1)))",
+            )
+            .bind(&call.account)
+            .bind(user)
+            .execute(&mut *tx)
+            .await
+            .map_err(broken)?;
+            // `ai_usage_user_started_idx`를 쓴다. 오늘(KST) 마감분과 살아 있는 예약은 모두
+            // 최근 이틀 안에 시작했다. 다른 서비스에 남은 만료 예약은 만료 시각에 마감한 것으로 본다.
+            let mine = sqlx::query!(
+                r#"SELECT COALESCE(micro_credits, reserved_micro_credits, 0) AS "amount!",
+                       floor(extract(epoch FROM COALESCE(settled_at,
+                           CASE WHEN expires_at < clock_timestamp() THEN expires_at END)))::bigint
+                           AS settled_at
+                   FROM ai_usage
+                   WHERE user_id = $1::text::uuid AND account = $2
+                     AND started_at > clock_timestamp() - interval '2 days'"#,
+                user,
+                call.account,
+            )
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(broken)?;
+            let mine: Vec<_> = mine
+                .iter()
+                .map(|row| spend(row.amount, row.settled_at))
+                .collect();
+            admit_user(
+                limits.user_daily_micro_credits,
+                used(&mine, now),
+                call.reserved_micro_credits,
+                now,
+            )
+            .map_err(BeginError::Refused)?;
+        }
         let spends: Vec<_> = rows
             .iter()
-            .map(|row| {
-                let amount = row.amount.max(0) as u64;
-                match row.settled_at {
-                    None => Spend::Reserved(amount),
-                    Some(secs) => Spend::Settled {
-                        amount,
-                        at: at(secs),
-                    },
-                }
-            })
+            .map(|row| spend(row.amount, row.settled_at))
             .collect();
         admit(
             limits.daily_micro_credits,

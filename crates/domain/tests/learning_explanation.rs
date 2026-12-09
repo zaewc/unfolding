@@ -100,6 +100,7 @@ fn context(job: &str) -> CallContext<'_> {
             daily_micro_credits: u64::MAX,
             concurrent_calls: 1,
             margin_percent: 0,
+            user_daily_micro_credits: None,
         },
     }
 }

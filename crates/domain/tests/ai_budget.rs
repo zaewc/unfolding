@@ -1,6 +1,6 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use unfolding_domain::ai::budget::{Refusal, Spend, admit, estimate, next_reset, used};
+use unfolding_domain::ai::budget::{Refusal, Spend, admit, admit_user, estimate, next_reset, used};
 use unfolding_domain::ai::{ChatRequest, Message, Pricing, Role};
 
 /// 2026-11-29 00:00:00 KST (= 2026-11-28 15:00:00 UTC).
@@ -73,4 +73,19 @@ fn over_budget_waits_for_reset_or_is_refused_for_good() {
             until: at(MIDNIGHT)
         })
     );
+}
+
+#[test]
+fn user_cap_refuses_until_the_same_reset_and_is_off_when_unset() {
+    let now = at(MIDNIGHT - 60);
+    assert_eq!(admit_user(None, u64::MAX, u64::MAX, now), Ok(()));
+    assert_eq!(admit_user(Some(100), 60, 40, now), Ok(()));
+    assert_eq!(
+        admit_user(Some(100), 60, 41, now),
+        Err(Refusal::UserCapReached {
+            until: at(MIDNIGHT)
+        })
+    );
+    // 상한보다 큰 호출은 기다려도 시작할 수 없다.
+    assert_eq!(admit_user(Some(100), 0, 101, now), Err(Refusal::ExceedsDailyLimit));
 }

@@ -204,6 +204,7 @@ async fn run(replies: Vec<Result<&str, ErrorKind>>) -> Run {
             daily_micro_credits: u64::MAX,
             concurrent_calls: 1,
             margin_percent: 0,
+            user_daily_micro_credits: None,
         },
     };
     let request = ChatRequest {

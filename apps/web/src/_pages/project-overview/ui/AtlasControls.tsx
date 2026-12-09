@@ -33,7 +33,7 @@ export function AtlasSearch({ view, filter, onEnter }: { view: ProjectOverviewVi
     <div className="min-w-0 grow basis-60" onKeyDown={keys}>
       <label htmlFor={input} className="text-sm font-semibold">지도에서 찾기 (이름·유형)</label>
       <input id={input} type="search" value={q} autoComplete="off" onChange={(e) => { setQ(e.target.value); }}
-        className="min-h-11 w-full rounded border border-muted bg-background px-3 text-text" />
+        className="min-h-11 w-full rounded border border-muted bg-background px-3 text-base text-text" />
       <p role="status" className={q.trim() ? "m-0 mt-1 text-sm" : "sr-only"}>
         {!q.trim() ? "" : all.length === 0 ? `‘${q.trim()}’와 일치하는 대상이 없습니다.`
           : `결과 ${passed.length}개${passed.length > RESULTS ? ` 중 ${RESULTS}개 표시` : ""}${hidden > 0 ? ` · 필터로 ${hidden}개 숨김` : ""}`}
@@ -65,7 +65,7 @@ export function AtlasFilters({ filter, onChange }: { filter: AtlasFilter; onChan
         e.currentTarget.querySelector("summary")?.focus();
       }
     }}>
-      <summary className="inline-flex min-h-11 cursor-pointer items-center text-sm font-semibold">필터{active ? " (적용 중)" : ""}</summary>
+      <summary className="inline-flex min-h-11 min-w-11 cursor-pointer items-center text-sm font-semibold">필터{active ? " (적용 중)" : ""}</summary>
       <div className="flex flex-wrap items-start gap-4 py-2 text-sm">
         <fieldset className="m-0 flex flex-wrap gap-3 border-0 p-0">
           <legend className="mb-1 font-semibold">유형</legend>

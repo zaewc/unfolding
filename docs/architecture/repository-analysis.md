@@ -26,7 +26,7 @@ analyzer/config 버전이다. 저장소 내용은 전부 데이터이며 지시�
 
 **게시 snapshot 저장 (#428).** **[확인]** 2026-12-10 zaewc가 #114 코멘트에서 테이블 구성, 포인터 분리, 모든 읽기의 `guard_project` 경유를 승인했다.
 보관은 #101 결정(파생 데이터는 차단 즉시 읽기 차단, 7일 안 삭제)을 따른다.
-**[제안]** [migration](../../crates/adapters/migrations/20261210120000_create_analysis_snapshots.sql)은 `analysis_snapshots`(project·SHA·분석기 버전·설정 hash로 식별, 내용 불변),
+**[제안]** [migration](../../crates/adapters/migrations/20261210130000_create_analysis_snapshots.sql)은 `analysis_snapshots`(project·SHA·분석기 버전·설정 hash로 식별, 내용 불변),
 단계별 결과 `analysis_snapshot_results`(계약 버전과 jsonb, 1 MiB 제한), "현재 게시" 포인터 `analysis_publications`(`projects`와 분리)를 둔다.
 [저장 adapter](../../crates/adapters/src/analysis_snapshots.rs)의 게시·읽기는 모두 `guard_project`를 거치고, 게시는 한 트랜잭션이라 실패하거나 generation이 바뀌면 이전 게시가 남는다.
 세 테이블 모두 `projects` 삭제와 함께 지워진다(#67). `purge_blocked`는 차단을 처음 본 시각을 기록해 두고 그 뒤 7일이 지나면 snapshot을 지운다.

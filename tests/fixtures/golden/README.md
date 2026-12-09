@@ -2,7 +2,7 @@
 
 > **[제안]** 고정 SHA 공개 저장소 3종과 합성 사례 1종의 기대 기능·기술, 결과 형식·채점 계약(#47). 원문 코드는 복사하지 않고
 > URL·SHA·경로·줄 범위만 저장한다. **[확인]** 라이선스와 근거 범위는 2026-11-28에 해당 SHA에서 확인했다.
-> 기능·기술 결과는 [측정 테스트](../../../crates/adapters/tests/golden_feature_map.rs)가 Feature Mapper(#43)와 Architecture/Technology Analyst(#44)로 만든다. 실제 모델 측정 결과는 아직 없다.
+> 기능·기술 결과는 [측정 테스트](../../../crates/adapters/tests/golden_feature_map.rs)가 Feature Mapper(#43)와 Architecture/Technology Analyst(#44)로 만든다. 실측 결과는 [실행](#실행)에 있으며 모든 저장소가 기준값에 못 미친다.
 
 ## 저장소
 
@@ -80,6 +80,20 @@ python3 scripts/eval_golden.py --results <dir> --source <dir>  # 분석 결과 �
 
 **[확인]** 2026-12-08 `flash-next` 측정: 저장소 3종 모두 `missing_references` 0, 누적 315.3크레딧.
 기능 재현율은 0.58·0.08·0.56이다. golang-gin-realworld는 입력 한도로 12개 파일이 빠졌고 금지 근거가 1건 나왔다. #44 연결 전 측정이라 기술 결과는 없다.
+
+**[확인]** 2026-12-09 `flash-next` 측정(#44 연결 후, 같은 고정 commit): 저장소 3종 모두 `missing_references`·`forbidden_strings`·`forbidden_technologies` 0이다.
+크레딧과 빠진 파일 수는 기록하지 못했다. 기준값을 넘은 지표는 없다.
+
+| 저장소 | 기능 recall / precision | 기술 recall / precision | `evidence_accuracy` | `forbidden_evidence` |
+| --- | --- | --- | --- | --- |
+| files-to-prompt | 0.50 / 0.60 | 0.50 / 0.33 | 0.26 | 0 |
+| react-redux-realworld | 0.13 / 0.22 | 0.58 / 0.64 | 0.20 | 0 |
+| golang-gin-realworld | 0.38 / 0.33 | 0.00 / 0.00 | 0.17 | 3 |
+
+**[추론]** golang-gin-realworld는 `users/` 기능이 하나도 없고 기능 15개 중 6개가 CI 설정이다. 인증 근거로 `AGENTS.md`를,
+API 테스트 근거로 `BACKEND_INSTRUCTIONS.md`를 인용했다. 기술은 GitHub Actions 하나만 냈고 근거 줄(`ci.yml:1`)이 기대(`ci.yml:24`)와 겹치지 않는다.
+입력 한도로 Go 소스가 빠진 영향으로 보이나 빠진 파일 수로 확인하지 않았다.
+측정 테스트는 합성 사례를 만들지 않으므로 채점기는 `synthetic-injection` 결과 없음으로 항상 실패를 보고한다.
 
 ```sh
 # UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED=true, UNFOLDING_JEB_EVAL_TOKEN을 환경 변수로 둔다.

@@ -562,6 +562,58 @@ fn route_receivers_resolve_by_scope_and_router_evidence() {
     );
 }
 
+/// PR #403 리뷰 재현 사례: 구조 분해 매개변수와 Rust 클로저 매개변수는 바깥 바인딩을 가리고,
+/// 블록 안 `var`는 함수 전체에서 보인다.
+#[test]
+fn parameters_shadow_and_var_is_function_scoped() {
+    let rules = RuleSet::builtin().expect("rules");
+    let js = "const express = require(\"express\");\nconst app = express();\nfunction helper({app}) {\n  app.get(\"/fake\", h);\n}\nfunction register() {\n  if (true) {\n    var server = express();\n  }\n  server.get(\"/real\", h);\n}\n";
+    let rs = "use axum::Router;\nfn build() -> Router {\n    let app = Router::new();\n    let f = |app: Fake| app.route(\"/fake\", axum::routing::get(h));\n    app.route(\"/ok\", axum::routing::get(h))\n}\n";
+    let files: Vec<_> = [("server.js", js), ("src/main.rs", rs)]
+        .iter()
+        .filter_map(|(path, content)| extract_all(path, content, Limits::default()))
+        .collect();
+    let d = detect_routes(&rules, &files, &[]);
+    let routes: Vec<_> = d
+        .routes
+        .iter()
+        .map(|r| (r.file.as_str(), r.method.as_str(), r.path.as_str()))
+        .collect();
+    assert_eq!(
+        routes,
+        vec![("server.js", "GET", "/real"), ("src/main.rs", "GET", "/ok")]
+    );
+    let unsupported: Vec<_> = d
+        .unsupported
+        .iter()
+        .map(|u| (u.file.as_str(), u.line, u.reason.as_str()))
+        .collect();
+    assert_eq!(
+        unsupported,
+        vec![
+            ("server.js", 4, "receiver_binding_unresolved"),
+            ("src/main.rs", 4, "router_receiver_not_resolved"),
+        ]
+    );
+}
+
+#[test]
+fn destructured_declarations_shadow_outer_bindings() {
+    let (_, facts) = extract_all(
+        "a.js",
+        "const app = express();\nfunction f() {\n  const { app, other: [x = y] } = load();\n}\n",
+        Limits::default(),
+    )
+    .expect("js");
+    let mut names: Vec<_> = facts
+        .bindings
+        .iter()
+        .map(|b| (b.name.as_str(), b.constructor.as_str()))
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, vec![("app", ""), ("app", "express"), ("x", "")]);
+}
+
 #[test]
 fn constant_templates_resolve_and_wide_use_lists_are_bounded() {
     let f = extract_file("a.js", "const m = import(`./lazy`);\n").expect("js");

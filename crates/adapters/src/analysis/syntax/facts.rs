@@ -22,7 +22,7 @@ pub(super) fn collect(root: Node, src: Source, language: Language) -> RouteFacts
         }
         match n.kind() {
             "call_expression" if js => facts.calls.extend(js_call(n, src)),
-            "variable_declarator" if js => facts.bindings.extend(js_binding(n, src)),
+            "variable_declarator" if js => facts.bindings.extend(js_bindings(n, src)),
             "formal_parameters" | "arrow_function" if js => {
                 facts.bindings.extend(js_params(n, src));
             }
@@ -40,6 +40,9 @@ pub(super) fn collect(root: Node, src: Source, language: Language) -> RouteFacts
             }
             "let_declaration" if language == Language::Rust => {
                 facts.bindings.extend(rust_binding(n, src));
+            }
+            "parameters" | "closure_parameters" if language == Language::Rust => {
+                facts.bindings.extend(rust_params(n, src));
             }
             _ => {}
         }
@@ -159,12 +162,36 @@ fn js_call(call: Node, src: Source) -> Option<CallFact> {
     })
 }
 
+/// `var`가 보이는 스코프: 가장 가까운 함수, 없으면 프로그램 전체.
+const JS_VAR_SCOPES: [&str; 7] = [
+    "function_declaration",
+    "function_expression",
+    "generator_function_declaration",
+    "generator_function",
+    "arrow_function",
+    "method_definition",
+    "program",
+];
+
 /// `const app = express()`, `const r = express.Router()`, `const m = new Map()`.
-/// 그 밖의 값으로 만든 바인딩도 이름을 가리므로 생성자 없이 남긴다.
-fn js_binding(decl: Node, src: Source) -> Option<Binding> {
-    let name = decl.child_by_field_name("name")?;
+/// 그 밖의 값으로 만든 바인딩과 구조 분해(`const {app} = x`)의 이름도 바깥 이름을 가리므로
+/// 생성자 없이 남긴다. `var`는 함수 스코프, `let`·`const`는 블록 스코프다.
+fn js_bindings(decl: Node, src: Source) -> Vec<Binding> {
+    let Some(name) = decl.child_by_field_name("name") else {
+        return Vec::new();
+    };
+    let is_var = decl
+        .parent()
+        .is_some_and(|p| p.kind() == "variable_declaration");
+    let kinds: &[&str] = if is_var { &JS_VAR_SCOPES } else { &JS_SCOPES };
+    let scope = scope_of(decl, kinds);
     if name.kind() != "identifier" {
-        return None;
+        let mut names = Vec::new();
+        js_pattern_names(name, &mut names);
+        return names
+            .into_iter()
+            .map(|n| binding(src.text(n), "", Vec::new(), scope))
+            .collect();
     }
     let callee = decl
         .child_by_field_name("value")
@@ -176,12 +203,35 @@ fn js_binding(decl: Node, src: Source) -> Option<Binding> {
     let constructor = callee
         .filter(|c| matches!(c.kind(), "identifier" | "member_expression"))
         .map_or("", |c| src.text(c));
-    Some(binding(
-        src.text(name),
-        constructor,
-        Vec::new(),
-        scope_of(decl, &JS_SCOPES),
-    ))
+    vec![binding(src.text(name), constructor, Vec::new(), scope)]
+}
+
+/// 매개변수·구조 분해 패턴이 새로 만드는 이름. 기본값(`{a = b}`의 `b`)과 속성 키는 넣지 않는다.
+fn js_pattern_names<'t>(p: Node<'t>, out: &mut Vec<Node<'t>>) {
+    match p.kind() {
+        "identifier" | "shorthand_property_identifier_pattern" => out.push(p),
+        "required_parameter" | "optional_parameter" => {
+            if let Some(inner) = p.child_by_field_name("pattern") {
+                js_pattern_names(inner, out);
+            }
+        }
+        "assignment_pattern" | "object_assignment_pattern" => {
+            if let Some(left) = p.child_by_field_name("left") {
+                js_pattern_names(left, out);
+            }
+        }
+        "pair_pattern" => {
+            if let Some(value) = p.child_by_field_name("value") {
+                js_pattern_names(value, out);
+            }
+        }
+        "object_pattern" | "array_pattern" | "rest_pattern" => {
+            for c in named_children(p) {
+                js_pattern_names(c, out);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// 함수 매개변수. 스코프는 함수 노드 전체다.
@@ -196,16 +246,11 @@ fn js_params(n: Node, src: Source) -> Vec<Binding> {
         let Some(function) = n.parent().filter(|p| JS_FUNCTIONS.contains(&p.kind())) else {
             return Vec::new();
         };
-        let names = named_children(n)
-            .into_iter()
-            .filter_map(|p| match p.kind() {
-                "identifier" => Some(p),
-                "required_parameter" | "optional_parameter" => p.child_by_field_name("pattern"),
-                "assignment_pattern" => p.child_by_field_name("left"),
-                _ => None,
-            })
-            .filter(|p| p.kind() == "identifier")
-            .collect();
+        // 구조 분해 매개변수(`function f({app})`)의 이름도 바깥 이름을 가린다.
+        let mut names = Vec::new();
+        for p in named_children(n) {
+            js_pattern_names(p, &mut names);
+        }
         (function, names)
     };
     names
@@ -387,6 +432,59 @@ fn rust_call(call: Node, src: Source) -> Option<CallFact> {
 }
 
 /// `let app = Router::new();`. 호출이 아닌 값도 이름을 가린다.
+/// 함수·클로저 매개변수. 생성자를 알 수 없는 바인딩으로, 스코프는 함수·클로저 노드 전체다.
+/// 바깥 `let app = Router::new()`을 같은 이름 매개변수가 가리게 한다.
+fn rust_params(n: Node, src: Source) -> Vec<Binding> {
+    let Some(owner) = n
+        .parent()
+        .filter(|p| matches!(p.kind(), "function_item" | "closure_expression"))
+    else {
+        return Vec::new();
+    };
+    let mut names = Vec::new();
+    for p in named_children(n) {
+        // `parameter`는 `pattern` 필드에 이름이 있고, 클로저는 패턴이 바로 오기도 한다.
+        let pattern = if p.kind() == "parameter" {
+            p.child_by_field_name("pattern")
+        } else {
+            Some(p)
+        };
+        if let Some(pattern) = pattern {
+            rust_pattern_names(pattern, &mut names);
+        }
+    }
+    names
+        .into_iter()
+        .map(|p| {
+            binding(
+                src.text(p),
+                "",
+                Vec::new(),
+                (owner.start_byte(), owner.end_byte()),
+            )
+        })
+        .collect()
+}
+
+/// 패턴이 만드는 이름. 타입·경로(`Some(x)`의 `Some`)는 넣지 않는다.
+fn rust_pattern_names<'t>(p: Node<'t>, out: &mut Vec<Node<'t>>) {
+    match p.kind() {
+        "identifier" => out.push(p),
+        "mut_pattern" | "ref_pattern" | "reference_pattern" | "tuple_pattern" | "slice_pattern" => {
+            for c in named_children(p) {
+                rust_pattern_names(c, out);
+            }
+        }
+        "tuple_struct_pattern" => {
+            // 첫 자식은 타입 경로다.
+            for c in named_children(p).into_iter().skip(1) {
+                rust_pattern_names(c, out);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn rust_binding(decl: Node, src: Source) -> Option<Binding> {
     let pattern = decl.child_by_field_name("pattern")?;
     if pattern.kind() != "identifier" {

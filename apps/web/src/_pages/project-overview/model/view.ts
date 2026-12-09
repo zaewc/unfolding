@@ -136,11 +136,13 @@ export function collapseExpansion(view: ProjectOverviewView, focus: string | nul
 }
 
 /**
- * D4 context from the URL. An unknown focus drops back to all features (and the selection with
- * it, since its 1-hop no longer has a scope); an unknown selection only clears the selection.
+ * D4 context from the URL. An unknown focus returns to the nearest remaining parent, the last
+ * trail entry the snapshot still has, and selects it (#441); with no ancestor left it drops back
+ * to all features (and the selection with it, since its 1-hop no longer has a scope). An unknown
+ * selection only clears the selection. Same rule as widgets/knowledge-atlas/model/recovery.ts.
  */
 export function resolveContext(view: ProjectOverviewView, q: URLSearchParams) {
-  const known = new Set(view.nodes.map((n) => n.id));
+  const known = new Map(view.nodes.map((n) => [n.id, n]));
   const read = (key: string) => { const id = q.get(key); return id && known.has(id) ? id : null; };
   const focusMissing = q.has("focus") && !read("focus");
   const selMissing = q.has("sel") && !read("sel");
@@ -151,7 +153,9 @@ export function resolveContext(view: ProjectOverviewView, q: URLSearchParams) {
   const dropped = exp.length < asked.length ? "요청한 확장 대상 일부가 이 snapshot에 없어 제외했습니다." : null;
   const join = (...notes: (string | null)[]) => notes.filter(Boolean).join(" ") || null;
   if (focusMissing) {
-    return { focus: null, sel: null, trail: [], exp, notice: join("요청한 초점이 이 snapshot에 없어 전체 기능 범위로 표시합니다.", dropped) };
+    const parent = trail.at(-1) ?? null;
+    const scope = parent ? `가장 가까운 남은 상위 범위 '${known.get(parent)?.name ?? parent}'로` : "전체 기능 범위로";
+    return { focus: parent, sel: parent, trail: trail.slice(0, -1), exp, notice: join(`요청한 초점이 이 snapshot에 없어 ${scope} 표시합니다.`, dropped) };
   }
   return { focus: read("focus"), sel: read("sel"), trail, exp, notice: join(selMissing ? "요청한 선택 대상이 이 snapshot에 없어 선택을 해제했습니다." : null, dropped) };
 }

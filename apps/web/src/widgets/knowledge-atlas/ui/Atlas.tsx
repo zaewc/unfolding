@@ -13,6 +13,7 @@ import {
   CAP, formatExpansions, type Graph, graphFor, KINDS, layout, LEVELS, MAX, neighbors, nextCount,
   NODE, nodeOf, other, PAGE, parseExpansions, parseSet, type Point, visibleBlocks, visibleEdges,
 } from "../model/graph";
+import { missingNotice } from "../model/recovery";
 import { Filters, Search } from "./controls";
 
 const VIEW_KEY = `proto:view:${project.id}:${project.snapshotId}`;
@@ -38,7 +39,7 @@ function derive(g: Graph, q: URLSearchParams) {
   const exp = parseExpansions(q.get("exp"), g);
   return {
     sel, focus, exp,
-    missing: (rawSel !== null && !sel) || (rawFocus !== null && !focus),
+    missingMsg: missingNotice(rawSel !== null && !sel, rawFocus !== null && !focus),
     trail: (q.get("trail") ?? "").split(",").filter((id) => g.byId.has(id)),
     blocks: visibleBlocks(g, focus, sel ?? focus, exp),
   };
@@ -74,7 +75,7 @@ function AtlasView({ notice }: { notice?: ReactNode }) {
   const pathname = usePathname();
   const params = useSearchParams();
   const g = graphFor(params.get("scale"));
-  const { sel, focus, exp, missing, trail, blocks } = derive(g, new URLSearchParams(params.toString()));
+  const { sel, focus, exp, missingMsg, trail, blocks } = derive(g, new URLSearchParams(params.toString()));
   const ids = blocks.flatMap((b) => b.ids);
   const kinds = parseSet(params.get("kind"), KINDS);
   const levels = parseSet(params.get("ev"), LEVELS);
@@ -85,6 +86,8 @@ function AtlasView({ notice }: { notice?: ReactNode }) {
   const [opened, setOpened] = useState<string[]>([]);
   const [focusTarget, setFocusTarget] = useState<string | null>(null);
   const pushed = useRef(0);
+  // Node to take keyboard focus once the pending URL change renders (the activated control may unmount).
+  const refocus = useRef<string | null>(null);
   const ticket = useRef(0);
   const timer = useRef<number | undefined>(undefined);
   const canvas = useRef<HTMLDivElement>(null);
@@ -98,6 +101,13 @@ function AtlasView({ notice }: { notice?: ReactNode }) {
       document.querySelector<HTMLElement>(`[data-node="${CSS.escape(focusTarget)}"]`)?.focus();
     }
   }, [focusTarget]);
+  useEffect(() => {
+    const id = refocus.current;
+    if (id !== null) {
+      refocus.current = null;
+      (document.querySelector<HTMLElement>(`[data-node="${CSS.escape(id)}"]`) ?? document.getElementById("context-panel"))?.focus();
+    }
+  }, [params]);
   // A pending neighbor page must not land after the map unmounts.
   useEffect(() => () => {
     window.clearTimeout(timer.current);
@@ -188,6 +198,7 @@ function AtlasView({ notice }: { notice?: ReactNode }) {
     cancelLoad();
     setLoad(null);
     setMsg(`초점을 접고 ${parent ? node(parent).name : "전체 기능"} 범위로 돌아왔습니다.`);
+    refocus.current = focus; // The collapse button may vanish; land on the node just left (else the panel).
     if (pushed.current > 0) {
       pushed.current -= 1;
       router.back();
@@ -315,7 +326,8 @@ function AtlasView({ notice }: { notice?: ReactNode }) {
       </ContextBar>
       {notice}
       <a href="#context-panel" className="sr-only focus:not-sr-only focus:inline-block focus:p-2">Context Panel로 건너뛰기</a>
-      {missing && <div role="status" className="px-4 py-2 text-sm">요청한 대상이 이 snapshot에 없어 전체 기능 범위로 돌아왔습니다.</div>}
+      {/* Always mounted so screen readers announce it when Back/Forward reaches a stale URL. */}
+      <div role="status" className={missingMsg ? "px-4 py-2 text-sm" : "sr-only"}>{missingMsg}</div>
       <div className="lg:grid lg:grid-cols-[1fr_320px]">
         <section aria-label="탐색" className="min-w-0">
           <div className="flex flex-wrap gap-2 border-b border-border px-4 py-2">
@@ -422,7 +434,7 @@ function AtlasView({ notice }: { notice?: ReactNode }) {
               <ul className="m-0 list-none space-y-2 p-0">
                 {visible.map((n) => (
                   <li key={n.id}>
-                    <button type="button" aria-pressed={n.id === sel} onClick={() => { select(n.id); }} className={`${button} w-full text-left ${n.id === sel ? "border-2 border-primary bg-selected" : ""}`}>
+                    <button type="button" aria-pressed={n.id === sel} data-node={n.id} onClick={() => { select(n.id); }} className={`${button} w-full text-left ${n.id === sel ? "border-2 border-primary bg-selected" : ""}`}>
                       {kindLabel[n.kind]} · {n.name} <span className="font-normal">({evidenceText[n.evidence]}){n.id === sel ? " · 선택됨" : ""}</span>
                     </button>
                   </li>
@@ -442,7 +454,7 @@ function AtlasView({ notice }: { notice?: ReactNode }) {
             {selected && !pass(selected) && (
               <p className="text-sm">
                 이 대상은 현재 필터 때문에 지도와 목록에서 숨겨져 있습니다.{" "}
-                <button type="button" className={button} onClick={() => { setFilter({ kind: KINDS, ev: LEVELS }); }}>필터 해제</button>
+                <button type="button" className={button} onClick={() => { document.getElementById("context-panel")?.focus(); setFilter({ kind: KINDS, ev: LEVELS }); }}>필터 해제</button>
               </p>
             )}
             {selected && (

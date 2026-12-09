@@ -7,7 +7,9 @@
 //! JEB를 호출한다(외부 전송). 누적 비용이 2,000크레딧에 닿으면 멈춘다.
 //! `UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED=true`, `UNFOLDING_JEB_EVAL_TOKEN`,
 //! `UNFOLDING_GOLDEN_SOURCE`(골든 README의 고정 commit checkout 디렉터리)가 필요하다.
-//! 모델은 `UNFOLDING_JEB_EVAL_MODEL`로 바꾼다.
+//! 모델은 `UNFOLDING_JEB_EVAL_MODEL`로 바꾼다. `UNFOLDING_LESSON_COST_RUNS`(기본 1)는 개념마다
+//! 반복 횟수로 표본을 늘린다. 거절된 레슨의 사유는 잘라서 출력한다(공개 저장소 발췌만 인용된다).
+//! `UNFOLDING_LESSON_COST_DUMP`에 디렉터리를 주면 레슨 본문을 JSON으로 저장해 품질을 사람이 검토한다.
 //!
 //! `cargo test -p unfolding-adapters --test golden_lesson_cost -- --ignored --nocapture`
 
@@ -19,11 +21,12 @@ use std::time::Duration;
 
 use unfolding_adapters::ai::{JEB_URL, Jeb};
 use unfolding_domain::ai::budget::Limits;
+use unfolding_domain::ai::output::{OutputError, StageError};
 use unfolding_domain::ai::*;
 use unfolding_domain::analysis::extraction::inventory::{Config, Entry, EntryType};
 use unfolding_domain::learning::catalog::seed;
 use unfolding_domain::learning::explanation::{self, Explanation, ExplanationCache, Subject};
-use unfolding_domain::learning::lesson::{self, Excerpt, LessonInput};
+use unfolding_domain::learning::lesson::{self, Excerpt, LessonError, LessonInput};
 use unfolding_domain::learning::path::{ModuleRole, PathModule};
 
 const GOLDEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/golden");
@@ -175,6 +178,8 @@ async fn measure(
     snapshot: &str,
     technologies: &[(String, Vec<String>)],
     model: &str,
+    runs: usize,
+    dump: Option<&Path>,
 ) -> Vec<Cost> {
     let catalog = seed().expect("카탈로그");
     let lessons = Tally::default();
@@ -201,14 +206,18 @@ async fn measure(
     for (name, evidence) in technologies {
         let technology = name.to_lowercase();
         let found = excerpts(root, evidence);
-        for concept in catalog.concepts().filter(|c| c.technology == technology) {
+        for (concept, run) in catalog
+            .concepts()
+            .filter(|c| c.technology == technology)
+            .flat_map(|c| (0..runs).map(move |run| (c, run)))
+        {
             let spent = lessons.spent() + explanations.spent();
             assert!(
                 spent < BUDGET_MICRO_CREDITS,
                 "2,000크레딧에 닿아 {}부터 멈춘다: {spent} micro-credits",
                 concept.id
             );
-            let call_id = format!("golden-lesson-{}", concept.id);
+            let call_id = format!("golden-lesson-{}-{run}", concept.id);
             let context = CallContext {
                 account: "eval",
                 service: "golden-lesson-cost",
@@ -269,8 +278,19 @@ async fn measure(
                     draft.lesson.minutes,
                     draft.references.len()
                 ),
+                Err(LessonError::Stage(StageError::Output(
+                    OutputError::Rejected(reason) | OutputError::Invalid(reason),
+                ))) => {
+                    let reason: String = reason.chars().take(300).collect();
+                    format!("rejected reason={reason:?}")
+                }
                 Err(error) => format!("rejected={error:?}"),
             };
+            if let (Some(dir), Ok(draft)) = (dump, &draft) {
+                let body = serde_json::to_string_pretty(&draft.lesson).expect("레슨 JSON");
+                std::fs::write(dir.join(format!("{}-{run}.json", concept.id)), body)
+                    .expect("레슨 저장");
+            }
             println!(
                 "{}: {outcome} lesson_micro_credits={} explanation_micro_credits={} unknown_charges={}",
                 cost.concept,
@@ -339,6 +359,8 @@ async fn synthetic_lesson_costs_count_lesson_and_explanation_apart() {
         "synthetic",
         &[("JavaScript".into(), vec!["store.js:10#export const".into()])],
         "model",
+        1,
+        None,
     )
     .await;
     let concepts: Vec<_> = costs.iter().map(|c| c.concept.as_str()).collect();
@@ -365,6 +387,16 @@ async fn report_average_lesson_credits() {
     let checkouts =
         PathBuf::from(std::env::var("UNFOLDING_GOLDEN_SOURCE").expect("UNFOLDING_GOLDEN_SOURCE"));
     let model = std::env::var("UNFOLDING_JEB_EVAL_MODEL").unwrap_or_else(|_| "flash-next".into());
+    let runs: usize = std::env::var("UNFOLDING_LESSON_COST_RUNS")
+        .map(|v| v.parse().expect("UNFOLDING_LESSON_COST_RUNS"))
+        .unwrap_or(1)
+        .max(1);
+    let dump = std::env::var("UNFOLDING_LESSON_COST_DUMP")
+        .ok()
+        .map(PathBuf::from);
+    if let Some(dir) = &dump {
+        std::fs::create_dir_all(dir).expect("저장 디렉터리");
+    }
     let provider = Jeb::new(
         unfolding_adapters::github_oauth::http_client().expect("HTTP 클라이언트"),
         JEB_URL,
@@ -408,7 +440,18 @@ async fn report_average_lesson_credits() {
                 )
             })
             .collect();
-        costs.extend(measure(&provider, &source, commit, &technologies, &model).await);
+        costs.extend(
+            measure(
+                &provider,
+                &source,
+                commit,
+                &technologies,
+                &model,
+                runs,
+                dump.as_deref(),
+            )
+            .await,
+        );
     }
     assert!(!costs.is_empty(), "카탈로그와 겹치는 골든 기술이 없다");
     let published = costs.iter().filter(|c| c.published).count();

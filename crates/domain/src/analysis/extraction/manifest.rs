@@ -6,7 +6,8 @@
 //!
 //! 지원: npm(`package.json`, `package-lock.json` v1–v3, `yarn.lock` v1의 version), Python(`requirements*.txt`), Go(`go.mod`),
 //! Cargo(`Cargo.toml`, `Cargo.lock`, workspace 상속), Python `pyproject.toml`(PEP 621·735, Poetry),
-//! `Pipfile`(`Pipfile.lock`). pnpm·Poetry·uv lockfile과 v1이 아닌 `yarn.lock`은 `unsupported`로 남긴다.
+//! `Pipfile`(`Pipfile.lock`), npm의 `pnpm-lock.yaml`(lockfileVersion 6·9).
+//! Poetry·uv lockfile, 다른 버전의 pnpm lockfile, v1이 아닌 `yarn.lock`은 `unsupported`로 남긴다.
 
 use std::collections::{HashMap, HashSet};
 
@@ -112,7 +113,17 @@ struct Npm<'a> {
     locks: Vec<(&'a str, Option<Value>)>,
     /// v1 형식으로 읽은 `yarn.lock`: (경로, `name@range` → version). v1이 아니면 없다.
     yarn: Vec<(&'a str, HashMap<String, String>)>,
+    /// lockfileVersion 6·9로 읽은 `pnpm-lock.yaml`. 다른 버전이면 없다.
+    pnpm: Vec<(&'a str, PnpmLock)>,
     used_locks: HashSet<&'a str>,
+}
+
+/// `pnpm-lock.yaml`의 importer(워크스페이스 멤버 상대 경로, 루트는 `.`)와
+/// (importer, 이름) → 잠긴 버전.
+#[derive(Default)]
+struct PnpmLock {
+    importers: HashSet<String>,
+    versions: HashMap<(String, String), String>,
 }
 
 /// 입력의 `Cargo.toml`·`Cargo.lock`을 한 번씩 파싱해 둔 상태.
@@ -147,6 +158,11 @@ pub fn extract<'a>(files: &'a [SourceFile<'a>]) -> Extraction {
             .iter()
             .filter(|f| file_name(f.path) == "yarn.lock")
             .filter_map(|f| yarn_v1(f.content).map(|y| (f.path, y)))
+            .collect(),
+        pnpm: files
+            .iter()
+            .filter(|f| file_name(f.path) == "pnpm-lock.yaml")
+            .filter_map(|f| pnpm_lock(f.content).map(|l| (f.path, l)))
             .collect(),
         used_locks: HashSet::new(),
     };
@@ -200,7 +216,10 @@ pub fn extract<'a>(files: &'a [SourceFile<'a>]) -> Extraction {
                 }
             }
             n if n.starts_with("requirements") && n.ends_with(".txt") => python(f, &mut out),
-            "pnpm-lock.yaml" | "poetry.lock" | "uv.lock" => {
+            "pnpm-lock.yaml" if !npm_state.pnpm.iter().any(|(p, _)| *p == f.path) => {
+                out.skip(f.path, UnsupportedReason::LockfileNotSupported, None)
+            }
+            "poetry.lock" | "uv.lock" => {
                 out.skip(f.path, UnsupportedReason::LockfileNotSupported, None)
             }
             "yarn.lock" if !npm_state.yarn.iter().any(|(p, _)| *p == f.path) => {
@@ -209,7 +228,8 @@ pub fn extract<'a>(files: &'a [SourceFile<'a>]) -> Extraction {
             _ => {}
         }
     }
-    for (path, _) in &npm_state.yarn {
+    let npm_text_locks = npm_state.pnpm.iter().map(|(p, _)| p);
+    for path in npm_text_locks.chain(npm_state.yarn.iter().map(|(p, _)| p)) {
         if !npm_state.used_locks.contains(path) {
             out.skip(
                 path,
@@ -293,19 +313,32 @@ fn npm<'a>(f: &SourceFile<'a>, st: &mut Npm<'a>, out: &mut Extraction) {
         })
         .unwrap_or("");
     let lock_json = lock.and_then(|i| st.locks[i].1.as_ref());
-    // package-lock.json이 우선이고, 없을 때만 yarn.lock(v1)의 값을 쓴다. 가려진 yarn.lock도
+    // package-lock.json, pnpm-lock.yaml, yarn.lock(v1) 순서로 하나만 쓴다. 가려진 lockfile도
     // manifest가 있는 lockfile이므로 "manifest 없는 lockfile"로 보고하지 않는다.
+    let pnpm_found = find_pnpm_lock(st, dir);
+    if let Some((i, _)) = &pnpm_found {
+        st.used_locks.insert(st.pnpm[*i].0);
+    }
     let paths: Vec<&str> = st.yarn.iter().map(|(p, _)| *p).collect();
     let found = find_lock(st.files, &paths, dir, "yarn.lock").map(|i| &st.yarn[i]);
     if let Some((path, _)) = found {
         st.used_locks.insert(*path);
     }
-    let yarn = if lock.is_some() { None } else { found };
+    let pnpm = match (&lock, &pnpm_found) {
+        (None, Some((i, importer))) => Some((&st.pnpm[*i], importer.as_str())),
+        _ => None,
+    };
+    let yarn = if lock.is_some() || pnpm.is_some() {
+        None
+    } else {
+        found
+    };
     out.manifests.push(Manifest {
         path: f.path.to_owned(),
         ecosystem: Ecosystem::Npm,
         lockfile: lock
             .map(|i| st.locks[i].0.to_owned())
+            .or_else(|| pnpm.map(|((p, _), _)| (*p).to_owned()))
             .or_else(|| yarn.map(|(p, _)| (*p).to_owned())),
     });
     let own = pkg.get("name").and_then(Value::as_str);
@@ -331,9 +364,14 @@ fn npm<'a>(f: &SourceFile<'a>, st: &mut Npm<'a>, out: &mut Extraction) {
                 );
                 continue;
             };
-            let resolved = match (lock_json, yarn, source) {
-                (Some(l), _, DependencySource::Registry) => npm_locked(l, member, name),
-                (None, Some((_, versions)), DependencySource::Registry) => {
+            let resolved = match (lock_json, pnpm, yarn, source) {
+                (_, _, _, s) if s != DependencySource::Registry => None,
+                (Some(l), _, _, _) => npm_locked(l, member, name),
+                (None, Some(((_, p), importer)), _, _) => p
+                    .versions
+                    .get(&(importer.to_owned(), name.clone()))
+                    .cloned(),
+                (None, None, Some((_, versions)), _) => {
                     versions.get(&format!("{name}@{spec}")).cloned()
                 }
                 _ => None,
@@ -462,6 +500,110 @@ fn yarn_v1(content: &str) -> Option<HashMap<String, String>> {
         }
     }
     Some(versions)
+}
+
+/// 이 디렉터리나 상위 디렉터리의 `pnpm-lock.yaml` 중 `importers`에 이 디렉터리의 상대 경로
+/// (같은 디렉터리면 `.`)가 있는 가장 가까운 것: (위치, importer 키). pnpm workspace는
+/// `pnpm-workspace.yaml`로 선언하므로 `package.json`의 `workspaces`를 보지 않는다.
+fn find_pnpm_lock(st: &Npm, dir: &str) -> Option<(usize, String)> {
+    let mut d = dir;
+    loop {
+        let want = join(d, "pnpm-lock.yaml");
+        if let Some(i) = st.pnpm.iter().position(|(p, _)| *p == want) {
+            let rel = if d.is_empty() {
+                dir
+            } else {
+                dir.strip_prefix(d)?.trim_start_matches('/')
+            };
+            let importer = if rel.is_empty() { "." } else { rel };
+            if st.pnpm[i].1.importers.contains(importer) {
+                return Some((i, importer.to_owned()));
+            }
+        }
+        if d.is_empty() {
+            return None;
+        }
+        d = dir_of(d);
+    }
+}
+
+const PNPM_SECTIONS: [&str; 3] = ["dependencies:", "devDependencies:", "optionalDependencies:"];
+
+/// `pnpm-lock.yaml`(lockfileVersion 6·9)을 줄 단위로 읽는다. YAML 전체가 아니라 pnpm이 쓰는
+/// 블록 형태만 본다: `importers:` 아래 두 칸 importer 키, 네 칸 의존성 섹션, 여섯 칸 이름,
+/// 여덟 칸 `version:`. v6 단일 프로젝트의 최상위 의존성 섹션은 importer `.`로 본다 ([추론]).
+/// `version`의 피어 접미사 `(…)`는 떼고 `link:`(워크스페이스)는 넣지 않는다.
+/// 여러 YAML 문서(`---`)가 이어져 있어도 모두 읽는다. 다른 lockfileVersion이면 `None`이다.
+fn pnpm_lock(content: &str) -> Option<PnpmLock> {
+    let supported = content
+        .lines()
+        .filter_map(|l| l.strip_prefix("lockfileVersion:"))
+        .any(|v| {
+            let v = unquote(v);
+            v.starts_with("6.") || v.starts_with("9.")
+        });
+    if !supported {
+        return None;
+    }
+    let mut lock = PnpmLock::default();
+    let mut in_importers = false;
+    let mut importer: Option<String> = None;
+    // 현재 의존성 섹션 줄의 들여쓰기. 이름은 +2, 필드는 +4다.
+    let mut section: Option<usize> = None;
+    let mut name: Option<String> = None;
+    for line in content.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let indent = line.len() - trimmed.len();
+        let key = trimmed.strip_suffix(':').map(unquote);
+        if indent == 0 {
+            in_importers = trimmed == "importers:";
+            name = None;
+            (importer, section) = if PNPM_SECTIONS.contains(&trimmed) {
+                lock.importers.insert(".".to_owned());
+                (Some(".".to_owned()), Some(0))
+            } else {
+                (None, None)
+            };
+            continue;
+        }
+        if in_importers && indent == 2 {
+            // 의존성이 없는 importer는 `packages/ui: {}`처럼 한 줄로 쓴다.
+            let k = key.or_else(|| trimmed.split_once(": ").map(|(k, _)| unquote(k)));
+            if let Some(k) = &k {
+                lock.importers.insert(k.clone());
+            }
+            (importer, section, name) = (k, None, None);
+            continue;
+        }
+        if in_importers && indent == 4 {
+            section = PNPM_SECTIONS.contains(&trimmed).then_some(4);
+            name = None;
+            continue;
+        }
+        let Some(base) = section else {
+            continue;
+        };
+        if indent == base + 2 {
+            name = key;
+        } else if indent == base + 4
+            && let (Some(imp), Some(n), Some(v)) =
+                (&importer, &name, trimmed.strip_prefix("version:"))
+        {
+            let v = unquote(v);
+            let v = v.split('(').next().unwrap_or_default();
+            if !v.is_empty() && !v.starts_with("link:") {
+                lock.versions.insert((imp.clone(), n.clone()), v.to_owned());
+            }
+        }
+    }
+    Some(lock)
+}
+
+fn unquote(s: &str) -> String {
+    s.trim().trim_matches(['\'', '"']).to_owned()
 }
 
 fn npm_locked(lock: &Value, member: &str, name: &str) -> Option<String> {
@@ -1368,6 +1510,16 @@ mod tests {
             expected!("npm-workspace"),
         );
         check(
+            "pnpm-workspace",
+            &[
+                fx!("pnpm-workspace", "package.json"),
+                fx!("pnpm-workspace", "apps/web/package.json"),
+                fx!("pnpm-workspace", "packages/ui/package.json"),
+                fx!("pnpm-workspace", "pnpm-lock.yaml"),
+            ],
+            expected!("pnpm-workspace"),
+        );
+        check(
             "yarn-lock-v1",
             &[
                 fx!("yarn-lock-v1", "package.json"),
@@ -1422,7 +1574,7 @@ mod tests {
     #[test]
     fn unimplemented_ecosystems_are_reported_not_dropped() {
         let files = [
-            file("web/pnpm-lock.yaml", "lockfileVersion: '9.0'\n"),
+            file("web/pnpm-lock.yaml", "lockfileVersion: 5.4\n"),
             file("poetry.lock", "[[package]]\n"),
             file("uv.lock", "version = 1\n"),
         ];
@@ -1438,6 +1590,73 @@ mod tests {
                 ),
                 ("poetry.lock", UnsupportedReason::LockfileNotSupported, None),
                 ("uv.lock", UnsupportedReason::LockfileNotSupported, None),
+            ]
+        );
+    }
+
+    const PNPM_V6_SINGLE: &str = "lockfileVersion: '6.0'\n\ndependencies:\n  left-pad:\n    specifier: ^1.3.0\n    version: 1.3.0\n";
+    const PNPM_V9_X2: &str = "lockfileVersion: '9.0'\n\nimporters:\n\n  .:\n    dependencies:\n      x:\n        specifier: ^1\n        version: 2.0.0\n";
+    const PNPM_V9_OTHER: &str = "lockfileVersion: '9.0'\n\nimporters:\n\n  other: {}\n";
+
+    #[test]
+    fn pnpm_lock_is_used_after_package_lock_and_only_for_listed_importers() {
+        let files = [
+            file(
+                "a/package.json",
+                r#"{"dependencies":{"left-pad":"^1.3.0"}}"#,
+            ),
+            file("a/pnpm-lock.yaml", PNPM_V6_SINGLE),
+            file("b/package.json", r#"{"dependencies":{"x":"^1"}}"#),
+            file(
+                "b/package-lock.json",
+                r#"{"lockfileVersion":3,"packages":{"node_modules/x":{"version":"1.0.0"}}}"#,
+            ),
+            file("b/pnpm-lock.yaml", PNPM_V9_X2),
+            file("c/pnpm-lock.yaml", PNPM_V9_X2),
+            file("e/pkg/package.json", r#"{"dependencies":{"y":"^1"}}"#),
+            file("e/pnpm-lock.yaml", PNPM_V9_OTHER),
+        ];
+        let out = extract(&files);
+        let locks: Vec<_> = out
+            .manifests
+            .iter()
+            .map(|m| (m.path.as_str(), m.lockfile.as_deref()))
+            .collect();
+        assert_eq!(
+            locks,
+            [
+                ("a/package.json", Some("a/pnpm-lock.yaml")),
+                ("b/package.json", Some("b/package-lock.json")),
+                ("e/pkg/package.json", None),
+            ]
+        );
+        assert_eq!(
+            deps(&out),
+            [
+                (
+                    "left-pad",
+                    Some("^1.3.0"),
+                    Some("1.3.0"),
+                    DependencySource::Registry
+                ),
+                ("x", Some("^1"), Some("1.0.0"), DependencySource::Registry),
+                ("y", Some("^1"), None, DependencySource::Registry),
+            ]
+        );
+        // 가려진 b/pnpm-lock.yaml은 manifest가 있으므로 보고하지 않는다.
+        assert_eq!(
+            reasons(&out),
+            [
+                (
+                    "c/pnpm-lock.yaml",
+                    UnsupportedReason::UnrecognizedEntry,
+                    Some("lockfile without manifest")
+                ),
+                (
+                    "e/pnpm-lock.yaml",
+                    UnsupportedReason::UnrecognizedEntry,
+                    Some("lockfile without manifest")
+                ),
             ]
         );
     }

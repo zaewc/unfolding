@@ -1,0 +1,19 @@
+{
+  "case": "pnpm-workspace",
+  "contract_version": "manifest-v1",
+  "manifests": [
+    {"path": "package.json", "ecosystem": "npm", "lockfile": "pnpm-lock.yaml"},
+    {"path": "apps/web/package.json", "ecosystem": "npm", "lockfile": "pnpm-lock.yaml"},
+    {"path": "packages/ui/package.json", "ecosystem": "npm", "lockfile": "pnpm-lock.yaml"}
+  ],
+  "dependencies": [
+    {"ecosystem": "npm", "manifest_path": "package.json", "name": "husky", "declared": "9.1.7", "resolved": "9.1.7", "scope": "dev", "source": "registry"},
+    {"ecosystem": "npm", "manifest_path": "apps/web/package.json", "name": "next", "declared": "^16.4.0", "resolved": "16.4.6", "scope": "runtime", "source": "registry"},
+    {"ecosystem": "npm", "manifest_path": "apps/web/package.json", "name": "react", "declared": "19.3.1", "resolved": "19.3.1", "scope": "runtime", "source": "registry"},
+    {"ecosystem": "npm", "manifest_path": "apps/web/package.json", "name": "ui", "declared": "workspace:*", "resolved": null, "scope": "runtime", "source": "workspace"},
+    {"ecosystem": "npm", "manifest_path": "apps/web/package.json", "name": "@types/node", "declared": "^26.0.0", "resolved": "26.6.11", "scope": "dev", "source": "registry"},
+    {"ecosystem": "npm", "manifest_path": "apps/web/package.json", "name": "typescript", "declared": "7.0.2", "resolved": "7.0.2", "scope": "dev", "source": "registry"},
+    {"ecosystem": "npm", "manifest_path": "packages/ui/package.json", "name": "react", "declared": "^19", "resolved": null, "scope": "peer", "source": "registry"}
+  ],
+  "unsupported": []
+}

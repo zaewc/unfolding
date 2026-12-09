@@ -1,0 +1,20 @@
+[[source]]
+url = "https://pypi.org/simple"
+verify_ssl = true
+name = "pypi"
+
+[packages]
+requests = "*"
+Django = "==4.2.7"
+flask-login = {git = "https://github.com/maxcountryman/flask-login.git", ref = "master"}
+local-pkg = {path = "./local-pkg", editable = true}
+urllib3 = {version = ">=2.0", extras = ["socks"]}
+
+[dev-packages]
+pytest = ">=8"
+
+[docs]
+sphinx = "*"
+
+[requires]
+python_version = "3.12"

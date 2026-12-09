@@ -1,7 +1,7 @@
 # Manifest·Lockfile 합성 fixture
 
 > **[제안]** #36 의존성 파서의 입출력 계약과 사례. 실제 저장소가 아니라 직접 작성한 합성 파일이다.
-> npm(`yarn.lock` v1의 version 포함)·Go·Python(`requirements*.txt`·`pyproject.toml`)·Cargo(`Cargo.toml`·`Cargo.lock`) 파서는 `crates/domain/src/analysis/extraction/manifest.rs`에 있다. 이 fixture는 구현이 맞춰야 할 기대값이다.
+> npm(`yarn.lock` v1의 version 포함)·Go·Python(`requirements*.txt`·`pyproject.toml`·`Pipfile`)·Cargo(`Cargo.toml`·`Cargo.lock`) 파서는 `crates/domain/src/analysis/extraction/manifest.rs`에 있다. 이 fixture는 구현이 맞춰야 할 기대값이다.
 > 입력 파일은 #35 inventory를 통과한 `include` 항목이라고 가정한다.
 
 ## 사례
@@ -16,6 +16,7 @@
 | `cargo-workspace` | Cargo | `=` 정확 고정, path 의존성, dev 의존성, 범위 선언을 `Cargo.lock`의 레지스트리 버전으로 채우기 |
 | `python-requirements` | Python | `==`만 resolved, 범위·무제약·git 의존성, `-r` 참조 미추적 |
 | `python-pyproject` | Python | PEP 621 `dependencies`·`optional-dependencies`, PEP 735 그룹을 `dev`로, `include-group` 건너뛰기, 괄호·marker·extra·git URL |
+| `python-pipfile` | Python | `packages`·`dev-packages`·사용자 정의 분류, `Pipfile.lock`의 같은 분류에서 대소문자 무시(PEP 503)로 resolved 채우기, git `ref`·path |
 | `go-module` | Go | `require` 블록, `// indirect`를 `indirect` scope로 |
 
 ## 출력 계약 (manifest-v1)
@@ -38,6 +39,9 @@
   - Poetry `[tool.poetry.dependencies]`는 `runtime`, `[tool.poetry.group.<g>.dependencies]`와 `[tool.poetry.dev-dependencies]`는 `dev`다. 주 의존성의 `python` 키는 Python 버전 제약으로 보고 내지 않는다 **[추론]**.
   - Poetry 값: 문자열은 registry, 표는 Cargo와 같은 `git`·`path`·`version` 규칙이다. `url` 의존성과 여러 제약 배열은 `unrecognized_entry`다. 연산자 없는 버전(`1.2.3`)과 `==1.2.3`만 resolved다.
   - PEP 621과 Poetry 표가 함께 있으면 둘 다 낸다. 같은 이름이 두 번 나올 수 있다 **[제안]**.
+- Python `Pipfile`: `[packages]`는 `runtime`, `[dev-packages]`와 사용자 정의 분류(`[docs]` 등)는 `dev`다 **[제안]**. `[[source]]`·`[requires]`·`[scripts]`·`[pipenv]`는 의존성이 아니다. 분류 순서는 `packages`, `dev-packages`, 나머지(이름순)이고 분류 안에서는 이름순이다.
+  - 값: 문자열은 registry(`"*"`도 그대로 `declared`), 표는 `git`(ref 키는 `ref`, `declared`는 `version` 없으면 `@<ref>`)·`path`·`version` 순으로 본다. `file` URL과 `version` 없는 표는 `unrecognized_entry`다.
+  - `resolved`(registry만): 같은 디렉터리 `Pipfile.lock`의 대응 분류(`packages`→`default`, `dev-packages`→`develop`, 사용자 정의는 같은 이름)에서 이름을 PEP 503 정규화로 비교해 `==x`의 `x`를 쓴다. lock이 없거나 항목이 없으면 `==` 고정만 쓴다.
 - Go: `require`만 의존성으로 낸다. `exclude`·`retract`는 의존성을 추가하지 않아 무시한다.
 - Cargo: `dependencies`·`dev-dependencies`·`build-dependencies`와 `target.<cfg>.` 아래 같은 표를 읽고, 섹션 안에서는 이름순이다.
   - `build-dependencies`는 `dev` scope로 낸다 **[제안]**. 빌드 스크립트 전용이라 배포 산출물에 들어가지 않는다는 판단이며, 별도 scope는 계약 변경이라 두지 않았다.
@@ -57,8 +61,8 @@
 - **[확인]** `npm-lock-v3`·`npm-workspace`·`go-module`·`python-requirements`는
   `crates/domain/src/analysis/extraction/manifest.rs`의 `fixture_cases_match_expected`가 소비한다 (2026-11-30).
 - **[미결정]** `cargo-workspace`와 Cargo 단위 테스트는 같은 테스트가 소비하지만, 이 환경에서는 빌드 스크립트 실행이 막혀 로컬 실행을 못 했으므로 CI 통과 전까지 확인되지 않았다.
-- **[미결정]** `python-pyproject`와 pyproject 단위 테스트도 로컬 실행을 못 했으므로 CI 통과 전까지 확인되지 않았다.
-- `Pipfile`은 `parser_not_implemented`, pnpm·Poetry·uv lockfile과 v1이 아닌 `yarn.lock`은 `lockfile_not_supported`로 남긴다.
+- **[미결정]** `python-pyproject`·`python-pipfile`과 단위 테스트도 로컬 실행을 못 했으므로 CI 통과 전까지 확인되지 않았다.
+- pnpm·Poetry·uv lockfile과 v1이 아닌 `yarn.lock`은 `lockfile_not_supported`로 남긴다.
 - pnpm 등 실제 도구가 만드는 형식의 세부는 구현 PR에서 공식 문서를 확인해 맞춘다.
 
 ## Cargo 근거
@@ -86,3 +90,9 @@
 - **[확인]** 2026-12-09 <https://packaging.python.org/en/latest/specifications/dependency-groups/>: 그룹 값은 문자열과 표의 목록이고, 표는 키가 `include-group` 하나뿐인 include만 정의된다.
 - **[확인]** 2026-12-09 Poetry 문서(2.5) <https://python-poetry.org/docs/dependency-specification/>, <https://python-poetry.org/docs/managing-dependencies/>: `[tool.poetry.dependencies]`·`[tool.poetry.group.<name>.dependencies]`, 연산자 없는 `1.2.3`은 정확한 버전, `^`·`~`·와일드카드·부등식, 표 키 `version`·`git`(`branch`·`tag`·`rev`)·`path`·`url`, 여러 제약은 표 배열, Poetry 2.0부터 `project.dependencies`와 함께 쓸 수 있다.
 - **[미결정]** 위 Poetry 페이지에는 `[tool.poetry.dev-dependencies]`(구 형식)와 주 의존성의 `python` 키 설명이 없다. 파서는 둘 다 일반적인 Poetry 1.x 사용 형태로 보고 처리한다 **[추론]**.
+
+## Pipfile 근거
+
+- **[확인]** 2026-12-09 pipenv 문서 <https://pipenv.pypa.io/en/latest/pipfile.html>, <https://pipenv.pypa.io/en/latest/specifiers.html>: `[[source]]`·`[packages]`·`[dev-packages]`·`[requires]`·`[scripts]`·`[pipenv]`와 사용자 정의 분류(`[docs]` 등), 값 형식(`"*"`, PEP 440 지정자, 표 키 `version`·`extras`·`markers`·`index`·`git`+`ref`·`editable`·`path`·`file`), `Pipfile.lock`은 JSON이고 `_meta`·`default`·`develop`·사용자 정의 분류(같은 이름), 항목의 `"version": "==x"`.
+- **[확인]** 같은 문서의 `package_name_case` 설정 설명에 따라 lock 키 대소문자는 보장되지 않는다. 그래서 PEP 503 정규화로 비교한다.
+- **[미결정]** 문서에 없는 것: git 의존성의 lock 항목 형식, `Pipfile.lock`이 `Pipfile`과 같은 디렉터리라는 명시 문장. 파서는 같은 디렉터리 lock만 쓰고 git·path의 resolved는 채우지 않는다 **[추론]**.

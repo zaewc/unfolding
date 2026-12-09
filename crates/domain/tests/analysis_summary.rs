@@ -106,6 +106,8 @@ async fn try_run(
         service: "service",
         call_id: "call",
         job_id: "job",
+        user_id: None,
+        project_id: None,
         pricing: Pricing {
             input: 1,
             cached_input: 1,

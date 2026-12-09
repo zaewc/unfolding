@@ -100,6 +100,8 @@ async fn measure_rubric_agreement_with_human_labels() {
             service: "grading-agreement",
             call_id: &call_id,
             job_id: &call_id,
+            user_id: None,
+            project_id: None,
             pricing: Pricing {
                 input: 0,
                 cached_input: 0,

@@ -170,6 +170,8 @@ async fn measure(source: &Path, commits: &[String]) -> Vec<(usize, usize)> {
             service: "golden-summary-cache",
             call_id: commit,
             job_id: commit,
+            user_id: None,
+            project_id: None,
             pricing: Pricing {
                 input: 0,
                 cached_input: 0,

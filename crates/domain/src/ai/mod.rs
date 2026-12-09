@@ -160,6 +160,9 @@ pub struct CallContext<'a> {
     /// Unique per provider call, so retries of one job stay distinct.
     pub call_id: &'a str,
     pub job_id: &'a str,
+    /// Service user and project the call is for, when the caller knows them (#69).
+    pub user_id: Option<&'a str>,
+    pub project_id: Option<&'a str>,
     pub pricing: Pricing,
     pub limits: Limits,
 }
@@ -171,6 +174,8 @@ pub struct CallStart {
     pub service: String,
     pub call_id: String,
     pub job_id: String,
+    pub user_id: Option<String>,
+    pub project_id: Option<String>,
     pub model: String,
     /// 호출 전에 잡아 두는 예상 금액.
     pub reserved_micro_credits: u64,
@@ -353,6 +358,8 @@ async fn run(
         service: context.service.into(),
         call_id: context.call_id.into(),
         job_id: context.job_id.into(),
+        user_id: context.user_id.map(Into::into),
+        project_id: context.project_id.map(Into::into),
         model: model.into(),
         reserved_micro_credits,
         timeout,

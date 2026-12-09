@@ -89,6 +89,8 @@ fn context(job: &str) -> CallContext<'_> {
         service: "service",
         call_id: job,
         job_id: job,
+        user_id: None,
+        project_id: None,
         pricing: Pricing {
             input: 1,
             cached_input: 1,

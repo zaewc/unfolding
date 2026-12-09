@@ -127,9 +127,10 @@ impl UsageLedger for PgLedger {
         sqlx::query!(
             r#"INSERT INTO ai_usage
                    (account, service, call_id, job_id, model, state, reserved_micro_credits,
-                    expires_at)
+                    expires_at, user_id, project_id)
                VALUES ($1, $2, $3, $4, $5, 'reserved', $6,
-                       clock_timestamp() + $7::float8 * interval '1 second')"#,
+                       clock_timestamp() + $7::float8 * interval '1 second',
+                       $8::text::uuid, $9::text::uuid)"#,
             call.account,
             call.service,
             call.call_id,
@@ -137,6 +138,8 @@ impl UsageLedger for PgLedger {
             call.model,
             reserved,
             (call.timeout + SETTLE_GRACE).as_secs_f64(),
+            call.user_id,
+            call.project_id,
         )
         .execute(&mut *tx)
         .await

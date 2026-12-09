@@ -244,14 +244,13 @@ async fn tombstone_has_no_personal_data_and_usage_rows_are_kept(pool: PgPool) {
         margin_percent: 0,
     };
     PgLedger(pool.clone()).begin(&call, limits).await.unwrap();
-    let named: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM ai_usage WHERE user_id = $1 AND project_id = $2",
-    )
-    .bind(u)
-    .bind(project)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let named: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM ai_usage WHERE user_id = $1 AND project_id = $2")
+            .bind(u)
+            .bind(project)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!(named, 1);
     begin(&pool, u).await.unwrap();
     finish(&pool, u).await.unwrap();

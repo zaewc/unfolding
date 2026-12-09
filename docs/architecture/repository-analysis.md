@@ -29,7 +29,7 @@ analyzer/config 버전이다. 저장소 내용은 전부 데이터이며 지시�
 **[제안]** [migration](../../crates/adapters/migrations/20261210130000_create_analysis_snapshots.sql)은 `analysis_snapshots`(project·SHA·분석기 버전·설정 hash로 식별, 내용 불변),
 단계별 결과 `analysis_snapshot_results`(계약 버전과 jsonb, 1 MiB 제한), "현재 게시" 포인터 `analysis_publications`(`projects`와 분리)를 둔다.
 [저장 adapter](../../crates/adapters/src/analysis_snapshots.rs)의 게시·읽기는 모두 `guard_project`를 거치고, 게시는 한 트랜잭션이라 실패하거나 generation이 바뀌면 이전 게시가 남는다.
-세 테이블 모두 `projects` 삭제와 함께 지워진다(#67). `purge_blocked`는 차단을 처음 본 시각을 기록해 두고 그 뒤 7일이 지나면 snapshot을 지운다.
+세 테이블 모두 `projects` 삭제와 함께 지워진다(#67). 차단 시작 시각은 상태 전이와 같은 트랜잭션에서 DB trigger가 기록하고 재활성화 때 지운다. `purge_blocked`는 활성이 아닌 상태(삭제됨 포함)로 기한이 지난 프로젝트의 snapshot을 지운다.
 이 정리는 worker의 주기 정리에서 6일 기한으로 돈다. 정리 주기가 최대 하루이므로 삭제는 차단 후 7일 안에 끝난다.
 **[제안]** [`analysis_initial` job](../../crates/app/src/analysis_initial.rs)은 고정 SHA 소스를 작업 공간에 가져와 지금은 단계 없이 빈 결과로 게시한다. 게시 트랜잭션에서 job fence도 함께 확인하고, 작업 공간은 handler가 끝나면 지운다.
 **[확인]** 2026-12-10 zaewc(#114): job은 프로젝트 생성 때 자동으로 넣지 않는다. 사용자용 시작 API와 운영 `Locator`(저장소 이름·설치 token 조회)는 계약 이슈 뒤에 두므로, 아직 `main`에 등록하지 않는다. 코드 발췌 원문은 저장하지 않으며, 후보 테이블은 저장 형식·안정 ID(#113)가 합의된 뒤에 둔다.

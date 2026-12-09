@@ -28,7 +28,7 @@ CREATE TABLE analysis_snapshot_results (
 );
 
 -- 프로젝트마다 현재 게시 snapshot 하나. snapshot은 같은 프로젝트의 것이어야 한다.
--- blocked_since: 정리 작업이 프로젝트 차단을 처음 본 시각. 차단 상태끼리의 전이
+-- blocked_since: 활성에서 차단된 시각(아래 trigger). 차단 상태끼리의 전이
 -- (정지 -> 연결 해제)로 projects.updated_at이 바뀌어도 보관 기한이 다시 시작되지 않게 한다.
 CREATE TABLE analysis_publications (
     project_id    uuid        PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
@@ -38,3 +38,23 @@ CREATE TABLE analysis_publications (
     FOREIGN KEY (snapshot_id, project_id)
         REFERENCES analysis_snapshots(id, project_id) ON DELETE CASCADE
 );
+
+-- 보관 기한 시계(#101). 상태 전이와 같은 트랜잭션에서 바꾼다: 활성에서 차단되면(정지·연결
+-- 해제·삭제 중·삭제됨) 시작하고, 다시 활성이 되면 지운다. 차단 상태끼리의 전이는 그대로 둔다.
+-- projects 열은 바꾸지 않고 이 테이블만 쓴다.
+CREATE FUNCTION analysis_publications_track_block() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.connection_state = 'active' THEN
+        UPDATE analysis_publications SET blocked_since = NULL
+        WHERE project_id = NEW.id AND blocked_since IS NOT NULL;
+    ELSIF OLD.connection_state = 'active' THEN
+        UPDATE analysis_publications SET blocked_since = now()
+        WHERE project_id = NEW.id;
+    END IF;
+    RETURN NULL;
+END $$;
+
+CREATE TRIGGER analysis_publications_track_block
+    AFTER UPDATE OF connection_state ON projects
+    FOR EACH ROW WHEN (OLD.connection_state IS DISTINCT FROM NEW.connection_state)
+    EXECUTE FUNCTION analysis_publications_track_block();

@@ -218,36 +218,20 @@ pub async fn current(
     }))
 }
 
-/// 정지·연결 해제·삭제 중 상태로 `after`보다 오래 있었던 프로젝트의 snapshot을 지운다
-/// (결과와 게시 포인터는 cascade). 차단 시작 시각은 처음 본 때의 `projects.updated_at`으로
-/// `blocked_since`에 한 번만 기록하므로, 차단 상태끼리의 전이가 기한을 늘리지 않는다.
-/// 다시 활성이 되면 기록을 지운다. 각 문장이 멱등이라 여러 worker가 함께 돌려도 안전하다.
+/// 활성이 아닌 상태(정지·연결 해제·삭제 중·삭제됨)로 `after`보다 오래 있었던 프로젝트의
+/// snapshot을 지운다(결과와 게시 포인터는 cascade). 차단 시작 시각 `blocked_since`는 상태
+/// 전이와 같은 트랜잭션에서 DB trigger가 기록하고 재활성화 때 지우므로, 차단 상태끼리의
+/// 전이는 기한을 늘리지 않고 재활성화 뒤의 재차단은 새 기한을 시작한다. 한 문장이라 여러
+/// worker가 함께 돌려도 안전하다.
 pub async fn purge_blocked(pool: &PgPool, after: Duration) -> Result<u64, sqlx::Error> {
-    let mut tx = pool.begin().await?;
-    sqlx::query(
-        "UPDATE analysis_publications a SET blocked_since = NULL FROM projects p
-         WHERE a.project_id = p.id AND p.connection_state = 'active'
-           AND a.blocked_since IS NOT NULL",
-    )
-    .execute(&mut *tx)
-    .await?;
-    sqlx::query(
-        "UPDATE analysis_publications a SET blocked_since = p.updated_at FROM projects p
-         WHERE a.project_id = p.id
-           AND p.connection_state IN ('suspended', 'disconnected', 'deleting')
-           AND a.blocked_since IS NULL",
-    )
-    .execute(&mut *tx)
-    .await?;
     let done = sqlx::query(
         "DELETE FROM analysis_snapshots s USING analysis_publications a, projects p
          WHERE s.project_id = a.project_id AND p.id = a.project_id
-           AND p.connection_state IN ('suspended', 'disconnected', 'deleting')
+           AND p.connection_state <> 'active'
            AND a.blocked_since < now() - make_interval(secs => $1)",
     )
     .bind(after.as_secs_f64())
-    .execute(&mut *tx)
+    .execute(pool)
     .await?;
-    tx.commit().await?;
     Ok(done.rows_affected())
 }

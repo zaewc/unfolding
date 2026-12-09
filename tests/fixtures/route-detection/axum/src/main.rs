@@ -19,3 +19,9 @@ pub fn admin(prefix: &str) -> Router {
     let stats = Router::new().route("/stats", get(health));
     Router::new().nest(prefix, stats)
 }
+
+mod api;
+
+pub fn versioned() -> Router {
+    Router::new().nest("/v1", api::routes())
+}

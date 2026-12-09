@@ -695,6 +695,61 @@ app.use(\"/legacy\", legacy.router);
     assert_eq!(found.1, vec!["users.py:3 / router_prefix_not_resolved"]);
 }
 
+/// #429 Axum: 다른 모듈 함수가 꼬리 식(또는 돌려주는 `let`)으로 만든 Router를 `nest`하면
+/// `mod`·`use`를 #37 그래프로 따라가 prefix를 잇는다. 따라갈 수 없는 인자는 `unsupported`다.
+#[test]
+fn axum_nest_follows_functions_across_modules() {
+    let module = |body: &str| format!("use axum::{{routing::get, Router}};\n{body}");
+    let api = module(
+        "pub fn routes() -> Router {\n    Router::new().route(\"/items\", get(h))\n}\npub fn free() -> Router {\n    Router::new().route(\"/free\", get(h))\n}\n",
+    );
+    let users = module(
+        "pub fn routes() -> Router {\n    let r = Router::new().route(\"/{id}\", get(h));\n    r\n}\n",
+    );
+    let main = "use axum::{routing::get, Router};
+mod api;
+mod users;
+use crate::users::routes as user_routes;
+pub fn app() -> Router {
+    Router::new()
+        .nest(\"/api\", api::routes())
+        .nest(\"/users\", user_routes())
+        .route(\"/health\", get(h))
+}
+";
+    let project = |main: &str| {
+        detect_project(&[
+            ("src/main.rs", main),
+            ("src/api.rs", api.as_str()),
+            ("src/users.rs", users.as_str()),
+        ])
+    };
+    let (routes, unsupported) = project(main);
+    assert_eq!(
+        routes,
+        vec![
+            "src/api.rs:3 /api/items",
+            "src/api.rs:6 /free",
+            "src/main.rs:9 /health",
+            "src/users.rs:3 /users/{id}",
+        ]
+    );
+    assert!(unsupported.is_empty(), "{unsupported:?}");
+
+    // 메서드 호출·전체 경로는 어느 Router든 돌려줄 수 있다. 내보내지 않은 `let` Router는 그대로다.
+    let main = "use axum::{routing::get, Router};\nmod api;\nfn app(s: S) {\n    let local = Router::new().route(\"/local\", get(h));\n    serve(Router::new().nest(\"/x\", s.build()).nest(\"/y\", crate::api::routes()).merge(local));\n}\n";
+    let (routes, unsupported) = project(main);
+    assert_eq!(routes, vec!["src/main.rs:4 /local"]);
+    assert_eq!(
+        unsupported,
+        vec![
+            "src/api.rs:3 /items mount_prefix_not_resolved",
+            "src/api.rs:6 /free mount_prefix_not_resolved",
+            "src/users.rs:3 /{id} mount_prefix_not_resolved",
+        ]
+    );
+}
+
 /// #407: 기본 import 별칭·이름 import·별칭 이름 import로 만든 Express 수신 객체를 인정하고,
 /// 다른 모듈에서 가져온 같은 이름은 Express 수신 객체가 아니다.
 #[test]

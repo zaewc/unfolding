@@ -1,11 +1,11 @@
 // #442 synthetic fixture for the Experience Timeline prototype (#187 G2 contract). Invented user and
 // projects (sample-shop / sample-notes / sample-cli); no real resume, repository or person data.
-export type PartialDate = { year: number; month?: number };
-export type PeriodValue = { start?: PartialDate; end?: PartialDate | "ongoing" };
+export interface PartialDate { year: number; month?: number }
+export interface PeriodValue { start?: PartialDate; end?: PartialDate | "ongoing" }
 export type Axis = "self_report" | "repository_observation" | "attribution" | "claim_support" | "conflict";
-export type Claim = { id: string; text: string; hashOk: boolean; axes: Partial<Record<Axis, string>> };
+export interface Claim { id: string; text: string; hashOk: boolean; axes: Partial<Record<Axis, string>> }
 export type ProjectCase = { access: "ok"; project: string; sha: string; subpath?: string } | { access: "unavailable" };
-export type Entry = {
+export interface Entry {
   id: string;
   title: string;
   original?: PeriodValue;
@@ -16,7 +16,7 @@ export type Entry = {
   tech: string[];
   cases: ProjectCase[];
   claims: Claim[];
-};
+}
 
 const ok = (project: string, sha: string, subpath?: string): ProjectCase => ({ access: "ok", project, sha, subpath });
 const claim = (id: string, text: string, axes: Claim["axes"], hashOk = true): Claim => ({ id, text, hashOk, axes });
@@ -52,35 +52,47 @@ export const LARGE: Entry[] = Array.from({ length: 60 }, (_, i) => ({
 export const displayPeriod = (e: Entry) => e.correction ?? e.original ?? null;
 
 export function periodState(p: PeriodValue | null) {
-  if (!p || (!p.start && !p.end)) return "unknown";
-  if (p.end === "ongoing") return "ongoing";
-  if (!p.end) return "start_only";
-  if (!p.start) return "end_only";
+  if (!p || (!p.start && !p.end)) {return "unknown";}
+  if (p.end === "ongoing") {return "ongoing";}
+  if (!p.end) {return "start_only";}
+  if (!p.start) {return "end_only";}
   return "explicit";
 }
 
 // Precision stays as written: a year-only date never gains a month.
 export const dateLabel = (d: PartialDate) => (d.month ? `${d.year}년 ${d.month}월` : `${d.year}년`);
 export function periodLabel(p: PeriodValue | null) {
-  const s = periodState(p);
-  if (!p || s === "unknown") return "기간 알 수 없음";
-  if (s === "start_only") return `${dateLabel(p.start!)}부터 · 시작만 알려짐`;
-  if (s === "end_only") return `${dateLabel(p.end as PartialDate)}까지 · 끝만 알려짐`;
-  return `${dateLabel(p.start!)} – ${p.end === "ongoing" ? "진행 중" : dateLabel(p.end!)}`;
+  const start = p?.start;
+  const end = p?.end;
+  if (start && end) {
+    return `${dateLabel(start)} – ${end === "ongoing" ? "진행 중" : dateLabel(end)}`;
+  }
+  if (start) {
+    return `${dateLabel(start)}부터 · 시작만 알려짐`;
+  }
+  if (end && end !== "ongoing") {
+    return `${dateLabel(end)}까지 · 끝만 알려짐`;
+  }
+  return "기간 알 수 없음";
 }
 
 // Month index range covered by a fully bounded period; null when either side is unknown or ongoing.
 function span(p: PeriodValue | null): [number, number] | null {
-  if (periodState(p) !== "explicit") return null;
-  const end = p!.end as PartialDate;
-  return [p!.start!.year * 12 + (p!.start!.month ?? 1) - 1, end.year * 12 + (end.month ?? 12) - 1];
+  const start = p?.start;
+  const end = p?.end;
+  if (!start || !end || end === "ongoing") {
+    return null;
+  }
+  return [start.year * 12 + (start.month ?? 1) - 1, end.year * 12 + (end.month ?? 12) - 1];
 }
 
 // Overlap is computed only when both bounds of both entries are known; otherwise "unknown", never "yes".
 export function overlap(a: Entry, b: Entry): "yes" | "no" | "unknown" {
   const x = span(displayPeriod(a));
   const y = span(displayPeriod(b));
-  if (!x || !y) return "unknown";
+  if (!x || !y) {
+    return "unknown";
+  }
   return x[0] <= y[1] && y[0] <= x[1] ? "yes" : "no";
 }
 
@@ -94,27 +106,32 @@ export function group(entries: Entry[], sort: Sort) {
   for (const e of entries) {
     const p = displayPeriod(e);
     const s = periodState(p);
-    if (s === "unknown") unknown.push(e);
-    else if (s === "start_only" || s === "end_only") partial.push(e);
-    else years.set(p!.start!.year, [...(years.get(p!.start!.year) ?? []), e]);
+    const year = p?.start?.year;
+    if (s === "unknown") {
+      unknown.push(e);
+    } else if (s === "start_only" || s === "end_only" || year === undefined) {
+      partial.push(e);
+    } else {
+      years.set(year, [...(years.get(year) ?? []), e]);
+    }
   }
+  const project = (e: Entry) => (e.cases[0]?.access === "ok" ? e.cases[0].project : "~");
+  const order = (list: Entry[]) => (sort === "project" ? [...list].sort((a, b) => project(a).localeCompare(project(b))) : list);
   const keys = [...years.keys()].sort((a, b) => (sort === "recent" ? b - a : a - b));
-  const byProject = (a: Entry, b: Entry) => (a.cases[0]?.access === "ok" ? a.cases[0].project : "~").localeCompare(b.cases[0]?.access === "ok" ? b.cases[0].project : "~");
-  const order = (list: Entry[]) => (sort === "project" ? [...list].sort(byProject) : list);
-  return { years: keys.map((year) => ({ year, entries: order(years.get(year)!) })), partial, unknown };
+  return { years: keys.map((year) => ({ year, entries: order(years.get(year) ?? []) })), partial, unknown };
 }
 
 // Bar placement in a folded year window. Ongoing ends at the window edge with "after"; start/end-only get
 // a one-month open mark and are never stretched.
 export function placeBar(p: PeriodValue | null, from: number, to: number) {
   const s = periodState(p);
-  if (!p || s === "unknown") return null;
+  if (!p || s === "unknown") {return null;}
   const lo = from * 12;
   const hi = (to + 1) * 12;
   const idx = (d: PartialDate, edge: "start" | "end") => d.year * 12 + (d.month ?? (edge === "start" ? 1 : 12)) - (edge === "start" ? 1 : 0);
   const a = p.start ? idx(p.start, "start") : idx(p.end as PartialDate, "end") - 1;
   const b = p.end === "ongoing" ? hi : p.end ? idx(p.end, "end") : a + 1;
-  if (b <= lo || a >= hi) return null;
+  if (b <= lo || a >= hi) {return null;}
   const left = Math.max(a, lo);
   const right = Math.min(b, hi);
   return { left: ((left - lo) / (hi - lo)) * 100, width: Math.max(((right - left) / (hi - lo)) * 100, 1), before: a < lo, after: b > hi || p.end === "ongoing", open: s === "start_only" || s === "end_only" };

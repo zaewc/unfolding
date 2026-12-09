@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { compare, displayPeriod, group, LARGE, overlap, periodLabel, placeBar, SMALL } from "./timeline.ts";
 
-const get = (id: string) => SMALL.find((e) => e.id === id)!;
+function must<T>(value: T | null | undefined): T {
+  assert.ok(value);
+  return value;
+}
+const get = (id: string) => must(SMALL.find((e) => e.id === id));
 
 test("unknown, AI-candidate-only and partial periods stay out of the year groups", () => {
   const { years, partial, unknown } = group(SMALL, "time");
@@ -26,13 +30,13 @@ test("labels keep the written precision and prefer the user correction", () => {
 });
 
 test("bars are clipped to the window and start-only marks are not stretched", () => {
-  const start = placeBar(displayPeriod(get("e5")), 2015, 2024)!;
+  const start = must(placeBar(displayPeriod(get("e5")), 2015, 2024));
   assert.equal(start.open, true);
   assert.ok(start.width < 2);
-  const clipped = placeBar(displayPeriod(get("e8")), 2019, 2024)!;
+  const clipped = must(placeBar(displayPeriod(get("e8")), 2019, 2024));
   assert.equal(clipped.before, true);
   assert.equal(placeBar(displayPeriod(get("e3")), 2021, 2024), null);
-  assert.equal(placeBar(displayPeriod(get("e9")), 2015, 2024)!.after, true);
+  assert.equal(must(placeBar(displayPeriod(get("e9")), 2015, 2024)).after, true);
 });
 
 test("comparison keeps the picked order and has no totals", () => {

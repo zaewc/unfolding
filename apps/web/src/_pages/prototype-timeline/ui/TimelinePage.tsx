@@ -27,12 +27,12 @@ function applyState(entries: Entry[], state: string | null) {
       ? { ...e, codeObserved: undefined, conflict: "none" as const, cases: e.cases.map((c): ProjectCase => (c.access === "ok" && c.project === "sample-shop" ? { access: "unavailable" } : c)), claims: e.claims.map((c) => ({ ...c, axes: { self_report: c.axes.self_report } })) }
       : e));
   }
-  if (state === "claim-deleted") return entries.map((e) => ({ ...e, claims: e.claims.filter((c) => c.id !== "c1") }));
+  if (state === "claim-deleted") {return entries.map((e) => ({ ...e, claims: e.claims.filter((c) => c.id !== "c1") }));}
   return entries;
 }
 
 function Cases({ cases }: { cases: ProjectCase[] }) {
-  if (!cases.length) return <p className="text-muted">연결된 프로젝트 사례 없음</p>;
+  if (!cases.length) {return <p className="text-muted">연결된 프로젝트 사례 없음</p>;}
   return <ul>{cases.map((c, i) => <li key={i}>{c.access === "ok" ? <>{c.project} · <code>{c.sha.slice(0, 7)}</code>{c.subpath ? ` · ${c.subpath}` : ""}</> : "접근할 수 없음 — 저장소 설치 범위를 확인하면 다시 볼 수 있습니다"}</li>)}</ul>;
 }
 
@@ -80,7 +80,7 @@ export async function TimelinePage({ searchParams }: { searchParams: Promise<Que
   const evidence = selected?.claims.find((c) => c.id === q.ev);
   const itemHref = (e: Entry) => `${to({ sel: e.id, ev: "" })}#detail`;
 
-  const years = shown.flatMap((e) => { const p = displayPeriod(e); return [p?.start?.year, p?.end !== "ongoing" ? p?.end?.year : undefined]; }).filter((y): y is number => !!y);
+  const years = shown.flatMap((e) => { const p = displayPeriod(e); return [p?.start?.year, p?.end !== "ongoing" ? p?.end?.year : undefined]; }).filter((y): y is number => Boolean(y));
   const max = Math.max(...years, 2024);
   const min = Math.min(...years, max);
   const from = Math.min(Math.max(Number(q.win) || max - WINDOW + 1, min), max - WINDOW + 1);
@@ -108,22 +108,22 @@ export async function TimelinePage({ searchParams }: { searchParams: Promise<Que
       </nav>
       <div aria-hidden="true" className="ml-[12rem] grid text-xs text-muted" style={{ gridTemplateColumns: `repeat(${WINDOW}, minmax(0, 1fr))` }}>{ticks.map((y) => <span key={y} className="overflow-hidden border-l border-border pl-1">{y}</span>)}</div>
       <ul className="m-0 list-none p-0">
-        {placed.filter(({ bar }) => bar).map(({ e, bar }) => (
+        {placed.flatMap(({ e, bar }) => (bar ? [
           <li key={e.id} className="grid grid-cols-[12rem_1fr] items-center gap-0 border-t border-border">
             <Item e={e} href={itemHref(e)} selected={e === selected} />
             <div aria-hidden="true" className="relative h-10">
-              <span className={`absolute top-1 h-4 rounded border-2 border-primary ${bar!.open ? "border-dashed" : "bg-selected"}`} style={{ left: `${bar!.left}%`, width: `${bar!.width}%` }} />
-              {bar!.before ? <span className="absolute bottom-0 left-0 text-xs">◀ 이전부터 계속</span> : null}
-              {bar!.after ? <span className="absolute bottom-0 right-0 text-xs">이후로 계속 ▶</span> : null}
+              <span className={`absolute top-1 h-4 rounded border-2 border-primary ${bar.open ? "border-dashed" : "bg-selected"}`} style={{ left: `${bar.left}%`, width: `${bar.width}%` }} />
+              {bar.before ? <span className="absolute bottom-0 left-0 text-xs">◀ 이전부터 계속</span> : null}
+              {bar.after ? <span className="absolute bottom-0 right-0 text-xs">이후로 계속 ▶</span> : null}
             </div>
-          </li>
-        ))}
+          </li>,
+        ] : []))}
       </ul>
       <p className="text-sm text-muted">이 구간 밖 {placed.filter(({ bar }) => !bar).length}개 · 막대 위치는 시간만 나타냅니다.</p>
     </div>
   );
 
-  const others = selected ? all.filter((e) => e !== selected && e.tech.some((t) => selected!.tech.includes(t))).slice(0, 3) : [];
+  const others = selected ? all.filter((e) => e !== selected && e.tech.some((t) => selected.tech.includes(t))).slice(0, 3) : [];
   const detail = evidence && selected ? (
     <>
       <h2 id="detail-title">근거: {evidence.text}</h2>
@@ -142,7 +142,7 @@ export async function TimelinePage({ searchParams }: { searchParams: Promise<Que
         {selected.aiCandidate ? <><dt className="text-muted">AI 후보</dt><dd className="m-0">{periodLabel(selected.aiCandidate)} · 후보, 검토 전이라 배치하지 않음</dd></> : null}
         {selected.codeObserved ? <><dt className="text-muted">코드 관찰 시점</dt><dd className="m-0"><code>{selected.codeObserved.sha.slice(0, 7)}</code> · {selected.codeObserved.at} (기간에 쓰지 않음)</dd></> : null}
         {selected.conflict === "open" ? <><dt className="text-muted">상충</dt><dd className="m-0">문서 기간과 코드 관찰 시점이 다릅니다. 어느 쪽이 맞는지 판정하지 않습니다.</dd></> : null}
-        <dt className="text-muted">겹침</dt><dd className="m-0">{all.filter((e) => e !== selected && overlap(selected!, e) === "yes").map((e) => e.title).join(", ") || (all.some((e) => e !== selected && overlap(selected!, e) === "unknown") ? "일부 경험과는 판단 불가" : "없음")} · 병행 작업을 뜻하지 않음</dd>
+        <dt className="text-muted">겹침</dt><dd className="m-0">{all.filter((e) => e !== selected && overlap(selected, e) === "yes").map((e) => e.title).join(", ") || (all.some((e) => e !== selected && overlap(selected, e) === "unknown") ? "일부 경험과는 판단 불가" : "없음")} · 병행 작업을 뜻하지 않음</dd>
       </dl>
       <h3 className="text-base">프로젝트 사례</h3>
       <Cases cases={selected.cases} />
@@ -150,7 +150,7 @@ export async function TimelinePage({ searchParams }: { searchParams: Promise<Que
       {selected.claims.length ? <ul className="space-y-3">{selected.claims.map((c) => <li key={c.id}>{c.text}<Axes claim={c} /><Link className={`${chip} ${link}`} href={to({ ev: c.id })}>근거 열기</Link></li>)}</ul> : <p className="text-muted">근거 미확인</p>}
       <h3 className="text-base">이 기술이 쓰인 경험</h3>
       <ul>{selected.tech.map((t) => <li key={t}><Link className={`${chip} ${link}`} href={to({ tech: t })}>{t}</Link></li>)}</ul>
-      {others.length ? <><h3 className="text-base">나란히 비교</h3><ul>{others.map((e) => <li key={e.id}><Link className={`${chip} ${link}`} href={`${to({ cmp: `${selected!.id},${e.id}` })}#compare`}>{e.title}와 비교</Link></li>)}</ul></> : null}
+      {others.length ? <><h3 className="text-base">나란히 비교</h3><ul>{others.map((e) => <li key={e.id}><Link className={`${chip} ${link}`} href={`${to({ cmp: `${selected.id},${e.id}` })}#compare`}>{e.title}와 비교</Link></li>)}</ul></> : null}
     </>
   ) : <p>경험을 고르면 기간 출처·근거·프로젝트 사례가 여기에 보입니다.</p>;
 

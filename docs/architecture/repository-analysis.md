@@ -60,7 +60,7 @@ first-parent 20개 commit을 오래된 순서로 한 캐시에 요약했다. 적
 키에 경로가 들어 있어 내용이 같아도 이름이 바뀐 파일은 미스다. 파일이 바뀌면 그 파일의 청크가 모두 미스이고, 이 값은 연속 commit 기준이다.
 inventory 설정은 제품 설정이 아직 없어 골든 측정 테스트의 설정을 쓰며, UTF-8이 아닌 파일은 뺀다. **[추론]** 실제 재분석 간격은 commit 하나보다 길 수 있어 적중률이 더 낮을 수 있다.
 폐기된 마스터 키의 행은 미스로 보고 다시 요약해 덮어쓰며, 그 밖에 열 수 없는 행은 오류다.
-분석 job 연결·보관 기한은 아직 없고, #285로 projects 테이블이 생겼지만 `file_summaries`에는 project FK가 아직 없다.
+분석 job 연결·보관 기한은 아직 없다. **[확인]** 2026-12-09 #379로 `file_summaries.project`는 `projects(id)` FK(`ON DELETE CASCADE`)가 되어 Project·계정 삭제 때 함께 지워진다([GitHub 연결 계약](../../contracts/github-projects.md) #379 절, CI run 48229237461).
 
 **[확인]** 2026-12-07 #43 [기능 근거 검증 코드](../../crates/domain/src/analysis/interpretation/feature.rs):
 모델에 보낸 발췌에 없는 경로·줄 범위·식별자 참조를 버리고, 근거가 남지 않은 후보를 제거한다.
@@ -83,6 +83,12 @@ Feature Mapper와 같은 순서·한도로 코드를 보내고, 보낸 파일의
 이름은 영숫자만 남긴 모듈 이름이 기술 이름을 포함하는지만 본다. import 없이 쓰는 언어(JavaScript·TypeScript·Python·Go·Rust)와 GitHub Actions는 해당 파일을 인용하면 부분이다.
 그 밖(manifest·문서만, 이름이 맞지 않는 import, `pg`와 PostgreSQL 같은 별칭, Fetch 같은 플랫폼 API)은 부족이라 게시하지 않는다. 패턴은 서로 다른 구현 파일 2개 이상에 근거가 남아야 주장하며, 미달은 개수만 보고한다.
 사용 방식·패턴 설명 글이 근거와 맞는지, 기술 선택 이유를 근거 없이 단정하는지는 확인하지 않는다(지시문으로 금지만 한다). 검증은 손으로 쓴 응답으로 [CI 테스트](../../crates/domain/tests/analysis_technology.rs)가 확인하며, 실제 모델 측정 결과는 아직 없다.
+
+**[확인]** 2026-12-09 #49 [기능 경로 개념 선택](../../crates/domain/src/learning/concept_selection.rs):
+근거 부족이 아닌 검증된 기능 하나의 근거 줄(같은 blob의 마스킹 내용, 실제 줄 번호)과 카탈로그 개념 목록(id·기술·제목)을 보내 한 번 호출한다.
+카탈로그에 있는 개념과 보낸 근거 참조만 남기고, 남은 개념으로 [기능 경로](../../crates/domain/src/learning/path.rs)가 선수 개념을 채워 정렬한다.
+파일이 없거나 blob이 다르거나 입력 한도에 들지 않은 근거는 범위 밖으로 돌려주며, 보낼 근거가 없으면 호출하지 않는다. 근거 줄이 그 개념을 실제로 쓰는지는 확인하지 않는다(지시문으로 요구만 한다).
+골든셋(react-redux-realworld) 기능 4개의 근거 참조와 고정 응답으로 경로 생성까지를 [CI 테스트](../../crates/domain/tests/learning_concept_selection.rs)가 확인한다. 실제 모델 측정·경로 저장·분석 job 연결은 아직 없다.
 
 ## 증분 처리
 

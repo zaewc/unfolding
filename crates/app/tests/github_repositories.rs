@@ -116,8 +116,12 @@ async fn fixture(pool: &PgPool, access: [&[i64]; 2]) -> [(String, Uuid); 2] {
         };
         let id = record_integration(pool, &link).await.unwrap();
         let live = SystemTime::now() + Duration::from_secs(60);
+        let authorizing = sessions::issue(pool, user_id, Policy::default())
+            .await
+            .unwrap()
+            .session_id;
         assert!(
-            verify_integration(pool, user_id, id, live, ids)
+            verify_integration(pool, authorizing, user_id, id, live, ids)
                 .await
                 .unwrap()
         );

@@ -1,6 +1,6 @@
 {
   "golden": "react-redux-realworld.json",
-  "note": "[제안] AI 개념 선택(#99 게이트 전)을 대신하는 큐레이션 매핑. 근거는 골든셋 기능 근거에서만 고른다.",
+  "note": "[제안] 골든 기능마다 개념 선택 단계(feature-concepts-v1)가 받을 고정 모델 응답. 근거는 골든셋 기능 근거에서만 고른다. 실제 모델 응답이 아니다.",
   "features": [
     {
       "id": "login",

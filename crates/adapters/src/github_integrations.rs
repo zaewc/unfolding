@@ -64,9 +64,31 @@ pub async fn verify_installation(pool: &PgPool, id: Uuid) -> Result<bool, sqlx::
     Ok(done.rows_affected() == 1)
 }
 
+/// Locks the authorizing session row `FOR SHARE` in `tx` and says whether it is still
+/// live (#386). `github_disconnect::disconnect` revokes sessions first, so a reconnect
+/// either holds this lock and commits before the disconnect, or sees the revocation.
+async fn live_session(
+    tx: &mut sqlx::PgConnection,
+    session_id: Uuid,
+    user_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    let live: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM sessions WHERE id = $1 AND user_id = $2
+           AND revoked_at IS NULL AND expires_at > now() FOR SHARE",
+    )
+    .bind(session_id)
+    .bind(user_id)
+    .fetch_optional(tx)
+    .await?;
+    Ok(live.is_some())
+}
+
 /// Only call after verifying this user's current access, never from a webhook.
+/// `session_id` is the session that authorized the flow; a revoked or expired
+/// session writes nothing (#386).
 pub async fn verify_integration(
     pool: &PgPool,
+    session_id: Uuid,
     user_id: Uuid,
     id: Uuid,
     authorization_expires_at: SystemTime,
@@ -77,6 +99,10 @@ pub async fn verify_integration(
     let cutoff = authorization_expires_at
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64());
+    let mut tx = pool.begin().await?;
+    if !live_session(&mut tx, session_id, user_id).await? {
+        return Ok(false);
+    }
     let done = sqlx::query(
         "UPDATE github_integrations SET status = 'active', verified_at = now(),
            accessible_repository_ids = $4
@@ -95,8 +121,9 @@ pub async fn verify_integration(
     .bind(user_id)
     .bind(cutoff)
     .bind(accessible_repository_ids)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(done.rows_affected() == 1)
 }
 
@@ -185,13 +212,19 @@ pub async fn installation_from_webhook(
 
 /// The user's link to an installation, created pending with the login GitHub ID
 /// or reused as it is; a link the user disconnected (#34) goes back to pending and
-/// must be verified again. Returns (id, status); `None` without a GitHub identity.
+/// must be verified again. Returns (id, status); `None` without a GitHub identity or
+/// when `session_id` is no longer live (#386).
 pub async fn link_integration(
     pool: &PgPool,
+    session_id: Uuid,
     user_id: Uuid,
     installation_id: Uuid,
 ) -> Result<Option<(Uuid, String)>, sqlx::Error> {
-    sqlx::query_as(
+    let mut tx = pool.begin().await?;
+    if !live_session(&mut tx, session_id, user_id).await? {
+        return Ok(None);
+    }
+    let linked = sqlx::query_as(
         "INSERT INTO github_integrations (user_id, installation_id, github_user_id)
          SELECT user_id, $2, github_user_id FROM github_identities WHERE user_id = $1
          ON CONFLICT (user_id, installation_id)
@@ -204,6 +237,8 @@ pub async fn link_integration(
     )
     .bind(user_id)
     .bind(installation_id)
-    .fetch_optional(pool)
-    .await
+    .fetch_optional(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(linked)
 }

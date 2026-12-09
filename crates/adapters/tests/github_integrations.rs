@@ -31,6 +31,13 @@ async fn link(pool: &PgPool, installation_id: Uuid, github_user_id: i64) -> User
     }
 }
 
+async fn session(pool: &PgPool, user: Uuid) -> Uuid {
+    unfolding_adapters::sessions::issue(pool, user, Default::default())
+        .await
+        .unwrap()
+        .session_id
+}
+
 #[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
 async fn scoped_external_ids_and_user_links_are_unique(pool: PgPool) {
     let mut record = installation();
@@ -72,9 +79,16 @@ async fn shared_organization_links_require_independent_verification(pool: PgPool
         None
     );
     assert!(
-        verify_integration(&pool, a.user_id, a_id, live(), &[])
-            .await
-            .unwrap()
+        verify_integration(
+            &pool,
+            session(&pool, a.user_id).await,
+            a.user_id,
+            a_id,
+            live(),
+            &[]
+        )
+        .await
+        .unwrap()
     );
     assert_eq!(
         verified_installation(&pool, a.user_id, a_id).await.unwrap(),
@@ -90,14 +104,28 @@ async fn shared_organization_links_require_independent_verification(pool: PgPool
         None
     );
     assert!(
-        !verify_integration(&pool, a.user_id, b_id, live(), &[])
-            .await
-            .unwrap()
+        !verify_integration(
+            &pool,
+            session(&pool, a.user_id).await,
+            a.user_id,
+            b_id,
+            live(),
+            &[]
+        )
+        .await
+        .unwrap()
     );
     assert!(
-        verify_integration(&pool, b.user_id, b_id, live(), &[])
-            .await
-            .unwrap()
+        verify_integration(
+            &pool,
+            session(&pool, b.user_id).await,
+            b.user_id,
+            b_id,
+            live(),
+            &[]
+        )
+        .await
+        .unwrap()
     );
     assert_eq!(
         verified_installation(&pool, b.user_id, b_id).await.unwrap(),
@@ -157,9 +185,16 @@ async fn expired_authorization_never_persists_activation(pool: PgPool) {
     let a_id = record_integration(&pool, &a).await.unwrap();
     let past = SystemTime::now() - Duration::from_secs(1);
     assert!(
-        !verify_integration(&pool, a.user_id, a_id, past, &[])
-            .await
-            .unwrap()
+        !verify_integration(
+            &pool,
+            session(&pool, a.user_id).await,
+            a.user_id,
+            a_id,
+            past,
+            &[]
+        )
+        .await
+        .unwrap()
     );
     assert_eq!(
         verified_installation(&pool, a.user_id, a_id).await.unwrap(),
@@ -167,9 +202,16 @@ async fn expired_authorization_never_persists_activation(pool: PgPool) {
     );
     // Still pending, so a live authorization can activate it afterwards.
     assert!(
-        verify_integration(&pool, a.user_id, a_id, live(), &[])
-            .await
-            .unwrap()
+        verify_integration(
+            &pool,
+            session(&pool, a.user_id).await,
+            a.user_id,
+            a_id,
+            live(),
+            &[]
+        )
+        .await
+        .unwrap()
     );
     assert_eq!(
         verified_installation(&pool, a.user_id, a_id).await.unwrap(),
@@ -188,17 +230,31 @@ async fn denied_installation_never_activates_integration(pool: PgPool) {
         .await
         .unwrap();
     assert!(
-        !verify_integration(&pool, a.user_id, a_id, live(), &[])
-            .await
-            .unwrap()
+        !verify_integration(
+            &pool,
+            session(&pool, a.user_id).await,
+            a.user_id,
+            a_id,
+            live(),
+            &[]
+        )
+        .await
+        .unwrap()
     );
     sqlx::query("DELETE FROM github_installation_denials")
         .execute(&pool)
         .await
         .unwrap();
     assert!(
-        verify_integration(&pool, a.user_id, a_id, live(), &[])
-            .await
-            .unwrap()
+        verify_integration(
+            &pool,
+            session(&pool, a.user_id).await,
+            a.user_id,
+            a_id,
+            live(),
+            &[]
+        )
+        .await
+        .unwrap()
     );
 }

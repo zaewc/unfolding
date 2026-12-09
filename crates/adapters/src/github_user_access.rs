@@ -109,9 +109,12 @@ impl Verifier {
 
     /// Service identity and external IDs come from the store, never a request body.
     /// Consumes the short-lived token; no credentials, repository names or payloads persist.
+    /// `session_id` is the session that authorized the flow; once it is revoked nothing is
+    /// written and the result is `Forbidden` (#386).
     pub async fn verify(
         &self,
         pool: &PgPool,
+        session_id: Uuid,
         link: (Uuid, Uuid),
         auth: Authorization,
     ) -> Result<VerifiedAccess, Error> {
@@ -186,6 +189,7 @@ impl Verifier {
         }
         if !super::github_integrations::verify_integration(
             pool,
+            session_id,
             user_id,
             integration_id,
             auth.expires_at,

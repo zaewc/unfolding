@@ -63,10 +63,13 @@ fn snapshot(project_id: Uuid, generation: i64, sha: char) -> NewSnapshot {
 }
 
 async fn count(pool: &PgPool, table: &str) -> i64 {
-    sqlx::query_scalar(&format!("SELECT count(*) FROM {table}"))
-        .fetch_one(pool)
-        .await
-        .unwrap()
+    let sql = match table {
+        "analysis_snapshots" => "SELECT count(*) FROM analysis_snapshots",
+        "analysis_snapshot_results" => "SELECT count(*) FROM analysis_snapshot_results",
+        "analysis_publications" => "SELECT count(*) FROM analysis_publications",
+        other => panic!("unexpected table {other}"),
+    };
+    sqlx::query_scalar(sql).fetch_one(pool).await.unwrap()
 }
 
 #[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
@@ -212,7 +215,7 @@ async fn snapshots_of(pool: &PgPool, id: Uuid) -> i64 {
         .unwrap()
 }
 
-async fn backdate(pool: &PgPool, sql: &str) {
+async fn backdate(pool: &PgPool, sql: &'static str) {
     sqlx::query(sql).execute(pool).await.unwrap();
 }
 

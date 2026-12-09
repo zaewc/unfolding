@@ -64,7 +64,7 @@ pub(super) fn collect(root: Node, src: Source, language: Language) -> RouteFacts
     match language {
         Language::TypeScript | Language::JavaScript => js_module_facts(root, src, &mut facts),
         Language::Python => py_module_facts(root, src, &mut facts),
-        Language::Rust => {}
+        _ => {}
     }
     facts
 }

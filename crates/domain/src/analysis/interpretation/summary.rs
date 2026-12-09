@@ -69,6 +69,7 @@ impl SourceFile {
 /// 캐시를 재사용할 수 있는 권한 경계.
 #[derive(Debug, Clone, Copy)]
 pub struct Scope<'a> {
+    /// `projects.id`. Postgres 캐시는 이 Project에 묶여 Project와 함께 지워진다(#379).
     pub project: &'a str,
     /// 접근 권한이 바뀌면 올라가서 이전 캐시를 끊는다.
     pub access_generation: u64,

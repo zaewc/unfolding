@@ -226,35 +226,39 @@ async fn blocked_snapshots_are_purged_after_the_retention_only(pool: PgPool) {
     let (s_owner, suspended) = published(&pool).await;
     let (d_owner, disconnected) = published(&pool).await;
     let (x_owner, deleting) = published(&pool).await;
+    let (y_owner, deleted) = published(&pool).await;
     let (r_owner, reactivated) = published(&pool).await;
+    let (q_owner, reblocked) = published(&pool).await;
     let (_, active) = published(&pool).await;
     move_to(&pool, s_owner, suspended, 1, Suspended).await;
     move_to(&pool, d_owner, disconnected, 1, Disconnected).await;
     move_to(&pool, x_owner, deleting, 1, Deleting).await;
+    move_to(&pool, y_owner, deleted, 1, Deleting).await;
+    move_to(&pool, y_owner, deleted, 2, Deleted).await;
     move_to(&pool, r_owner, reactivated, 1, Suspended).await;
+    move_to(&pool, q_owner, reblocked, 1, Suspended).await;
 
-    // 처음 보면 차단 시작 시각만 기록하고 아직 지우지 않는다.
+    // 차단 직후에는 지우지 않는다.
     assert_eq!(purge_blocked(&pool, week).await.unwrap(), 0);
     backdate(
         &pool,
-        "UPDATE analysis_publications SET blocked_since = now() - interval '8 days'",
-    )
-    .await;
-    backdate(
-        &pool,
-        "UPDATE projects SET updated_at = now() - interval '30 days'",
+        "UPDATE analysis_publications SET blocked_since = now() - interval '8 days'
+         WHERE blocked_since IS NOT NULL",
     )
     .await;
     // 차단 상태끼리의 전이(정지 -> 연결 해제)는 기한을 다시 시작하지 않는다.
     move_to(&pool, s_owner, suspended, 2, Disconnected).await;
-    // 다시 활성이 되면 기록이 지워지고 지우지 않는다.
+    // 다시 활성이 되면 기록이 지워진다.
     move_to(&pool, r_owner, reactivated, 2, Active).await;
+    // 정리 주기 사이에 재활성화 뒤 다시 차단되면 새 기한이 시작된다.
+    move_to(&pool, q_owner, reblocked, 2, Active).await;
+    move_to(&pool, q_owner, reblocked, 3, Suspended).await;
 
-    assert_eq!(purge_blocked(&pool, week).await.unwrap(), 3);
-    for id in [suspended, disconnected, deleting] {
+    assert_eq!(purge_blocked(&pool, week).await.unwrap(), 4);
+    for id in [suspended, disconnected, deleting, deleted] {
         assert_eq!(snapshots_of(&pool, id).await, 0);
     }
-    for id in [reactivated, active] {
+    for id in [reactivated, reblocked, active] {
         assert_eq!(snapshots_of(&pool, id).await, 1);
     }
     let cleared: bool = sqlx::query_scalar(

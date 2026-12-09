@@ -11,6 +11,7 @@ import posixpath
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 GOLDEN = Path(__file__).resolve().parent.parent / "tests" / "fixtures" / "golden"
@@ -162,6 +163,19 @@ def load(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def grade(name: str, golden: dict, results: Path, source: Path | None, thresholds: dict) -> tuple[list[str], str | None]:
+    """Score one result file. A local case without a result is skipped (note); a public one fails."""
+    path = results / f"{name}.json"
+    if golden.get("local") and not path.exists():
+        return [], "skipped (no result for local case)"
+    try:
+        report = score(golden, load(path), source)
+        print(name, json.dumps(report, sort_keys=True))
+        return failures(report, thresholds), None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
+        return [f"invalid result: {exc}"], None
+
+
 def self_test(goldens: dict[str, dict], thresholds: dict) -> None:
     assert sum("local" not in g for g in goldens.values()) >= 3
     for name, golden in goldens.items():
@@ -218,6 +232,11 @@ def self_test(goldens: dict[str, dict], thresholds: dict) -> None:
         report = score(golden, bad)
         assert report["forbidden_technologies"] == report["forbidden_evidence"] == 1, (name, report)
         assert report["feature_recall"] == report["technology_recall"] == 0.0, (name, report)
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, golden in goldens.items():
+            errors, note = grade(name, golden, Path(tmp), None, thresholds)
+            # Local cases without a result are skipped; public ones must still fail.
+            assert bool(golden.get("local")) == (not errors and bool(note)), (name, errors, note)
     print(f"self-test passed: {len(goldens)} golden cases")
 
 
@@ -246,12 +265,10 @@ def main() -> int:
             error = None if local else checkout_error(golden["commit"], source)
             errors = [error] if error else [m for r in golden_refs(golden) if (m := missing(r, source))]
         if not errors and args.results:
-            try:
-                report = score(golden, load(args.results / f"{name}.json"), source)
-                print(name, json.dumps(report, sort_keys=True))
-                errors = failures(report, thresholds)
-            except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
-                errors = [f"invalid result: {exc}"]
+            errors, note = grade(name, golden, args.results, source, thresholds)
+            if note:
+                print(f"{name}: {note}")
+                continue
         failed |= bool(errors)
         print(f"{name}: {'FAIL ' + '; '.join(errors) if errors else 'ok'}")
     return int(failed)

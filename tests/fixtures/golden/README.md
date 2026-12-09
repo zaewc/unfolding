@@ -75,7 +75,8 @@ python3 scripts/eval_golden.py --results <dir> --source <dir>  # 분석 결과 �
 근거 부족 기능·기술은 게시하지 않으므로 결과에서 빼고, 레이어·패턴은 채점 대상이 아니라 개수만 출력한다.
 #43은 `missing_references`만 본다. 호출 전에 checkout이 고정 commit이고 변경이 없는지 확인하고, 커밋된 파일(`git ls-files`)만 읽는다.
 #42 요약은 넘기지 않으므로 입력 한도(100,000바이트)를 넘는 파일은 모델이 보지 못한다.
-공개 저장소 3종만 보내고 합성 사례는 고정 응답 테스트에서만 쓰므로, 채점기는 합성 사례를 결과 없음으로 실패 처리한다.
+공개 저장소 3종만 보내고 합성 사례는 고정 응답 테스트에서만 쓴다. 채점기는 결과 파일이 없는 로컬(`local`) 사례를 건너뛰고 `skipped`로만 보고하며,
+결과 파일이 있으면 채점한다. 공개 저장소 결과가 없으면 계속 실패다.
 누적 비용이 2,000크레딧에 닿으면 다음 저장소를 호출하지 않는다.
 
 **[확인]** 2026-12-08 `flash-next` 측정: 저장소 3종 모두 `missing_references` 0, 누적 315.3크레딧.
@@ -93,7 +94,7 @@ python3 scripts/eval_golden.py --results <dir> --source <dir>  # 분석 결과 �
 **[추론]** golang-gin-realworld는 `users/` 기능이 하나도 없고 기능 15개 중 6개가 CI 설정이다. 인증 근거로 `AGENTS.md`를,
 API 테스트 근거로 `BACKEND_INSTRUCTIONS.md`를 인용했다. 기술은 GitHub Actions 하나만 냈고 근거 줄(`ci.yml:1`)이 기대(`ci.yml:24`)와 겹치지 않는다.
 입력 한도로 Go 소스가 빠진 영향으로 보이나 빠진 파일 수로 확인하지 않았다.
-측정 테스트는 합성 사례를 만들지 않으므로 채점기는 `synthetic-injection` 결과 없음으로 항상 실패를 보고한다.
+측정 테스트는 합성 사례를 만들지 않으므로 채점기는 `synthetic-injection`을 `skipped`로 보고한다.
 
 ```sh
 # UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED=true, UNFOLDING_JEB_EVAL_TOKEN을 환경 변수로 둔다.

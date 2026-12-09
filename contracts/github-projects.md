@@ -1,7 +1,7 @@
 # GitHub 연결 계약
 
 > **[확인]** 2026-12-08 #286 `POST /projects`·#287 범위 `GET /projects/{project_id}`를 포함한 #279의 설치·사용자 Integration, #285의 Project 영속화(설치·저장소 차단 반영)와 #280 설치 webhook 수신·live reconciliation, #281 연결 시 사용자 접근 검증, #282 설치 시작·setup·재인증 callback, #284 선택 가능 저장소 목록, #321 차단 기록의 Project 제한, #286 Project 생성 route, #287의 접근 차단 조회 계약(조회 시 현재 접근 재확인과 403/503 보류 포함), #34 사용자 연결 해제와 자격 증명 저장 정책이다.
-> **[확인]** 2026-12-09 #379 Project 캐시 목록(코드 기준)을 기록했다. **[추론]** 요약 캐시의 Project FK cascade는 CI 확인 전이다. 세부는 #379 절에 있다.
+> **[확인]** 2026-12-09 #379 Project 캐시 목록(코드 기준)과 요약 캐시의 Project FK cascade(CI 통과)를 기록했다. 세부는 #379 절에 있다.
 > 근거: `crates/domain/src/github_integration.rs`, `crates/adapters/src/github_integrations.rs`,
 > `crates/adapters/migrations/20261201154000_create_github_integrations.sql`, `crates/adapters/src/projects.rs`,
 > `crates/adapters/migrations/20261201170000_create_projects.sql`, `crates/adapters/src/github_user_access.rs`, `crates/app/src/github_connect.rs`,
@@ -341,9 +341,9 @@ provider_unavailable/503이고 rate limit만 `Retry-After: 60`을 붙인다. 저
 
 Project 범위가 아닌 공용 개념 설명 `concept_explanations`(#51)와 웹 `knowledge-atlas`의 합성 그래프 캐시는 Project 내용이 없어 대상이 아니다.
 
-**[추론]** 2026-12-09 `crates/adapters/migrations/20261209120000_link_file_summaries_to_projects.sql`은 기존 Project를 가리키지 않는 요약 행(테스트·측정 이름, 이미 지워진 Project)을 버리고
+**[확인]** 2026-12-09 `crates/adapters/migrations/20261209120000_link_file_summaries_to_projects.sql`은 기존 Project를 가리키지 않는 요약 행(테스트·측정 이름, 이미 지워진 Project)을 버리고
 `file_summaries.project`를 `projects(id)` uuid FK로 바꾼다. 요약 범위 `Scope::project`는 `projects.id`여야 하며, 아니면 저장하지 않고 `CacheError`다.
-근거 테스트 `crates/adapters/tests/summary_cache.rs`(Project 행 삭제·계정 삭제 cascade, Project가 아닌 범위 거부)는 로컬에서 실행하지 못해 CI 통과 전까지 검증되지 않았다.
+근거: `crates/adapters/tests/summary_cache.rs`(Project 행 삭제·계정 삭제 cascade, Project가 아닌 범위 거부), [CI run 48229237461](https://github.com/zaewc/unfolding/actions/runs/48229237461) 통과.
 
 **[제안]** #67 삭제 인계: `deleting` Project를 넘겨받은 삭제 흐름은 Project 행을 지워 `file_summaries`·`review_overrides`·`project_members`를 cascade로 지운다.
 행을 `deleted` 상태로 남긴다면 `delete_project`로 요약을 먼저 지운다. `jobs.project_id` FK에는 cascade가 없으므로 job 정리 순서는 #67에서 정한다. 삭제 기한은 #101 결정을 따른다.

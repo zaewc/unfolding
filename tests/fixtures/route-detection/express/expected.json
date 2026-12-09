@@ -3,10 +3,12 @@
   "rule_ids": ["express-method-call"],
   "routes": [
     {"file": "server.js", "line": 6, "method": "GET", "path": "/health"},
-    {"file": "server.js", "line": 10, "method": "POST", "path": "/items"}
+    {"file": "server.js", "line": 10, "method": "POST", "path": "/api/items"}
   ],
   "ignored": [
     {"file": "cache.js", "reason": "no_express_import"}
   ],
-  "unsupported": []
+  "unsupported": [
+    {"file": "admin.js", "line": 7, "method": "GET", "path": "/stats", "reason": "mount_prefix_not_resolved"}
+  ]
 }

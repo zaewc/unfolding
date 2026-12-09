@@ -9,7 +9,13 @@ async fn create() -> &'static str {
 }
 
 pub fn app() -> Router {
+    let api = Router::new().route("/items", post(create));
     Router::new()
         .route("/health", get(health))
-        .route("/items", post(create))
+        .nest("/api", api)
+}
+
+pub fn admin(prefix: &str) -> Router {
+    let stats = Router::new().route("/stats", get(health));
+    Router::new().nest(prefix, stats)
 }

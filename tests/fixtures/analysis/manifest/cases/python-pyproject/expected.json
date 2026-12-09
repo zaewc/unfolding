@@ -1,0 +1,17 @@
+{
+  "case": "python-pyproject",
+  "contract_version": "manifest-v1",
+  "manifests": [
+    {"path": "pyproject.toml", "ecosystem": "python", "lockfile": null}
+  ],
+  "dependencies": [
+    {"ecosystem": "python", "manifest_path": "pyproject.toml", "name": "fastapi", "declared": "==0.115.0", "resolved": "0.115.0", "scope": "runtime", "source": "registry"},
+    {"ecosystem": "python", "manifest_path": "pyproject.toml", "name": "internal-lib", "declared": "@v1.4.0", "resolved": null, "scope": "runtime", "source": "git"},
+    {"ecosystem": "python", "manifest_path": "pyproject.toml", "name": "pydantic", "declared": ">=2.7", "resolved": null, "scope": "runtime", "source": "registry"},
+    {"ecosystem": "python", "manifest_path": "pyproject.toml", "name": "requests", "declared": ">=2.31,<3", "resolved": null, "scope": "runtime", "source": "registry"},
+    {"ecosystem": "python", "manifest_path": "pyproject.toml", "name": "psycopg", "declared": ">=3.1", "resolved": null, "scope": "runtime", "source": "registry"},
+    {"ecosystem": "python", "manifest_path": "pyproject.toml", "name": "ruff", "declared": null, "resolved": null, "scope": "dev", "source": "registry"},
+    {"ecosystem": "python", "manifest_path": "pyproject.toml", "name": "pytest", "declared": "==8.3.3", "resolved": "8.3.3", "scope": "dev", "source": "registry"}
+  ],
+  "unsupported": []
+}

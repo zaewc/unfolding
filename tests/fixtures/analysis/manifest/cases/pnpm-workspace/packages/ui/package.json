@@ -1,0 +1,6 @@
+{
+  "name": "ui",
+  "peerDependencies": {
+    "react": "^19"
+  }
+}

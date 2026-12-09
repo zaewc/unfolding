@@ -1,0 +1,7 @@
+{
+  "name": "sample-root",
+  "private": true,
+  "devDependencies": {
+    "husky": "9.1.7"
+  }
+}

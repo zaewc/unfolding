@@ -22,6 +22,7 @@ export function OverviewState({ state, retry }: { state: State; retry?: () => vo
           <h2 id="overview-status">{copy.title}</h2>
           <p>{copy.body}</p>
           {state === "empty" && <p>다음 단계: 홈에서 저장소 연결과 분석 기능의 준비 상태를 확인해 주세요.</p>}
+          {state === "revoked" && <Link className="button primary" href="/connect/github">GitHub 연결 다시 확인</Link>}
           {state === "error" && (
             <button className="button" disabled={pending} onClick={() => {
               startTransition(() => {

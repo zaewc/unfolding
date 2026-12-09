@@ -46,4 +46,5 @@
 - 이 테스트와 사실 수집 코드는 PR #354에서 작성됐지만, #354가 이미 `main`에 합쳐진 #353 브랜치로 머지되어 `main`에 들어가지 않았다. #373은 domain 규칙만 다시 넣었고, 이 변경이 adapters 쪽을 옮긴다.
 - 병렬·가로채기 세그먼트의 `(.)`·`(..)`·`(..)(..)`·`(...)`·`@slot` 사례는 `routes.rs`의 `next_parallel_and_intercepting_segments_are_not_routes`가 다룬다.
 - 사례는 최소 형태다. 미들웨어 체인, 다중 파일 마운트(`app.use(prefix, router)`, `include_router`, `Router::nest`)의 prefix 결합은 후속이다.
-- 후속: Express 생성자를 별칭·이름으로 가져오는 경우(`import createApp from "express"`, `import { Router } from "express"`)는 import 바인딩 해석이 필요해 아직 `receiver_not_express_instance`로 남는다. 하위 디렉터리 앱(`packages/app/src/app/api/route.ts`)의 앱 루트 판별도 후속이다.
+- import 이름 해석(#407): adapters가 TS/JS 생성자 표기의 첫 구간을 최상위 import의 원본으로 바꿔 적는다. 기본·네임스페이스 import(`import createApp from "express"`, `import * as ex from "express"`)는 모듈 이름(`express`), 이름 import(`import { Router as R } from "express"`)는 `express.Router`가 된다. 다른 모듈의 같은 이름(`import { Router } from "other"`)은 `other.Router`라서 `receiver_not_express_instance`로 남는다 (`express_constructors_resolve_through_import_aliases`). `require`로 받은 별칭(`const createApp = require("express")`)은 해석하지 않는다.
+- 후속: 하위 디렉터리 앱(`packages/app/src/app/api/route.ts`)의 앱 루트 판별도 후속이다.

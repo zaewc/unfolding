@@ -1,7 +1,7 @@
 # Manifest·Lockfile 합성 fixture
 
 > **[제안]** #36 의존성 파서의 입출력 계약과 사례. 실제 저장소가 아니라 직접 작성한 합성 파일이다.
-> npm(`yarn.lock` v1의 version 포함)·Go·Python(`requirements*.txt`·`pyproject.toml`·`Pipfile`)·Cargo(`Cargo.toml`·`Cargo.lock`) 파서는 `crates/domain/src/analysis/extraction/manifest.rs`에 있다. 이 fixture는 구현이 맞춰야 할 기대값이다.
+> npm(`pnpm-lock.yaml` 6·9와 `yarn.lock` v1의 version 포함)·Go·Python(`requirements*.txt`·`pyproject.toml`·`Pipfile`)·Cargo(`Cargo.toml`·`Cargo.lock`) 파서는 `crates/domain/src/analysis/extraction/manifest.rs`에 있다. 이 fixture는 구현이 맞춰야 할 기대값이다.
 > 입력 파일은 #35 inventory를 통과한 `include` 항목이라고 가정한다.
 
 ## 사례
@@ -13,6 +13,7 @@
 | `npm-lock-v3` | npm | runtime·dev·peer 구분, lock으로 resolved 채우기, peer는 lock에 없으면 `null` |
 | `npm-workspace` | npm | workspace 멤버 여러 개, `*` 내부 참조는 `workspace`, lock 없음 |
 | `yarn-lock-v1` | npm | `package-lock.json` 없이 `yarn.lock` v1의 `name@range` 키로 resolved 채우기, 스코프 패키지, lock에 없으면 `null` |
+| `pnpm-workspace` | npm | `pnpm-lock.yaml` v9의 `importers`로 멤버별 resolved 채우기, 피어 접미사 `(…)` 제거, `link:` 워크스페이스, 빈 importer, 여러 YAML 문서 |
 | `cargo-workspace` | Cargo | `=` 정확 고정, path 의존성, dev 의존성, 범위 선언을 `Cargo.lock`의 레지스트리 버전으로 채우기 |
 | `python-requirements` | Python | `==`만 resolved, 범위·무제약·git 의존성, `-r` 참조 미추적 |
 | `python-pyproject` | Python | PEP 621 `dependencies`·`optional-dependencies`, PEP 735 그룹을 `dev`로, `include-group` 건너뛰기, 괄호·marker·extra·git URL |
@@ -31,6 +32,9 @@
     `lockfile_not_supported` `parser_not_implemented`. manifest 없는 lockfile은 `unrecognized_entry`다.
 - npm `workspace` 판정: 선언이 `workspace:`로 시작하거나, 이름이 입력에 있는 다른 `package.json`의 `name`과 같으면 `workspace`다.
 - npm lockfile: 같은 디렉터리의 `package-lock.json`, 없으면 `workspaces`를 선언한 상위 디렉터리의 lockfile만 쓴다.
+- npm `pnpm-lock.yaml`: lockfile 우선순위는 `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock` 순이다. 같은 디렉터리나 상위 디렉터리의 `pnpm-lock.yaml` 중 `importers`에 이 manifest 디렉터리의 상대 경로(같은 디렉터리면 `.`)가 있는 가장 가까운 것만 쓴다. pnpm workspace는 `pnpm-workspace.yaml`로 선언하므로 `workspaces` 필드를 보지 않는다.
+  - lockfileVersion `6.x`·`9.x`만 읽고, 그 밖의 버전은 `lockfile_not_supported`다. YAML 전체가 아니라 pnpm이 쓰는 블록 형태(importer 2칸, 섹션 4칸, 이름 6칸, `version:` 8칸)만 줄 단위로 읽는다. v6 단일 프로젝트의 최상위 `dependencies` 등은 importer `.`로 본다 **[추론]**.
+  - `dependencies`·`devDependencies`·`optionalDependencies`만 읽는다. `version`의 피어 접미사 `(…)`는 떼고, `link:`는 resolved에 쓰지 않는다. `peerDependencies`는 importer에 없어 `null`이다.
 - Python `requirements*.txt`: 줄 끝 `\`로 이어진 줄을 합친 뒤 해석한다. `name @ url`(공백 선택)은 git·file URL만 받는다. `--hash`는 무시하고 다른 줄 단위 옵션과 `-e` editable 설치는 `unrecognized_entry`로 남긴다. 이 규칙은 이 파서의 동작이며 pip 동작과 다를 수 있다 **[추론]**.
 - Python `pyproject.toml`: 섹션 안에서는 이름순이다. lockfile(`poetry.lock`·`uv.lock`)은 읽지 않아 `resolved`는 정확한 고정에서만 채우고, 두 lockfile은 `lockfile_not_supported`로 남긴다.
   - PEP 621 `[project]`의 `dependencies`·`optional-dependencies.<extra>`는 `runtime`이다(npm `optionalDependencies`와 같은 규칙). 문자열은 `requirements*.txt`와 같은 해석을 쓰고 `==`만 resolved다.
@@ -61,8 +65,8 @@
 - **[확인]** `npm-lock-v3`·`npm-workspace`·`go-module`·`python-requirements`는
   `crates/domain/src/analysis/extraction/manifest.rs`의 `fixture_cases_match_expected`가 소비한다 (2026-11-30).
 - **[미결정]** `cargo-workspace`와 Cargo 단위 테스트는 같은 테스트가 소비하지만, 이 환경에서는 빌드 스크립트 실행이 막혀 로컬 실행을 못 했으므로 CI 통과 전까지 확인되지 않았다.
-- **[미결정]** `python-pyproject`·`python-pipfile`과 단위 테스트도 로컬 실행을 못 했으므로 CI 통과 전까지 확인되지 않았다.
-- pnpm·Poetry·uv lockfile과 v1이 아닌 `yarn.lock`은 `lockfile_not_supported`로 남긴다.
+- **[미결정]** `python-pyproject`·`python-pipfile`·`pnpm-workspace`와 단위 테스트도 로컬 실행을 못 했으므로 CI 통과 전까지 확인되지 않았다.
+- lockfileVersion 6·9가 아닌 pnpm lockfile, Poetry·uv lockfile과 v1이 아닌 `yarn.lock`은 `lockfile_not_supported`로 남긴다.
 - pnpm 등 실제 도구가 만드는 형식의 세부는 구현 PR에서 공식 문서를 확인해 맞춘다.
 
 ## Cargo 근거
@@ -96,3 +100,9 @@
 - **[확인]** 2026-12-09 pipenv 문서 <https://pipenv.pypa.io/en/latest/pipfile.html>, <https://pipenv.pypa.io/en/latest/specifiers.html>: `[[source]]`·`[packages]`·`[dev-packages]`·`[requires]`·`[scripts]`·`[pipenv]`와 사용자 정의 분류(`[docs]` 등), 값 형식(`"*"`, PEP 440 지정자, 표 키 `version`·`extras`·`markers`·`index`·`git`+`ref`·`editable`·`path`·`file`), `Pipfile.lock`은 JSON이고 `_meta`·`default`·`develop`·사용자 정의 분류(같은 이름), 항목의 `"version": "==x"`.
 - **[확인]** 같은 문서의 `package_name_case` 설정 설명에 따라 lock 키 대소문자는 보장되지 않는다. 그래서 PEP 503 정규화로 비교한다.
 - **[미결정]** 문서에 없는 것: git 의존성의 lock 항목 형식, `Pipfile.lock`이 `Pipfile`과 같은 디렉터리라는 명시 문장. 파서는 같은 디렉터리 lock만 쓰고 git·path의 resolved는 채우지 않는다 **[추론]**.
+
+## pnpm-lock.yaml 근거
+
+- **[확인]** 이 저장소 루트의 pnpm이 만든 `pnpm-lock.yaml`(lockfileVersion `'9.0'`)에서 확인했다 (2026-12-09): `---`로 이어진 두 YAML 문서(첫 문서는 pnpm 자체의 `packageManagerDependencies`), `importers:` 아래 두 칸 들여쓴 멤버 경로(`.`, `apps/web`), 네 칸 `dependencies`·`devDependencies`, 여섯 칸 이름(스코프 패키지는 작은따옴표), 여덟 칸 `specifier`·`version`, 피어 접미사가 붙은 `version: 16.4.6(...)`, 값이 비면 `configDependencies: {}`처럼 한 줄.
+- **[미결정]** pnpm은 lockfile 형식을 공식 문서로 정의하지 않는다(확인하지 못함). v6 단일 프로젝트 형식, 빈 importer의 `path: {}` 표기, `link:` 값은 위 파일에 없어 pnpm 동작에 대한 추론이다 **[추론]**.
+- 새 YAML 의존성을 추가하지 않고 줄 단위로 읽는다. 블록 형태가 다르면 해당 버전을 채우지 못할 뿐 잘못된 버전을 만들지는 않는다 **[추론]**.

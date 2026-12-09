@@ -1,0 +1,12 @@
+{
+  "name": "web",
+  "dependencies": {
+    "next": "^16.4.0",
+    "react": "19.3.1",
+    "ui": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^26.0.0",
+    "typescript": "7.0.2"
+  }
+}

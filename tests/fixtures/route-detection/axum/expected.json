@@ -2,11 +2,13 @@
   "framework": "axum",
   "rule_ids": ["axum-route-call"],
   "routes": [
-    {"file": "src/main.rs", "line": 13, "method": "GET", "path": "/health"},
-    {"file": "src/main.rs", "line": 14, "method": "POST", "path": "/items"}
+    {"file": "src/main.rs", "line": 12, "method": "POST", "path": "/api/items"},
+    {"file": "src/main.rs", "line": 14, "method": "GET", "path": "/health"}
   ],
   "ignored": [
     {"file": "src/lookup.rs", "reason": "no_axum_import"}
   ],
-  "unsupported": []
+  "unsupported": [
+    {"file": "src/main.rs", "line": 19, "method": "", "path": "/stats", "reason": "mount_prefix_not_resolved"}
+  ]
 }

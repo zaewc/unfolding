@@ -1,4 +1,4 @@
-//! #38 프레임워크별 진입점·Route 탐지 (route-rules-v2).
+//! #38 프레임워크별 진입점·Route 탐지 (route-rules-v3).
 //!
 //! 순수 함수만 둔다. 규칙은 데이터(`route_rules.json`)라서 규칙을 추가할 때 코드를 바꾸지 않는다.
 //! 입력은 #37 추출 결과(import·심볼)와 adapters가 모은 호출·바인딩 사실이다.
@@ -39,9 +39,33 @@ pub struct Rule {
     pub languages: Vec<Language>,
     pub version_range: String,
     pub sources: Vec<String>,
+    /// 라우터를 다른 라우터 아래 붙이는 호출. 같은 파일 안에서만 따라간다.
+    #[serde(default)]
+    pub mount: Option<MountRule>,
     #[serde(flatten)]
     pub detect: Detect,
 }
+
+/// `parent.<method>(prefix, child)` 또는 `parent.<method>(child, <prefix_kwarg>=prefix)`.
+/// 붙는 라우터는 마지막 위치 인자의 변수다. 인자가 하나뿐이면 prefix 없이 붙인다.
+#[derive(Debug, Clone, Deserialize)]
+pub struct MountRule {
+    pub method: String,
+    #[serde(default)]
+    pub prefix_kwarg: Option<String>,
+    /// 라우터 생성자의 자기 prefix 키워드 인자 (`APIRouter(prefix=...)`).
+    #[serde(default)]
+    pub receiver_kwarg: Option<String>,
+    /// prefix와 경로를 그대로 잇는다 (FastAPI: `/items` + `/` → `/items/`). 아니면 경로 `/`는
+    /// prefix 자체가 된다 (Express·Axum).
+    #[serde(default)]
+    pub literal_join: bool,
+    /// prefix가 문자열 상수가 아니거나 붙인 쪽을 확정할 수 없을 때 `unsupported` 사유.
+    pub reason: String,
+}
+
+/// 마운트를 따라가는 최대 깊이. 순환 마운트도 여기서 멈춘다.
+const MAX_MOUNT_DEPTH: usize = 8;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -80,8 +104,6 @@ pub struct CallRule {
     pub min_args: u32,
     pub min_args_reason: String,
     pub requires: Vec<Requirement>,
-    #[serde(default)]
-    pub unsupported_when: Vec<UnsupportedWhen>,
 }
 
 /// 순서대로 확인하고, 처음 실패한 조건의 사유를 쓴다.
@@ -105,13 +127,6 @@ fn default_unresolved() -> String {
     "receiver_binding_unresolved".to_owned()
 }
 
-#[derive(Debug, Clone, Deserialize)]
-pub struct UnsupportedWhen {
-    /// 수신 변수를 만든 호출에 이 키워드 인자가 있으면 경로를 확정할 수 없다.
-    pub receiver_kwarg: String,
-    pub reason: String,
-}
-
 /// adapters가 구문 트리에서 모은 호출 한 건.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallFact {
@@ -131,6 +146,12 @@ pub struct CallFact {
     /// 메서드 라우터 체인 맨 안쪽 호출 대상 표기 (`get`, `routing::get`, `axum::routing::get`).
     pub handler_path: Option<String>,
     pub decorator: bool,
+    /// 마지막 위치 인자가 식별자면 그 이름 (`app.use("/api", router)` → `router`).
+    pub last_ident: Option<String>,
+    /// 키워드 인자 이름과 문자열 상수 값 (`prefix="/v1"`). 상수가 아니면 값은 `None`.
+    pub kwargs: Vec<(String, Option<String>)>,
+    /// 수신 객체가 호출 체인이고 그 체인이 `let name = ...`의 값이면 `name`.
+    pub owner: Option<String>,
 }
 
 /// `name = Constructor(...)` 바인딩, 또는 생성자를 알 수 없는 함수 매개변수.
@@ -139,7 +160,8 @@ pub struct Binding {
     pub name: String,
     /// 호출 대상 표기 (`express`, `express.Router`, `FastAPI`, `Router::new`). 매개변수는 빈 문자열.
     pub constructor: String,
-    pub kwargs: Vec<String>,
+    /// 생성자 호출의 키워드 인자 이름과 문자열 상수 값.
+    pub kwargs: Vec<(String, Option<String>)>,
     /// 이 이름이 보이는 스코프(바이트 범위).
     pub scope_start: usize,
     pub scope_end: usize,
@@ -413,6 +435,109 @@ fn receiver_constructor<'a>(facts: &'a RouteFacts, call: &'a CallFact) -> Option
     }
 }
 
+/// 호출이 등록되는 라우터 바인딩. 수신 변수, 없으면 체인을 값으로 받은 `let` 변수.
+/// 변수는 있지만 바인딩을 확정할 수 없으면 `Err`.
+fn router_binding<'a>(facts: &'a RouteFacts, call: &CallFact) -> Result<Option<&'a Binding>, ()> {
+    match call.receiver.as_deref().or(call.owner.as_deref()) {
+        Some(name) => match bound(facts, name, call.offset) {
+            Bound::Known(b) => Ok(Some(b)),
+            Bound::Unknown => Err(()),
+        },
+        None => Ok(None),
+    }
+}
+
+/// prefix와 경로를 잇는다. `literal`이 아니면 경로 `/`는 prefix 자체가 된다.
+fn join_path(prefix: &str, path: &str, literal: bool) -> String {
+    if literal {
+        return format!("{prefix}{path}");
+    }
+    let prefix = prefix.trim_end_matches('/');
+    match path {
+        _ if prefix.is_empty() => path.to_owned(),
+        "" | "/" => prefix.to_owned(),
+        _ => format!("{prefix}{path}"),
+    }
+}
+
+/// 라우터 `target`에 붙는 전체 prefix 후보. 같은 파일의 마운트 호출만 따라간다.
+/// 이 파일에서 붙이는 곳이 없으면 자기 prefix만 쓴다. `None`이면 prefix를 확정할 수 없다.
+fn mount_prefixes(
+    mount: &MountRule,
+    facts: &RouteFacts,
+    target: Option<&Binding>,
+    depth: usize,
+) -> Option<Vec<String>> {
+    let Some(target) = target else {
+        return Some(vec![String::new()]);
+    };
+    if depth > MAX_MOUNT_DEPTH {
+        return None;
+    }
+    let own = match mount
+        .receiver_kwarg
+        .as_ref()
+        .and_then(|k| target.kwargs.iter().find(|(name, _)| name == k))
+    {
+        Some((_, value)) => value.clone()?,
+        None => String::new(),
+    };
+    let mut out = Vec::new();
+    let mut mounted = false;
+    for call in facts
+        .calls
+        .iter()
+        .filter(|c| !c.decorator && c.method == mount.method)
+    {
+        let Some(child) = &call.last_ident else {
+            continue;
+        };
+        if !matches!(bound(facts, child, call.offset), Bound::Known(b) if std::ptr::eq(b, target)) {
+            continue;
+        }
+        mounted = true;
+        let prefix = match &mount.prefix_kwarg {
+            Some(k) => match call.kwargs.iter().find(|(name, _)| name == k) {
+                Some((_, value)) => value.clone()?,
+                None => String::new(),
+            },
+            None if call.args >= 2 => call.first_string.clone()?,
+            None => String::new(),
+        };
+        let parent = router_binding(facts, call).ok()?;
+        for p in mount_prefixes(mount, facts, parent, depth + 1)? {
+            let literal = mount.literal_join;
+            out.push(join_path(&join_path(&p, &prefix, literal), &own, literal));
+        }
+    }
+    if !mounted {
+        out.push(own);
+    }
+    Some(out)
+}
+
+/// 마운트 prefix를 붙인 경로들. `Err`는 `unsupported` 사유다.
+fn mounted_paths<'r>(
+    rule: &'r Rule,
+    facts: &RouteFacts,
+    call: &CallFact,
+    path: &str,
+) -> Result<Vec<String>, &'r str> {
+    let Some(mount) = &rule.mount else {
+        return Ok(vec![path.to_owned()]);
+    };
+    let unresolved = mount.reason.as_str();
+    let target = router_binding(facts, call).map_err(|()| unresolved)?;
+    let prefixes = mount_prefixes(mount, facts, target, 0).ok_or(unresolved)?;
+    let mut paths: Vec<String> = prefixes
+        .iter()
+        .map(|p| join_path(p, path, mount.literal_join))
+        .collect();
+    paths.sort();
+    paths.dedup();
+    Ok(paths)
+}
+
 /// `Router::<S>::new` → `Router::new`.
 fn strip_generics(s: &str) -> String {
     let mut out = String::new();
@@ -586,14 +711,23 @@ fn apply(rule: &Rule, file: &FileExtraction, facts: &RouteFacts, out: &mut Out) 
                     out.unresolved(rule, file, call, "", path, routing_reason);
                     continue;
                 }
+                let paths = match mounted_paths(rule, facts, call, path) {
+                    Ok(paths) => paths,
+                    Err(reason) => {
+                        out.unresolved(rule, file, call, "", path, reason);
+                        continue;
+                    }
+                };
                 for m in methods {
-                    out.routes.push(Route {
-                        file: file.path.clone(),
-                        line: call.line,
-                        method: m.to_uppercase(),
-                        path: path.clone(),
-                        rule_id: rule.id.clone(),
-                    });
+                    for p in &paths {
+                        out.routes.push(Route {
+                            file: file.path.clone(),
+                            line: call.line,
+                            method: m.to_uppercase(),
+                            path: p.clone(),
+                            rule_id: rule.id.clone(),
+                        });
+                    }
                 }
             }
         }
@@ -631,29 +765,15 @@ fn apply_calls(
             out.ignore(rule, file, &call_rule.min_args_reason);
             continue;
         }
-        let kwargs = receiver_constructor(facts, call)
-            .map(|b| b.kwargs.as_slice())
-            .unwrap_or_default();
-        match call_rule
-            .unsupported_when
-            .iter()
-            .find(|u| kwargs.contains(&u.receiver_kwarg))
-        {
-            Some(u) => out.unsupported.push(RouteUnsupported {
+        match mounted_paths(rule, facts, call, path) {
+            Ok(paths) => out.routes.extend(paths.into_iter().map(|p| Route {
                 file: file.path.clone(),
                 line: call.line,
-                method,
-                path: path.clone(),
-                reason: u.reason.clone(),
+                method: method.clone(),
+                path: p,
                 rule_id: rule.id.clone(),
-            }),
-            None => out.routes.push(Route {
-                file: file.path.clone(),
-                line: call.line,
-                method,
-                path: path.clone(),
-                rule_id: rule.id.clone(),
-            }),
+            })),
+            Err(reason) => out.unresolved(rule, file, call, &method, path, reason),
         }
     }
 }
@@ -720,7 +840,7 @@ mod tests {
     #[test]
     fn builtin_rules_parse_and_have_sources() {
         let rules = RuleSet::builtin().expect("route_rules.json");
-        assert_eq!(rules.contract_version, "route-rules-v2");
+        assert_eq!(rules.contract_version, "route-rules-v3");
         let ids: Vec<&str> = rules.rules.iter().map(|r| r.id.as_str()).collect();
         assert_eq!(
             ids,
@@ -780,6 +900,9 @@ mod tests {
                 first_string: Some("k".into()),
                 handler_calls: Vec::new(),
                 decorator: false,
+                last_ident: None,
+                kwargs: Vec::new(),
+                owner: None,
             }],
             bindings: Vec::new(),
         };
@@ -805,6 +928,9 @@ mod tests {
                 first_string: Some("title".into()),
                 handler_calls: Vec::new(),
                 decorator: false,
+                last_ident: None,
+                kwargs: Vec::new(),
+                owner: None,
             }],
             bindings: vec![Binding {
                 name: "app".into(),
@@ -842,6 +968,14 @@ mod tests {
             Some("/".into())
         );
         assert_eq!(app_route_dir("components/route.ts", &["app".into()]), None);
+    }
+
+    #[test]
+    fn mount_prefixes_join_per_framework_rule() {
+        assert_eq!(join_path("/items", "/", true), "/items/");
+        assert_eq!(join_path("/api/", "/", false), "/api");
+        assert_eq!(join_path("/api", "/users", false), "/api/users");
+        assert_eq!(join_path("", "/x", false), "/x");
     }
 
     #[test]

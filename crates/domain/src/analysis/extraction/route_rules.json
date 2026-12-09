@@ -1,6 +1,6 @@
 {
-  "contract_version": "route-rules-v2",
-  "checked": "2026-12-04",
+  "contract_version": "route-rules-v3",
+  "checked": "2026-12-09",
   "rules": [
     {
       "id": "nextjs-app-route",
@@ -24,6 +24,7 @@
       "languages": ["typescript", "javascript"],
       "version_range": "5.x (공식 5.x 라우팅 가이드 기준)",
       "sources": ["https://expressjs.com/en/5x/guide/routing.html", "https://expressjs.com/en/5x/api/application/"],
+      "mount": {"method": "use", "reason": "mount_prefix_not_resolved"},
       "kind": "method_call",
       "methods": ["get", "post", "put", "patch", "delete", "head", "options"],
       "min_args": 2,
@@ -31,8 +32,7 @@
       "requires": [
         {"import": "express", "reason": "no_express_import"},
         {"receiver": ["express", "express.Router"], "reason": "receiver_not_express_instance"}
-      ],
-      "unsupported_when": []
+      ]
     },
     {
       "id": "fastapi-decorator",
@@ -41,6 +41,7 @@
       "languages": ["python"],
       "version_range": "[미결정] 공식 튜토리얼에 버전 표기가 없다. 현재 문서의 데코레이터 형태 기준",
       "sources": ["https://fastapi.tiangolo.com/tutorial/first-steps/", "https://fastapi.tiangolo.com/tutorial/bigger-applications/"],
+      "mount": {"method": "include_router", "prefix_kwarg": "prefix", "receiver_kwarg": "prefix", "literal_join": true, "reason": "router_prefix_not_resolved"},
       "kind": "decorator",
       "methods": ["get", "post", "put", "patch", "delete", "head", "options", "trace"],
       "min_args": 1,
@@ -48,9 +49,6 @@
       "requires": [
         {"receiver": ["FastAPI", "APIRouter"], "reason": "receiver_not_fastapi_instance"},
         {"import": "fastapi", "reason": "no_fastapi_import"}
-      ],
-      "unsupported_when": [
-        {"receiver_kwarg": "prefix", "reason": "router_prefix_not_resolved"}
       ]
     },
     {
@@ -60,6 +58,7 @@
       "languages": ["rust"],
       "version_range": "0.8.x (docs.rs 0.8.9)",
       "sources": ["https://docs.rs/axum/latest/axum/struct.Router.html"],
+      "mount": {"method": "nest", "reason": "mount_prefix_not_resolved"},
       "kind": "route_call",
       "method": "route",
       "verbs": ["get", "post", "put", "patch", "delete", "head", "options", "trace"],

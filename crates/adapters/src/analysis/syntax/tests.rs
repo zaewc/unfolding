@@ -473,9 +473,13 @@ fn route_facts_capture_calls_decorators_and_bindings() {
     )
     .expect("py");
     assert_eq!(facts.bindings[0].constructor, "fastapi.FastAPI");
-    assert_eq!(facts.bindings[0].kwargs, vec!["title".to_owned()]);
-    assert_eq!(facts.calls[0].first_string, None);
-    assert!(facts.calls[0].decorator);
+    assert_eq!(
+        facts.bindings[0].kwargs,
+        vec![("title".to_owned(), Some("t".to_owned()))]
+    );
+    let decorated: Vec<_> = facts.calls.iter().filter(|c| c.decorator).collect();
+    assert_eq!(decorated.len(), 1);
+    assert_eq!(decorated[0].first_string, None);
 }
 
 #[test]
@@ -559,6 +563,41 @@ fn route_receivers_resolve_by_scope_and_router_evidence() {
         d.ignored
             .iter()
             .any(|i| i.file == "server.js" && i.reason == "receiver_not_express_instance")
+    );
+}
+
+/// #408 같은 파일 마운트: 중첩 prefix, 두 곳에 붙인 라우터, 순환 마운트.
+#[test]
+fn same_file_mounts_join_prefixes() {
+    let rules = RuleSet::builtin().expect("rules");
+    let js = "const express = require(\"express\");
+const app = express();
+const api = express.Router();
+const users = express.Router();
+users.get(\"/\", h);
+api.use(\"/users\", users);
+app.use(\"/api\", api);
+app.use(\"/v2/users\", users);
+const a = express.Router();
+const b = express.Router();
+a.use(\"/b\", b);
+b.use(\"/a\", a);
+b.get(\"/loop\", h);
+";
+    let files: Vec<_> = extract_all("server.js", js, Limits::default())
+        .into_iter()
+        .collect();
+    let d = detect_routes(&rules, &files, &[]);
+    let routes: Vec<_> = d.routes.iter().map(|r| (r.line, r.path.as_str())).collect();
+    assert_eq!(routes, vec![(5, "/api/users"), (5, "/v2/users")]);
+    let unsupported: Vec<_> = d
+        .unsupported
+        .iter()
+        .map(|u| (u.line, u.path.as_str(), u.reason.as_str()))
+        .collect();
+    assert_eq!(
+        unsupported,
+        vec![(13, "/loop", "mount_prefix_not_resolved")]
     );
 }
 

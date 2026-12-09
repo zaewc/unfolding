@@ -11,4 +11,5 @@ router.post("/items", (req, res) => {
   res.status(201).end();
 });
 
+app.use("/api", router);
 app.listen(3000);

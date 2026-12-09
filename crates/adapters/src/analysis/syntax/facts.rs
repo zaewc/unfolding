@@ -29,6 +29,7 @@ pub(super) fn collect(root: Node, src: Source, language: Language) -> RouteFacts
             "decorator" if language == Language::Python => {
                 facts.calls.extend(py_decorator(n, src));
             }
+            "call" if language == Language::Python => facts.calls.extend(py_call(n, src)),
             "assignment" if language == Language::Python => {
                 facts.bindings.extend(py_binding(n, src));
             }
@@ -78,7 +79,12 @@ fn scope_of(n: Node, kinds: &[&str]) -> (usize, usize) {
     (0, usize::MAX)
 }
 
-fn binding(name: &str, constructor: &str, kwargs: Vec<String>, scope: (usize, usize)) -> Binding {
+fn binding(
+    name: &str,
+    constructor: &str,
+    kwargs: Vec<(String, Option<String>)>,
+    scope: (usize, usize),
+) -> Binding {
     Binding {
         name: name.to_owned(),
         constructor: constructor.to_owned(),
@@ -86,6 +92,15 @@ fn binding(name: &str, constructor: &str, kwargs: Vec<String>, scope: (usize, us
         scope_start: scope.0,
         scope_end: scope.1,
     }
+}
+
+/// 마지막 위치 인자가 식별자면 그 이름.
+fn last_ident(a: &[Node], src: Source) -> Option<String> {
+    a.iter()
+        .rev()
+        .find(|x| x.kind() != "keyword_argument")
+        .filter(|x| x.kind() == "identifier")
+        .map(|x| src.text(*x).to_owned())
 }
 
 /// 수신 객체가 호출이면 체인 맨 앞 호출 대상 (`Router::new().route(..)` → `Router::new`).
@@ -159,6 +174,9 @@ fn js_call(call: Node, src: Source) -> Option<CallFact> {
         handler_calls: Vec::new(),
         handler_path: None,
         decorator: false,
+        last_ident: last_ident(&a, src),
+        kwargs: Vec::new(),
+        owner: None,
     })
 }
 
@@ -300,6 +318,34 @@ fn py_decorator(decorator: Node, src: Source) -> Option<CallFact> {
     let call = named_children(decorator)
         .into_iter()
         .find(|c| c.kind() == "call")?;
+    py_call_fact(call, decorator, src)
+}
+
+/// `app.include_router(router, prefix="/v1")`. 데코레이터 호출은 `py_decorator`가 모은다.
+fn py_call(call: Node, src: Source) -> Option<CallFact> {
+    if call.parent().is_some_and(|p| p.kind() == "decorator") {
+        return None;
+    }
+    py_call_fact(call, call, src)
+}
+
+/// `(name, 문자열 상수 값)` 키워드 인자.
+fn py_kwargs(a: &[Node], src: Source) -> Vec<(String, Option<String>)> {
+    a.iter()
+        .filter(|x| x.kind() == "keyword_argument")
+        .map(|x| {
+            let value = x
+                .child_by_field_name("value")
+                .and_then(|v| py_string(v, src))
+                .map(str::to_owned);
+            (src.field(*x, "name").to_owned(), value)
+        })
+        .collect()
+}
+
+/// `at`은 줄·위치를 잡는 노드(데코레이터면 데코레이터 전체)다.
+fn py_call_fact(call: Node, at: Node, src: Source) -> Option<CallFact> {
+    let decorator = at.kind() == "decorator";
     let function = call.child_by_field_name("function")?;
     if function.kind() != "attribute" {
         return None;
@@ -308,8 +354,8 @@ fn py_decorator(decorator: Node, src: Source) -> Option<CallFact> {
     let attribute = function.child_by_field_name("attribute")?;
     let a = args(call.child_by_field_name("arguments"));
     Some(CallFact {
-        line: line(decorator),
-        offset: decorator.start_byte(),
+        line: line(at),
+        offset: at.start_byte(),
         receiver: (object.kind() == "identifier").then(|| src.text(object).to_owned()),
         chain_root: chain_root(object, src, "call", &["attribute"], "object"),
         method: src.text(attribute).to_owned(),
@@ -320,7 +366,10 @@ fn py_decorator(decorator: Node, src: Source) -> Option<CallFact> {
             .map(str::to_owned),
         handler_calls: Vec::new(),
         handler_path: None,
-        decorator: true,
+        decorator,
+        last_ident: last_ident(&a, src),
+        kwargs: py_kwargs(&a, src),
+        owner: None,
     })
 }
 
@@ -336,11 +385,10 @@ fn py_binding(assignment: Node, src: Source) -> Option<Binding> {
     let constructor = call
         .and_then(|c| c.child_by_field_name("function"))
         .map_or("", |f| src.text(f));
-    let kwargs = args(call.and_then(|c| c.child_by_field_name("arguments")))
-        .into_iter()
-        .filter(|a| a.kind() == "keyword_argument")
-        .map(|a| src.field(a, "name").to_owned())
-        .collect();
+    let kwargs = py_kwargs(
+        &args(call.and_then(|c| c.child_by_field_name("arguments"))),
+        src,
+    );
     Some(binding(
         src.text(left),
         constructor,
@@ -428,7 +476,29 @@ fn rust_call(call: Node, src: Source) -> Option<CallFact> {
         handler_calls,
         handler_path,
         decorator: false,
+        last_ident: last_ident(&a, src),
+        kwargs: Vec::new(),
+        owner: rust_chain_owner(call, src),
     })
+}
+
+/// 호출 체인이 `let name = ...`의 값이면 `name`. 체인 안의 호출은 모두 같은 위치에서 시작한다.
+fn rust_chain_owner(call: Node, src: Source) -> Option<String> {
+    let mut cur = call;
+    for _ in 0..MAX_CHAIN * 2 {
+        let parent = cur.parent()?;
+        match parent.kind() {
+            "field_expression" | "call_expression" if parent.start_byte() == call.start_byte() => {
+                cur = parent;
+            }
+            "let_declaration" => {
+                let pattern = parent.child_by_field_name("pattern")?;
+                return (pattern.kind() == "identifier").then(|| src.text(pattern).to_owned());
+            }
+            _ => return None,
+        }
+    }
+    None
 }
 
 /// `let app = Router::new();`. 호출이 아닌 값도 이름을 가린다.

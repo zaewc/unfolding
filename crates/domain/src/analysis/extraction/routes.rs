@@ -55,6 +55,8 @@ pub enum Detect {
         other_stems: BTreeMap<String, String>,
         outside_reason: String,
         no_export_reason: String,
+        /// 앱 루트 후보가 여럿이고 `packages`를 선언한 manifest로 고를 수 없을 때 `unsupported` 사유.
+        ambiguous_root_reason: String,
         /// 이 접두사로 시작하는 디렉터리 세그먼트 아래의 route 파일은 Route로 보지 않고 사유와 함께
         /// `ignored`로 남긴다 (Next.js 병렬 라우트 `@slot`, 가로채기 `(.)`·`(..)`·`(...)`).
         #[serde(default)]
@@ -217,15 +219,22 @@ pub struct RouteDetection {
     pub frameworks: Vec<FrameworkEvidence>,
 }
 
-/// 파일별 추출 결과에 규칙을 적용한다. `declared`는 #36 manifest의 직접 의존성 이름이다.
+/// 파일별 추출 결과에 규칙을 적용한다. `declared`는 #36 manifest의 직접 의존성이다
+/// (`(manifest 경로, 의존성 이름)`). manifest 위치는 하위 디렉터리 앱의 루트 판별 근거다.
 pub fn detect_routes(
     rules: &RuleSet,
     files: &[(FileExtraction, RouteFacts)],
-    declared: &[&str],
+    declared: &[(&str, &str)],
 ) -> RouteDetection {
     let mut out = Out::default();
     for rule in &rules.rules {
-        let is_declared = rule.packages.iter().any(|p| declared.contains(&p.as_str()));
+        // 규칙 패키지를 선언한 manifest가 있는 디렉터리 (저장소 루트는 "").
+        let roots: Vec<&str> = declared
+            .iter()
+            .filter(|(_, name)| rule.packages.iter().any(|p| p.as_str() == *name))
+            .map(|(manifest, _)| manifest.rsplit_once('/').map_or("", |(dir, _)| dir))
+            .collect();
+        let is_declared = !roots.is_empty();
         let is_imported = files
             .iter()
             .any(|(f, _)| rule.packages.iter().any(|p| imports(f, p)));
@@ -236,7 +245,7 @@ pub fn detect_routes(
                 .iter()
                 .filter(|(f, _)| rule.languages.contains(&f.language))
             {
-                apply(rule, file, facts, &mut out);
+                apply(rule, file, facts, &roots, &mut out);
             }
         }
         let routes = out.routes.len() - before;
@@ -502,7 +511,7 @@ fn failed<'r>(
     })
 }
 
-fn apply(rule: &Rule, file: &FileExtraction, facts: &RouteFacts, out: &mut Out) {
+fn apply(rule: &Rule, file: &FileExtraction, facts: &RouteFacts, roots: &[&str], out: &mut Out) {
     match &rule.detect {
         Detect::FileExport {
             app_dirs,
@@ -511,14 +520,15 @@ fn apply(rule: &Rule, file: &FileExtraction, facts: &RouteFacts, out: &mut Out) 
             other_stems,
             outside_reason,
             no_export_reason,
+            ambiguous_root_reason,
             segment_reasons,
         } => {
             let name = file.path.rsplit('/').next().unwrap_or(&file.path);
             // Only the final extension is dropped: `route.test.ts` is not `route`.
             let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
-            let route_dir = app_route_dir(&file.path, app_dirs);
+            let route_dir = app_route_dir(&file.path, app_dirs, roots);
             if stem == file_stem.as_str() {
-                let Some(route_path) = route_dir else {
+                let Some((route_path, resolved)) = route_dir else {
                     out.ignore(rule, file, outside_reason);
                     return;
                 };
@@ -531,10 +541,13 @@ fn apply(rule: &Rule, file: &FileExtraction, facts: &RouteFacts, out: &mut Out) 
                     out.ignore(rule, file, &r.reason);
                     return;
                 }
-                let before = out.routes.len();
+                let before = (out.routes.len(), out.unsupported.len());
                 for s in &file.symbols {
                     let callable = matches!(s.kind, SymbolKind::Function | SymbolKind::Variable);
-                    if s.exported && callable && exports.contains(&s.name) {
+                    if !(s.exported && callable && exports.contains(&s.name)) {
+                        continue;
+                    }
+                    if resolved {
                         out.routes.push(Route {
                             file: file.path.clone(),
                             line: s.line,
@@ -542,9 +555,18 @@ fn apply(rule: &Rule, file: &FileExtraction, facts: &RouteFacts, out: &mut Out) 
                             path: route_path.clone(),
                             rule_id: rule.id.clone(),
                         });
+                    } else {
+                        out.unsupported.push(RouteUnsupported {
+                            file: file.path.clone(),
+                            line: s.line,
+                            method: s.name.clone(),
+                            path: route_path.clone(),
+                            reason: ambiguous_root_reason.clone(),
+                            rule_id: rule.id.clone(),
+                        });
                     }
                 }
-                if out.routes.len() == before {
+                if (out.routes.len(), out.unsupported.len()) == before {
                     out.ignore(rule, file, no_export_reason);
                 }
             } else if let (Some(reason), Some(_)) = (other_stems.get(stem), route_dir) {
@@ -678,21 +700,37 @@ fn apply_calls(
     }
 }
 
-/// `app/` 아래 파일이면 그 디렉터리의 URL 경로. 라우트 그룹 `(name)`은 경로에서 뺀다.
-fn app_route_dir(path: &str, app_dirs: &[String]) -> Option<String> {
-    let rest = app_dirs.iter().find_map(|d| {
-        path.strip_prefix(&format!("{d}/")).or_else(|| {
-            path.find(&format!("/{d}/"))
-                .map(|i| &path[i + d.len() + 2..])
-        })
-    })?;
-    let segments: Vec<&str> = rest
-        .rsplit_once('/')
-        .map_or("", |(dir, _)| dir)
-        .split('/')
-        .filter(|s| !s.is_empty() && !(s.starts_with('(') && s.ends_with(')')))
-        .collect();
-    Some(format!("/{}", segments.join("/")))
+/// 앱 디렉터리 아래 파일이면 그 디렉터리의 URL 경로와, 앱 루트를 확정했는지 여부.
+/// 라우트 그룹 `(name)`은 경로에서 뺀다.
+///
+/// 경로 안의 모든 앱 디렉터리 후보(`packages/` + `app/`, `packages/app/` + `src/app/` ...)를 본다.
+/// 패키지를 선언한 manifest 디렉터리(`roots`)와 맞는 후보가 있으면 가장 깊은 것을 쓰고, 없으면
+/// 후보들의 URL 경로가 모두 같을 때만 확정한다. 확정하지 못하면 가장 깊은 후보의 경로와 `false`.
+fn app_route_dir(path: &str, app_dirs: &[String], roots: &[&str]) -> Option<(String, bool)> {
+    let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
+    let mut candidates: Vec<(&str, String)> = Vec::new();
+    for d in app_dirs {
+        for (i, _) in path.match_indices(&format!("{d}/")) {
+            if i > 0 && !path[..i].ends_with('/') {
+                continue;
+            }
+            let root = path[..i].trim_end_matches('/');
+            let segments: Vec<&str> = dir
+                .get(i + d.len() + 1..)
+                .unwrap_or("")
+                .split('/')
+                .filter(|s| !s.is_empty() && !(s.starts_with('(') && s.ends_with(')')))
+                .collect();
+            candidates.push((root, format!("/{}", segments.join("/"))));
+        }
+    }
+    candidates.sort_by_key(|(root, _)| std::cmp::Reverse(root.len()));
+    if let Some((_, route)) = candidates.iter().find(|(root, _)| roots.contains(root)) {
+        return Some((route.clone(), true));
+    }
+    let (_, deepest) = candidates.first()?;
+    let resolved = candidates.iter().all(|(_, route)| route == deepest);
+    Some((deepest.clone(), resolved))
 }
 
 #[cfg(test)]
@@ -766,7 +804,7 @@ mod tests {
             file("src/index.js", Language::JavaScript, &[], &[]),
             RouteFacts::default(),
         )];
-        let got = detect_routes(&rules, &files, &["express"]);
+        let got = detect_routes(&rules, &files, &[("package.json", "express")]);
         assert!(got.routes.is_empty());
         assert_eq!(got.frameworks.len(), 1);
         assert_eq!(got.frameworks[0].status, EvidenceStatus::ManifestOnly);
@@ -850,18 +888,60 @@ mod tests {
 
     #[test]
     fn next_route_groups_are_dropped_from_the_path() {
+        let dirs: [String; 2] = ["app".into(), "src/app".into()];
         assert_eq!(
-            app_route_dir(
-                "apps/web/src/app/(shop)/cart/route.ts",
-                &["app".into(), "src/app".into()]
+            app_route_dir("apps/web/src/app/(shop)/cart/route.ts", &dirs, &[]),
+            Some(("/cart".into(), true))
+        );
+        assert_eq!(
+            app_route_dir("app/route.ts", &dirs, &[]),
+            Some(("/".into(), true))
+        );
+        assert_eq!(app_route_dir("components/route.ts", &dirs, &[]), None);
+    }
+
+    #[test]
+    fn a_nested_app_root_comes_from_the_manifest_that_declares_next() {
+        let dirs: [String; 2] = ["app".into(), "src/app".into()];
+        let path = "packages/app/src/app/api/route.ts";
+        assert_eq!(
+            app_route_dir(path, &dirs, &["packages/app"]),
+            Some(("/api".into(), true))
+        );
+        // `packages/` + `app/`와 `packages/app/` + `src/app/` 중 고를 근거가 없다.
+        for roots in [&[][..], &[""][..]] {
+            assert_eq!(
+                app_route_dir(path, &dirs, roots),
+                Some(("/api".into(), false))
+            );
+        }
+        // 앱 디렉터리 안의 `app` 세그먼트도 루트 manifest가 있어야 확정한다.
+        assert_eq!(
+            app_route_dir("app/dashboard/app/route.ts", &dirs, &[]),
+            Some(("/".into(), false))
+        );
+        assert_eq!(
+            app_route_dir("app/dashboard/app/route.ts", &dirs, &[""]),
+            Some(("/dashboard/app".into(), true))
+        );
+
+        let rules = RuleSet::builtin().expect("rules");
+        let files = [(
+            file(path, Language::TypeScript, &[], &[("GET", 1)]),
+            RouteFacts::default(),
+        )];
+        let got = detect_routes(&rules, &files, &[("packages/app/package.json", "next")]);
+        assert_eq!(got.routes.len(), 1);
+        assert_eq!(got.routes[0].path, "/api");
+        let got = detect_routes(&rules, &files, &[("package.json", "next")]);
+        assert!(got.routes.is_empty());
+        assert_eq!(
+            (
+                got.unsupported[0].path.as_str(),
+                got.unsupported[0].reason.as_str()
             ),
-            Some("/cart".into())
+            ("/api", "app_root_unresolved")
         );
-        assert_eq!(
-            app_route_dir("app/route.ts", &["app".into()]),
-            Some("/".into())
-        );
-        assert_eq!(app_route_dir("components/route.ts", &["app".into()]), None);
     }
 
     #[test]
@@ -872,7 +952,7 @@ mod tests {
                 file(path, Language::TypeScript, &[], &[("GET", 1)]),
                 RouteFacts::default(),
             )];
-            detect_routes(&rules, &files, &["next"])
+            detect_routes(&rules, &files, &[("package.json", "next")])
         };
         let cases = [
             (
@@ -991,7 +1071,7 @@ mod tests {
                 file(path, Language::TypeScript, &[], &[("GET", 1)]),
                 RouteFacts::default(),
             )];
-            detect_routes(&rules, &files, &["next"]).routes
+            detect_routes(&rules, &files, &[("package.json", "next")]).routes
         };
         assert!(route("app/api/route.test.ts").is_empty());
         let routes = route("app/api/route.ts");

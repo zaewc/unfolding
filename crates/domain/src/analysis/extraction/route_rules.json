@@ -20,6 +20,7 @@
       "other_stems": {"page": "page_not_route"},
       "outside_reason": "not_under_app_dir",
       "no_export_reason": "no_http_method_export",
+      "ambiguous_root_reason": "app_root_unresolved",
       "segment_reasons": [
         {"prefix": "@", "reason": "parallel_slot_not_route"},
         {"prefix": "(.)", "reason": "intercepting_segment_not_route"},

@@ -158,12 +158,14 @@ impl Provider for Script {
     }
 }
 
-/// 예약마다 call id와 job id를 기록한다.
+/// 예약마다 call id와 job id를 기록하고, 사용자·프로젝트가 그대로 왔는지 확인한다.
 #[derive(Default)]
 struct Calls(Mutex<Vec<(String, String)>>);
 
 impl UsageLedger for Calls {
     async fn begin(&self, call: &CallStart, _: Limits) -> Result<(), BeginError> {
+        let attribution = (call.user_id.as_deref(), call.project_id.as_deref());
+        assert_eq!(attribution, (Some("user"), Some("project")));
         let ids = (call.call_id.clone(), call.job_id.clone());
         self.0.lock().unwrap().push(ids);
         Ok(())
@@ -191,8 +193,8 @@ async fn run(replies: Vec<Result<&str, ErrorKind>>) -> Run {
         service: "service",
         call_id: "first",
         job_id: "job",
-        user_id: None,
-        project_id: None,
+        user_id: Some("user"),
+        project_id: Some("project"),
         pricing: Pricing {
             input: 1,
             cached_input: 1,

@@ -223,6 +223,8 @@ async fn measure(
                 service: "golden-lesson-cost",
                 call_id: &call_id,
                 job_id: &call_id,
+                user_id: None,
+                project_id: None,
                 pricing: JEB_PRICING,
                 limits,
             };

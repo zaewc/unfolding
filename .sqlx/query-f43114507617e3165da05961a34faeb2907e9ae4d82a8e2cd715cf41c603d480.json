@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO ai_usage\n                   (account, service, call_id, job_id, model, state, reserved_micro_credits,\n                    expires_at, user_id, project_id)\n               VALUES ($1, $2, $3, $4, $5, 'reserved', $6,\n                       clock_timestamp() + $7::float8 * interval '1 second',\n                       $8::text::uuid, $9::text::uuid)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Int8",
+        "Float8",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f43114507617e3165da05961a34faeb2907e9ae4d82a8e2cd715cf41c603d480"
+}

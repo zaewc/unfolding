@@ -14,8 +14,9 @@
 //!    write the PII-free tombstone (opaque id and time only). State `Deleted`.
 //!
 //! The tombstone and triggers keep the same id from being re-created or given
-//! new jobs. `ai_usage` rows are kept: they hold only the opaque account id and
-//! counters, no user row references them. Errors carry the step only, never ids.
+//! new jobs. `ai_usage` rows are kept for the account budget: deleting the user
+//! row clears their `user_id` and `project_id` (FK `ON DELETE SET NULL`), leaving
+//! the opaque account id and counters. Errors carry the step only, never ids.
 
 use std::fmt;
 

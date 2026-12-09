@@ -264,6 +264,8 @@ async fn map_repository(
         service: "golden-feature-map",
         call_id,
         job_id: call_id,
+        user_id: None,
+        project_id: None,
         pricing: JEB_PRICING,
         limits: Limits {
             daily_micro_credits: u64::MAX,

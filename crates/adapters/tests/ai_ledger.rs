@@ -33,6 +33,8 @@ fn call(call_id: &str, job_id: &str) -> CallStart {
         service: "llm".into(),
         call_id: call_id.into(),
         job_id: job_id.into(),
+        user_id: None,
+        project_id: None,
         model: "flash-next".into(),
         reserved_micro_credits: 100,
         timeout: Duration::from_secs(60),
@@ -232,14 +234,35 @@ async fn the_table_has_no_place_for_content(pool: PgPool) {
             "latency_ms",
             "micro_credits",
             "model",
+            "project_id",
             "prompt_tokens",
             "reserved_micro_credits",
             "service",
             "settled_at",
             "started_at",
             "state",
+            "user_id",
         ]
     );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_call_records_the_user_and_project_its_caller_knows(pool: PgPool) {
+    let ledger = PgLedger(pool.clone());
+    let user: String = sqlx::query_scalar("INSERT INTO users DEFAULT VALUES RETURNING id::text")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let known = CallStart {
+        user_id: Some(user.clone()),
+        ..call("c1", "j1")
+    };
+    ledger.begin(&known, OPEN).await.unwrap();
+    ledger.begin(&call("c2", "j2"), OPEN).await.unwrap();
+    let sql = "SELECT user_id::text, project_id::text FROM ai_usage ORDER BY call_id";
+    let stored: Vec<(Option<String>, Option<String>)> =
+        sqlx::query_as(sql).fetch_all(&pool).await.unwrap();
+    assert_eq!(stored, [(Some(user), None), (None, None)]);
 }
 
 fn limits(daily_micro_credits: u64, concurrent_calls: u32) -> Limits {

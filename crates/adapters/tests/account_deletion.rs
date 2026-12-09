@@ -5,10 +5,13 @@ use sqlx::types::Uuid;
 use unfolding_adapters::account_deletion::{
     AccountState, Step, begin, finish, run_until, state, sweep,
 };
+use unfolding_adapters::ai::ledger::PgLedger;
 use unfolding_adapters::consent_store::PgConsentStore;
 use unfolding_adapters::credential_cipher::EnvelopeCipher;
 use unfolding_adapters::jobs::{self, Lease, NewJob};
 use unfolding_adapters::sessions::{self, Policy};
+use unfolding_domain::ai::budget::Limits;
+use unfolding_domain::ai::{CallStart, UsageLedger};
 use unfolding_domain::consent::{Attestations, ConsentItem, ConsentStore};
 
 async fn user(pool: &PgPool) -> Uuid {
@@ -207,14 +210,48 @@ async fn tombstone_blocks_revival_and_new_jobs(pool: PgPool) {
 #[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
 async fn tombstone_has_no_personal_data_and_usage_rows_are_kept(pool: PgPool) {
     let (u, _) = populated(&pool, 7).await;
-    sqlx::query(
-        "INSERT INTO ai_usage (account, service, call_id, job_id, model, state, started_at, settled_at, error_kind)
-         VALUES ($1, 'svc', 'c1', 'j1', 'm', 'unconfirmed', now(), now(), 'timeout')",
+    let project: Uuid = sqlx::query_scalar(
+        "WITH i AS (
+             INSERT INTO github_installations (app_id, environment, installation_id, account_id,
+                 account_type, repository_selection, contents_read, metadata_read, status, verified_at)
+             VALUES (10, 'development', 20, 30, 'Organization', 'selected', true, true, 'active', now())
+             RETURNING id),
+         g AS (
+             INSERT INTO github_integrations (user_id, installation_id, github_user_id, status, verified_at)
+             SELECT $1, id, 40, 'active', now() FROM i RETURNING id)
+         INSERT INTO projects (owner_id, integration_id, repository_id, selected_branch)
+         SELECT $1, id, 50, 'main' FROM g RETURNING id",
     )
-    .bind(u.to_string())
-    .execute(&pool)
+    .bind(u)
+    .fetch_one(&pool)
     .await
     .unwrap();
+    // The ledger records the user and project (#69); deletion must clear both.
+    let call = CallStart {
+        account: u.to_string(),
+        service: "svc".into(),
+        call_id: "c1".into(),
+        job_id: "j1".into(),
+        user_id: Some(u.to_string()),
+        project_id: Some(project.to_string()),
+        model: "m".into(),
+        reserved_micro_credits: 1,
+        timeout: Duration::from_secs(60),
+    };
+    let limits = Limits {
+        daily_micro_credits: 10,
+        concurrent_calls: 1,
+        margin_percent: 0,
+    };
+    PgLedger(pool.clone()).begin(&call, limits).await.unwrap();
+    let named: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM ai_usage WHERE user_id = $1 AND project_id = $2")
+            .bind(u)
+            .bind(project)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(named, 1);
     begin(&pool, u).await.unwrap();
     finish(&pool, u).await.unwrap();
     let columns: Vec<String> = sqlx::query_scalar(
@@ -225,10 +262,12 @@ async fn tombstone_has_no_personal_data_and_usage_rows_are_kept(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(columns, ["deleted_at", "id"]);
-    let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM ai_usage")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+    let kept: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM ai_usage WHERE user_id IS NULL AND project_id IS NULL",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     assert_eq!(kept, 1);
     let login_left: i64 =
         sqlx::query_scalar("SELECT count(*) FROM github_identities WHERE login = 'someone'")

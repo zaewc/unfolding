@@ -33,6 +33,8 @@ const CONTEXT: CallContext<'static> = CallContext {
     service: "llm",
     call_id: "call-1",
     job_id: "job-1",
+    user_id: None,
+    project_id: None,
     pricing: PRICING,
     limits: Limits {
         daily_micro_credits: u64::MAX,

@@ -6,6 +6,8 @@
 DELETE FROM file_summaries f
 WHERE NOT EXISTS (SELECT 1 FROM projects p WHERE p.id::text = lower(f.project));
 
+-- 빈 문자열 CHECK는 uuid 열에 쓸 수 없고 필요도 없다(NOT NULL과 FK가 대신한다).
+ALTER TABLE file_summaries DROP CONSTRAINT file_summaries_project_check;
 ALTER TABLE file_summaries ALTER COLUMN project TYPE uuid USING project::uuid;
 ALTER TABLE file_summaries ADD CONSTRAINT file_summaries_project_fkey
     FOREIGN KEY (project) REFERENCES projects (id) ON DELETE CASCADE;

@@ -34,7 +34,8 @@
 
 ## 검증 상태
 
-- **[미결정]** adapters의 `analysis::syntax::tests::route_fixtures_match_expected`가 #37 추출(`extract_all`) 결과로 네 프레임워크의 `routes`·`ignored`·`unsupported`를 비교한다. 이 환경에서는 로컬 실행을 못 했으므로 CI 통과 전까지 확인되지 않았다.
+- **[확인]** adapters의 `analysis::syntax::tests::route_fixtures_match_expected`가 #37 추출(`extract_all`) 결과로 네 프레임워크의 `routes`·`ignored`·`unsupported`를 비교한다 (2026-12-09, [CI](https://github.com/zaewc/unfolding/actions/runs/48202268546)).
+- 수신 객체 스코프: 구조 분해 매개변수·선언과 Rust 함수·클로저 매개변수도 생성자를 모르는 바인딩으로 바깥 이름을 가리고, `var`는 가장 가까운 함수(없으면 프로그램) 스코프다 (`parameters_shadow_and_var_is_function_scoped`).
 - 이 테스트와 사실 수집 코드는 PR #354에서 작성됐지만, #354가 이미 `main`에 합쳐진 #353 브랜치로 머지되어 `main`에 들어가지 않았다. #373은 domain 규칙만 다시 넣었고, 이 변경이 adapters 쪽을 옮긴다.
 - 사례는 최소 형태다. 라우트 그룹 외의 Next.js 규칙(병렬·가로채기 라우트), 미들웨어 체인, 다중 파일 마운트(`app.use(prefix, router)`, `include_router`, `Router::nest`)의 prefix 결합은 후속이다.
 - 후속: Express 생성자를 별칭·이름으로 가져오는 경우(`import createApp from "express"`, `import { Router } from "express"`)는 import 바인딩 해석이 필요해 아직 `receiver_not_express_instance`로 남는다. 하위 디렉터리 앱(`packages/app/src/app/api/route.ts`)의 앱 루트 판별도 후속이다.

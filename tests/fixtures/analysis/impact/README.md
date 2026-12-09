@@ -52,6 +52,6 @@
 
 ## 검증 상태
 
-- **[미결정]** `impact.rs`의 `fixture_cases_match_expected`가 일곱 사례를 모두 비교한다. 이 환경에서는 로컬 실행을 못 했으므로 CI 통과 전까지 확인되지 않았다.
+- **[확인]** `impact.rs`의 `fixture_cases_match_expected`가 일곱 사례를 모두 비교하고 통과했다. 출처: [CI run 48206252497](https://github.com/zaewc/unfolding/actions/runs/48206252497) (2026-12-09).
 - `project_wide_patterns`와 `partial` 처리는 [제안]이다. #63 stale 정책을 정할 때 함께 확정한다.
 - 변경 파일 목록을 만드는 코드(baseline과 target 비교)와 기능·기술·레슨 참조를 `references`로 모으는 코드는 아직 없다. 실제 이벤트·job 연동은 M3 이후 통합 단계에서 한다. 이 fixture 통과를 통합 완료로 보지 않는다.

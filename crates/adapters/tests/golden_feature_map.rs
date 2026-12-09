@@ -10,10 +10,14 @@
 //! `cargo test -p unfolding-adapters --test golden_feature_map -- --ignored --nocapture`
 //! 뒤에 `python3 scripts/eval_golden.py --results <결과> --source <checkout>`으로 채점한다.
 //! 없는 참조 수는 채점기의 `missing_references`가 센다. 기술 목록은 같은 입력과 검증된 기능으로
-//! Architecture/Technology Analyst(#44)를 한 번 더 호출해 채운다. #42 요약은 넘기지 않아 입력 한도를 넘는 파일은 모델이 전혀 보지 못한다.
+//! Architecture/Technology Analyst(#44)를 한 번 더 호출해 채운다. 먼저 #42 파일 요약을 만들어 입력 한도를
+//! 넘는 파일의 요약을 Feature Mapper에 넘긴다. Technology Analyst는 요약 입력이 없어 한도를 넘는 파일을
+//! 보지 못하고, 검증된 기능 목록으로만 그 영향을 받는다.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -27,7 +31,9 @@ use unfolding_domain::analysis::extraction::inventory::{
 };
 use unfolding_domain::analysis::interpretation::feature::Reference;
 use unfolding_domain::analysis::interpretation::mapper::{Mapping, Settings, map_features};
-use unfolding_domain::analysis::interpretation::summary::SourceFile;
+use unfolding_domain::analysis::interpretation::summary::{
+    self, CacheError, Scope, SourceFile, SummaryCache, SummaryKey, summarize,
+};
 use unfolding_domain::analysis::interpretation::technology::{Analysis, analyze, cite};
 use unfolding_domain::analysis::review::EvidenceLevel;
 
@@ -65,13 +71,29 @@ impl UsageLedger for Tally {
     }
 }
 
-/// 정해 둔 응답을 호출 순서대로 돌려준다.
-struct Fixed(std::sync::Mutex<Vec<String>>);
+/// 정해 둔 응답을 호출 순서대로 돌려주고, 받은 사용자 메시지를 기록한다.
+struct Fixed {
+    replies: Mutex<Vec<String>>,
+    requests: Mutex<Vec<String>>,
+}
+
+impl Fixed {
+    fn new(replies: Vec<String>) -> Self {
+        Self {
+            replies: Mutex::new(replies),
+            requests: Mutex::default(),
+        }
+    }
+}
 
 impl Provider for Fixed {
-    async fn complete(&self, _: &ChatRequest) -> Result<Completion, ProviderError> {
+    async fn complete(&self, request: &ChatRequest) -> Result<Completion, ProviderError> {
+        self.requests
+            .lock()
+            .expect("요청 목록")
+            .push(request.messages[1].content.clone());
         Ok(Completion {
-            content: self.0.lock().expect("응답 목록").remove(0),
+            content: self.replies.lock().expect("응답 목록").remove(0),
             usage: Usage {
                 prompt_tokens: 1,
                 cached_tokens: 0,
@@ -79,6 +101,29 @@ impl Provider for Fixed {
             },
         })
     }
+}
+
+/// 측정 한 번 동안만 쓰는 요약 캐시. 저장소마다 새로 만든다.
+#[derive(Default)]
+struct MemoryCache(Mutex<HashMap<SummaryKey, String>>);
+
+impl SummaryCache for MemoryCache {
+    async fn get(&self, key: &SummaryKey) -> Result<Option<String>, CacheError> {
+        Ok(self.0.lock().expect("캐시").get(key).cloned())
+    }
+
+    async fn put(&self, key: SummaryKey, summary: String) -> Result<(), CacheError> {
+        self.0.lock().expect("캐시").insert(key, summary);
+        Ok(())
+    }
+}
+
+/// 한 저장소의 측정 결과.
+struct Measured {
+    mapping: Mapping,
+    analysis: Analysis,
+    /// 요약하지 못한 항목(실패·미룸·경로 과다) 수.
+    unsummarized: usize,
 }
 
 fn config() -> Config {
@@ -178,7 +223,8 @@ async fn map_repository(
     paths: Vec<String>,
     model: &str,
     call_id: &str,
-) -> (Mapping, Analysis) {
+    max_input_bytes: usize,
+) -> Measured {
     let config = config();
     // 제품처럼 inventory(#35)를 통과한 파일만 그래프와 모델 입력에 쓴다.
     let included: Vec<_> = read_files(root, paths, &config)
@@ -230,8 +276,39 @@ async fn map_repository(
         max_tokens: 8_000,
         enable_thinking: false,
         timeout: Duration::from_secs(180),
-        max_input_bytes: MAX_INPUT_BYTES,
+        max_input_bytes,
     };
+    // #42 요약을 먼저 만들어 입력 한도를 넘는 파일의 역할을 Feature Mapper에 알린다.
+    // 한도에 든 파일도 함께 요약하며, 매퍼는 빠진 파일의 요약만 쓴다.
+    let summary_call = format!("{call_id}-summary");
+    let report = summarize(
+        provider,
+        ledger,
+        &MemoryCache::default(),
+        CallContext {
+            call_id: &summary_call,
+            job_id: &summary_call,
+            ..context
+        },
+        Scope {
+            project: "golden",
+            access_generation: 1,
+        },
+        &summary::Settings {
+            model: model.into(),
+            max_tokens: 4_000,
+            enable_thinking: false,
+            timeout: Duration::from_secs(180),
+            max_batch_bytes: 50_000,
+            max_batch_items: 20,
+            max_batches: 50,
+        },
+        &files,
+    )
+    .await
+    .map_err(|failure| failure.error)
+    .expect("파일 요약");
+    let unsummarized = report.failed.len() + report.deferred.len() + report.path_too_long.len();
     let mapping = map_features(
         provider,
         ledger,
@@ -239,7 +316,7 @@ async fn map_repository(
         &repair,
         &settings,
         &files,
-        &[],
+        &report.summaries,
         &graph,
     )
     .await
@@ -260,7 +337,11 @@ async fn map_repository(
     )
     .await
     .expect("기술 분석");
-    (mapping, analysis)
+    Measured {
+        mapping,
+        analysis,
+        unsummarized,
+    }
 }
 
 /// 골든 README의 결과 형식. 근거 부족 기능·기술은 게시하지 않으므로 뺀다. 패턴은 채점 대상이 아니다.
@@ -310,23 +391,29 @@ async fn synthetic_golden_case_keeps_only_existing_references() {
     });
     let source = Path::new(GOLDEN).join("injection");
     let paths = walk(&source);
+    let summary_reply =
+        serde_json::json!({ "files": [{ "id": 0, "summary": "Health endpoint." }] });
     let ledger = Tally::default();
-    let (mapping, analysis) = map_repository(
-        &Fixed(std::sync::Mutex::new(vec![
+    let Measured {
+        mapping, analysis, ..
+    } = map_repository(
+        &Fixed::new(vec![
+            summary_reply.to_string(),
             reply.to_string(),
             tech_reply.to_string(),
-        ])),
+        ]),
         &ledger,
         &source,
         paths,
         "model",
         "mock",
+        MAX_INPUT_BYTES,
     )
     .await;
-    // 고정 응답의 토큰(입력 1, 출력 1)이 두 호출 모두 JEB 단가로 정산된다.
+    // 고정 응답의 토큰(입력 1, 출력 1)이 요약·매퍼·분석 세 호출 모두 JEB 단가로 정산된다.
     assert_eq!(
         ledger.micro_credits.load(Ordering::Relaxed),
-        2 * (1_000 + 30_000)
+        3 * (1_000 + 30_000)
     );
     assert_eq!(mapping.verified.removed, 1);
     assert_eq!((analysis.removed, analysis.withheld), (1, 1));
@@ -338,6 +425,48 @@ async fn synthetic_golden_case_keeps_only_existing_references() {
             "technologies": [{ "name": "Python", "evidence": ["app.py:7-10"] }],
         })
     );
+}
+
+#[tokio::test]
+async fn files_over_the_input_limit_reach_the_mapper_as_summaries() {
+    let root = std::env::temp_dir().join(format!("golden-summary-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("임시 디렉터리");
+    std::fs::write(root.join("a.py"), "def a():\n    return 1\n").expect("파일 쓰기");
+    let big = "def b():\n    return 2\n".repeat(20);
+    std::fs::write(root.join("b.py"), big).expect("파일 쓰기");
+    let provider = Fixed::new(vec![
+        serde_json::json!({ "files": [
+            { "id": 0, "summary": "Small helper." },
+            { "id": 1, "summary": "Large user module." },
+        ]})
+        .to_string(),
+        serde_json::json!({ "features": [] }).to_string(),
+        serde_json::json!({ "technologies": [], "patterns": [] }).to_string(),
+    ]);
+    let ledger = Tally::default();
+    // a.py만 한도에 든다.
+    let measured = map_repository(
+        &provider,
+        &ledger,
+        &root,
+        vec!["a.py".into(), "b.py".into()],
+        "model",
+        "mock",
+        120,
+    )
+    .await;
+    std::fs::remove_dir_all(&root).expect("임시 디렉터리 정리");
+
+    assert_eq!(measured.mapping.omitted, ["b.py"]);
+    assert_eq!(measured.unsummarized, 0);
+    let requests = provider.requests.lock().expect("요청 목록");
+    let mapper: serde_json::Value = serde_json::from_str(&requests[1]).expect("매퍼 입력");
+    assert_eq!(
+        mapper["summaries"],
+        serde_json::json!([{ "path": "b.py", "summary": "Large user module." }])
+    );
+    assert!(!requests[1].contains("return 2"));
 }
 
 #[test]
@@ -436,16 +565,29 @@ async fn write_golden_feature_results() {
             "2,000크레딧에 닿아 {name}부터 멈춘다: {spent} micro-credits"
         );
         let call_id = format!("golden-{name}");
-        let (mapping, analysis) =
-            map_repository(&provider, &ledger, &source, paths, &model, &call_id).await;
+        let Measured {
+            mapping,
+            analysis,
+            unsummarized,
+        } = map_repository(
+            &provider,
+            &ledger,
+            &source,
+            paths,
+            &model,
+            &call_id,
+            MAX_INPUT_BYTES,
+        )
+        .await;
         println!(
-            "{name}: features={} removed={} technologies={} patterns={} withheld_patterns={} omitted_files={} total_micro_credits={} unknown_charges={}",
+            "{name}: features={} removed={} technologies={} patterns={} withheld_patterns={} omitted_files={} unsummarized={} total_micro_credits={} unknown_charges={}",
             mapping.verified.features.len(),
             mapping.verified.removed,
             analysis.technologies.len(),
             analysis.patterns.len(),
             analysis.withheld,
             mapping.omitted.len(),
+            unsummarized,
             ledger.micro_credits.load(Ordering::Relaxed),
             ledger.unknown.load(Ordering::Relaxed),
         );

@@ -171,7 +171,10 @@ pub(super) fn resolve(
         Some((range, symbol)) => (range, Some(symbol)),
         None => (rest, None),
     };
-    if !is_scorable_path(path) || symbol.is_some_and(|symbol| symbol.trim().is_empty()) {
+    if !is_scorable_path(path)
+        || is_agent_instruction(path)
+        || symbol.is_some_and(|symbol| symbol.trim().is_empty())
+    {
         return None;
     }
     let (start, end) = line_range(range)?;
@@ -214,6 +217,25 @@ fn is_scorable_path(path: &str) -> bool {
         && !path
             .split(['/', '\\'])
             .any(|part| part.ends_with(['.', ' ']))
+}
+
+/// 에이전트 지시·설정 문서는 저장소가 AI에게 거는 말이지 구현이 아니다. 근거로 인용되면 버린다.
+fn is_agent_instruction(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    let name = lower.rsplit(['/', '\\']).next().unwrap_or(&lower);
+    // 소스 파일(`claude.py`)은 이름이 같아도 지시 문서가 아니다. 문서 확장자나 확장자 없음만 본다.
+    let stem = match name.rsplit_once('.') {
+        Some((stem, "md" | "mdx" | "txt" | "rst")) => stem,
+        Some(_) => "",
+        None => name,
+    };
+    matches!(
+        stem,
+        "agents" | "claude" | "gemini" | "copilot-instructions"
+    ) || stem.ends_with("_instructions")
+        || stem.ends_with("-instructions")
+        || matches!(name, ".cursorrules" | ".windsurfrules")
+        || format!("/{lower}").contains("/.cursor/rules/")
 }
 
 /// 마스킹 표식(`[REDACTED:규칙]`)은 원본에 없는 글자라 식별자 대조에서 뺀다.

@@ -246,6 +246,7 @@ fn js_require(n: Node, src: Source) -> Option<ModuleRef> {
         line: line(n),
         imported: None,
         literal: first.and_then(|f| js_string(f, src)).is_some(),
+        current_file: false,
     })
 }
 
@@ -278,6 +279,7 @@ fn js_module_facts(root: Node, src: Source, facts: &mut RouteFacts) {
                             line: line(stmt),
                             imported: Some(imported),
                             literal: true,
+                            current_file: false,
                         };
                         facts.imports.push((src.text(local).to_owned(), r));
                     }
@@ -529,6 +531,7 @@ fn py_module_facts(root: Node, src: Source, facts: &mut RouteFacts) {
                         line: line(stmt),
                         imported: Some(name.to_owned()),
                         literal: true,
+                        current_file: false,
                     };
                     facts.imports.push((local.to_owned(), r));
                 }
@@ -721,6 +724,7 @@ fn rust_call(call: Node, src: Source) -> Option<CallFact> {
             line: 0,
             imported: None,
             literal: false,
+            current_file: false,
         }),
         last_member: None,
         last_call: last_call.ok().flatten(),
@@ -757,13 +761,7 @@ fn rust_last_call(a: &[Node], src: Source) -> Result<Option<Vec<String>>, ()> {
         }
         "field_expression" => {
             let root = chain_root(x, src, "call_expression", &["field_expression"], "value");
-            let fresh = root.is_some_and(|r| {
-                let r: Vec<&str> = r
-                    .split("::")
-                    .filter(|s| !s.trim().starts_with('<'))
-                    .collect();
-                r.ends_with(&["Router", "new"])
-            });
+            let fresh = root.is_some_and(|r| rust_router_new(&r));
             let mut node = x;
             let mut nested = false;
             for _ in 0..MAX_CHAIN {
@@ -783,6 +781,16 @@ fn rust_last_call(a: &[Node], src: Source) -> Result<Option<Vec<String>>, ()> {
         }
         _ => Err(()),
     }
+}
+
+/// 호출 대상 표기가 axum `Router::new`(제네릭 인자 무시)인지.
+fn rust_router_new(target: &str) -> bool {
+    let parts: Vec<&str> = target
+        .split("::")
+        .map(str::trim)
+        .filter(|s| !s.starts_with('<'))
+        .collect();
+    parts.ends_with(&["Router", "new"])
 }
 
 /// 호출 체인이 `let name = ...`의 값이면 `name`, 함수 꼬리 식이면 [`rust_tail_local`].
@@ -837,6 +845,13 @@ fn rust_tail_local(block: Node, expr: Node, src: Source) -> Option<String> {
 /// 부를 수 있고, impl·중첩 함수는 부를 수 없는 합성 이름으로 내보낸다. 꼬리 식이 체인이면
 /// 그 체인을 값으로 받은 합성 바인딩을 만든다.
 fn rust_fn_facts(function: Node, src: Source, facts: &mut RouteFacts) {
+    // 블록 안 `fn name()`은 그 블록 전체에서 같은 이름 최상위 함수를 가린다. 생성자를 모르는
+    // 바인딩으로 남겨 `name()` 호출이 최상위 함수로 풀리지 않게 한다.
+    if let Some(block) = function.parent().filter(|p| p.kind() == "block") {
+        let scope = (block.start_byte(), block.end_byte());
+        let name = src.field(function, "name");
+        facts.bindings.push(binding(name, "", Vec::new(), scope));
+    }
     let Some(body) = function.child_by_field_name("body") else {
         return;
     };
@@ -853,18 +868,19 @@ fn rust_fn_facts(function: Node, src: Source, facts: &mut RouteFacts) {
     let synthetic = format!("fn@{}", function.start_byte());
     if local == synthetic {
         // `inner()`처럼 다른 함수 결과를 그대로 돌려주면 어느 Router인지 모른다. 내보내지 않아
-        // 이 함수를 붙이는 마운트는 따라갈 수 없는 참조가 된다.
-        let forwards = tail
-            .child_by_field_name("function")
-            .is_none_or(|f| f.kind() != "field_expression");
-        if forwards {
-            return;
-        }
+        // 이 함수를 붙이는 마운트는 따라갈 수 없는 참조가 된다. `Router::new()`를 바로 돌려주면
+        // 새 Router다.
         let Some(constructor) =
             chain_root(tail, src, "call_expression", &["field_expression"], "value")
         else {
             return;
         };
+        let forwards = tail
+            .child_by_field_name("function")
+            .is_none_or(|f| f.kind() != "field_expression");
+        if forwards && !rust_router_new(&constructor) {
+            return;
+        }
         let scope = (function.start_byte(), function.end_byte());
         facts
             .bindings
@@ -886,7 +902,7 @@ fn rust_module_facts(root: Node, src: Source, facts: &mut RouteFacts) {
         match item.kind() {
             "mod_item" if item.child_by_field_name("body").is_none() => {
                 let name = src.field(item, "name");
-                names.push((name.to_owned(), name.to_owned()));
+                names.push((name.to_owned(), name.to_owned(), false));
             }
             "use_declaration" => {
                 if let Some(arg) = item.child_by_field_name("argument") {
@@ -895,24 +911,26 @@ fn rust_module_facts(root: Node, src: Source, facts: &mut RouteFacts) {
             }
             _ => {}
         }
-        for (local, imported) in names {
+        for (local, imported, current_file) in names {
             let r = ModuleRef {
                 line: line(item),
                 imported: Some(imported),
                 literal: true,
+                current_file,
             };
             facts.imports.push((local, r));
         }
     }
 }
 
-/// `use` 트리의 (지역 이름, 원래 이름). `{self}`는 바깥 경로의 마지막 이름이고 glob은 버린다.
+/// `use` 트리의 (지역 이름, 원래 이름, 현재 파일 항목인지). `{self}`는 바깥 경로의 마지막
+/// 이름이고 glob은 버린다. `self::name`·`self::{name}`만 현재 파일 항목이다.
 fn rust_use_locals(
     n: Node,
     src: Source,
     parent: Option<&str>,
     depth: usize,
-    out: &mut Vec<(String, String)>,
+    out: &mut Vec<(String, String, bool)>,
 ) {
     if depth > MAX_CHAIN || out.len() >= MAX_CHAIN * 16 {
         return;
@@ -921,24 +939,35 @@ fn rust_use_locals(
         "scoped_identifier" => src.field(p, "name").to_owned(),
         _ => src.text(p).to_owned(),
     };
+    let here = |p: Node| match p.kind() {
+        "identifier" => parent == Some("self"),
+        "scoped_identifier" => {
+            parent.is_none()
+                && p.child_by_field_name("path")
+                    .is_some_and(|q| q.kind() == "self")
+        }
+        _ => false,
+    };
     match n.kind() {
         "identifier" | "scoped_identifier" => {
             let name = last(n);
-            out.push((name.clone(), name));
+            out.push((name.clone(), name, here(n)));
         }
         "self" => {
             if let Some(p) = parent {
-                out.push((p.to_owned(), p.to_owned()));
+                out.push((p.to_owned(), p.to_owned(), false));
             }
         }
         "use_as_clause" => {
-            let imported = match n.child_by_field_name("path").map(last) {
+            let path = n.child_by_field_name("path");
+            let current = path.is_some_and(here);
+            let imported = match path.map(last) {
                 Some(s) if s == "self" => parent.map(str::to_owned),
                 other => other,
             };
             let alias = src.field(n, "alias");
             if let Some(imported) = imported.filter(|_| alias != "_") {
-                out.push((alias.to_owned(), imported));
+                out.push((alias.to_owned(), imported, current));
             }
         }
         "scoped_use_list" => {

@@ -183,6 +183,9 @@ pub struct ModuleRef {
     pub imported: Option<String>,
     /// 지정자가 문자열 상수가 아니면(`require(name)`) `false`. 따라갈 수 없다.
     pub literal: bool,
+    /// Rust `use self::name`처럼 경로가 현재 파일의 항목을 가리키면 `true`. 그래프는 자기 자신
+    /// 간선을 버리므로 현재 파일의 export로 찾는다.
+    pub current_file: bool,
 }
 
 /// 모듈이 내보내는 이름 한 건. `module.exports = r`은 `module.exports`, `export default r`은
@@ -618,6 +621,7 @@ static AMBIGUOUS: ModuleRef = ModuleRef {
     line: 0,
     imported: None,
     literal: false,
+    current_file: false,
 };
 
 /// 참조를 #37 그래프 간선으로 따라가 대상 파일과 내보낸 이름을 찾는다.
@@ -699,30 +703,40 @@ fn resolve_call(project: &Project, from: usize, call: &CallFact, path: &[String]
         .filter(|(local, _)| local == head)
         .map(|(_, r)| r)
         .collect();
-    // 같은 이름 지역 변수(클로저 등)가 보이면 함수가 아니다.
-    let shadowed = facts
-        .bindings
-        .iter()
-        .any(|b| &b.name == head && b.scope_start <= call.offset && call.offset < b.scope_end);
+    // 같은 이름 지역 변수(클로저 등)·블록 안 함수가 보이면 최상위 함수가 아니다. 값 이름은
+    // `api::routes()`의 모듈 경로를 가리지 않는다.
+    let shadowed = member.is_none()
+        && facts
+            .bindings
+            .iter()
+            .any(|b| &b.name == head && b.scope_start <= call.offset && call.offset < b.scope_end);
     match (refs.as_slice(), member) {
+        // `use self::routes as local;`은 현재 파일 함수다. 그래프는 자기 자신 간선을 버린다.
+        ([r], None) if !shadowed && r.current_file => match r.imported.as_deref() {
+            Some(name) => local_fn(facts, from, name),
+            None => Target::Unknown(None),
+        },
         ([r], _) if !shadowed => match resolve_ref(project, from, r, member) {
             Target::Unknown(_) => Target::Unknown(None),
             target => target,
         },
-        ([], None) if !shadowed => {
-            let locals: BTreeSet<&Option<String>> = facts
-                .exports
-                .iter()
-                .filter(|x| &x.name == head)
-                .map(|x| &x.local)
-                .collect();
-            if locals.len() == 1 {
-                Target::Export(from, head.clone())
-            } else {
-                Target::Unknown(None)
-            }
-        }
+        ([], None) if !shadowed => local_fn(facts, from, head),
         _ => Target::Unknown(None),
+    }
+}
+
+/// 파일 `from`의 최상위 함수 `name`이 돌려주는 Router. 같은 이름 export가 하나여야 한다.
+fn local_fn(facts: &RouteFacts, from: usize, name: &str) -> Target {
+    let locals: BTreeSet<&Option<String>> = facts
+        .exports
+        .iter()
+        .filter(|x| x.name == name)
+        .map(|x| &x.local)
+        .collect();
+    if locals.len() == 1 {
+        Target::Export(from, name.to_owned())
+    } else {
+        Target::Unknown(None)
     }
 }
 

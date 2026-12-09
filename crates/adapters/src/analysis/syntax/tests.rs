@@ -706,3 +706,70 @@ fn constant_templates_resolve_and_wide_use_lists_are_bounded() {
     );
     assert_eq!(f.issues[0].detail.as_deref(), Some("use_tree_limit"));
 }
+
+#[test]
+fn go_single_grouped_aliased_and_blank_imports() {
+    let src = "package main\n\nimport \"fmt\"\nimport (\n\t\"net/http\"\n\tg \"github.com/gin-gonic/gin\"\n\t_ \"gorm.io/driver/sqlite\"\n\t. \"example.com/app/users\"\n\traw `example.com/app/raw`\n)\n\nfunc main() {}\n";
+    let f = extract_file("hello.go", src).expect("go");
+    let go = |path: &str| ImportSpec::GoImport { path: path.into() };
+    assert_eq!(
+        imports(&f),
+        vec![
+            (3, go("fmt")),
+            (5, go("net/http")),
+            (6, go("github.com/gin-gonic/gin")),
+            (7, go("gorm.io/driver/sqlite")),
+            (8, go("example.com/app/users")),
+            (9, go("example.com/app/raw")),
+        ]
+    );
+}
+
+#[test]
+fn go_imports_split_into_local_edges_and_external_modules() {
+    let sources = [
+        (
+            "hello.go",
+            "package main\nimport (\n\t\"github.com/gin-gonic/gin\"\n\t\"example.com/app/users\"\n\t\"net/http\"\n)\n",
+        ),
+        (
+            "users/routers.go",
+            "package users\nimport \"github.com/gin-gonic/gin\"\n",
+        ),
+        ("users/models.go", "package users\n"),
+        ("users/unit_test.go", "package users\n"),
+    ];
+    let files: Vec<_> = sources
+        .iter()
+        .map(|(path, src)| extract_file(path, src).expect("go"))
+        .collect();
+    let paths: Vec<_> = sources.iter().map(|(path, _)| *path).collect();
+    let graph = build_graph(&files, &paths);
+    // 내부 패키지는 테스트 아닌 파일마다 간선이 된다.
+    let edges: Vec<_> = graph
+        .edges
+        .iter()
+        .map(|e| (e.from.as_str(), e.to.as_str()))
+        .collect();
+    assert_eq!(
+        edges,
+        [
+            ("hello.go", "users/models.go"),
+            ("hello.go", "users/routers.go")
+        ]
+    );
+    // 외부 import는 module 경로를 그대로 남긴다. 표준 라이브러리도 외부다.
+    let external: Vec<_> = graph
+        .external
+        .iter()
+        .map(|e| (e.from.as_str(), e.module.as_str()))
+        .collect();
+    assert_eq!(
+        external,
+        [
+            ("hello.go", "github.com/gin-gonic/gin"),
+            ("hello.go", "net/http"),
+            ("users/routers.go", "github.com/gin-gonic/gin"),
+        ]
+    );
+}

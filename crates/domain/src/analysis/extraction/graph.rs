@@ -20,6 +20,7 @@ pub enum Language {
     JavaScript,
     Python,
     Rust,
+    Go,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
@@ -68,6 +69,8 @@ pub enum ImportSpec {
     RustUse { path: Vec<String>, public: bool },
     /// Rust `extern crate name;`.
     RustExternCrate { name: String },
+    /// Go `import "path"`. 별칭·`_`·`.`은 그래프에 영향이 없어 버린다.
+    GoImport { path: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -303,7 +306,47 @@ fn resolve(
         }],
         ImportSpec::RustUse { path, public } => vec![rust.resolve_use(&f.path, path, *public)],
         ImportSpec::RustExternCrate { name } => vec![Resolved::External(name.clone())],
+        ImportSpec::GoImport { path } => resolve_go(path, idx),
     }
+}
+
+/// Go 패키지는 디렉터리다. 첫 구간에 `.`이 있는 import 경로가 저장소 안의 디렉터리로 끝나면
+/// (가장 긴 것) 그 디렉터리의 테스트 아닌 `.go` 파일마다 간선을 만든다. 아니면 외부 import다.
+// shortcut: go.mod의 module 경로를 쓰지 않아 외부 경로가 저장소 디렉터리 이름과 같은 구간으로
+// 끝나면 내부로 잘못 본다. 점 없는 module 이름과 루트 패키지는 외부로 둔다. build_graph가 manifest를 받으면 바꾼다.
+fn resolve_go(path: &str, idx: &PathIndex) -> Vec<Resolved> {
+    let external = || vec![Resolved::External(path.to_owned())];
+    if !path
+        .split('/')
+        .next()
+        .is_some_and(|first| first.contains('.'))
+    {
+        return external();
+    }
+    let Some(target) = idx
+        .dirs
+        .iter()
+        .filter(|d| {
+            path.strip_suffix(d.as_str())
+                .is_some_and(|rest| rest.ends_with('/'))
+        })
+        .max_by_key(|d| d.len())
+    else {
+        return external();
+    };
+    let mut files: Vec<_> = idx
+        .files
+        .iter()
+        .filter(|f| dir(f) == target && f.ends_with(".go") && !f.ends_with("_test.go"))
+        .collect();
+    files.sort();
+    if files.is_empty() {
+        return external();
+    }
+    files
+        .into_iter()
+        .map(|f| Resolved::Local((*f).to_owned(), EdgeKind::Static, Vec::new()))
+        .collect()
 }
 
 fn describe(spec: &ImportSpec) -> String {
@@ -320,6 +363,7 @@ fn describe(spec: &ImportSpec) -> String {
         ImportSpec::RustMod { name } => format!("mod {name}"),
         ImportSpec::RustUse { path, .. } => path.join("::"),
         ImportSpec::RustExternCrate { name } => name.clone(),
+        ImportSpec::GoImport { path } => path.clone(),
     }
 }
 

@@ -42,6 +42,7 @@ pub fn language_for(path: &str) -> Option<Language> {
         "js" | "jsx" | "mjs" | "cjs" => Some(Language::JavaScript),
         "py" => Some(Language::Python),
         "rs" => Some(Language::Rust),
+        "go" => Some(Language::Go),
         _ => None,
     }
 }
@@ -55,6 +56,7 @@ fn grammar(path: &str, language: Language) -> tree_sitter::Language {
         Language::JavaScript => tree_sitter_javascript::LANGUAGE.into(),
         Language::Python => tree_sitter_python::LANGUAGE.into(),
         Language::Rust => tree_sitter_rust::LANGUAGE.into(),
+        Language::Go => tree_sitter_go::LANGUAGE.into(),
     }
 }
 
@@ -132,6 +134,7 @@ pub fn extract_all(
         Language::TypeScript | Language::JavaScript => js(root, src, &mut out),
         Language::Python => python(root, src, &mut out),
         Language::Rust => rust(root, src, &mut out),
+        Language::Go => go(root, src, &mut out),
     }
     let facts = facts::collect(root, src, language);
     Some((out, facts))
@@ -547,6 +550,28 @@ fn py_from(n: Node, src: Source, out: &mut FileExtraction) {
             names,
         },
     );
+}
+
+// ---- Go ----
+
+/// `import "p"`, `import ( a "p"; _ "q" )`의 경로. 심볼은 아직 뽑지 않는다.
+fn go(root: Node, src: Source, out: &mut FileExtraction) {
+    walk(root, |n| match n.kind() {
+        "ERROR" => false,
+        "import_spec" => {
+            if let Some(path) = n.child_by_field_name("path") {
+                let path = src.text(path).trim_matches(|c| c == '"' || c == '`');
+                out.import(
+                    n,
+                    ImportSpec::GoImport {
+                        path: path.to_owned(),
+                    },
+                );
+            }
+            false
+        }
+        _ => true,
+    });
 }
 
 // ---- Rust ----

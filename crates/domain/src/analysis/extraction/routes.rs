@@ -362,6 +362,7 @@ fn imports(file: &FileExtraction, module: &str) -> bool {
             .find(|s| !s.is_empty())
             .is_some_and(|s| s == module),
         ImportSpec::RustExternCrate { name } => name == module,
+        ImportSpec::GoImport { path } => within(path, '/'),
     })
 }
 

@@ -87,5 +87,8 @@ fn user_cap_refuses_until_the_same_reset_and_is_off_when_unset() {
         })
     );
     // 상한보다 큰 호출은 기다려도 시작할 수 없다.
-    assert_eq!(admit_user(Some(100), 0, 101, now), Err(Refusal::ExceedsDailyLimit));
+    assert_eq!(
+        admit_user(Some(100), 0, 101, now),
+        Err(Refusal::ExceedsDailyLimit)
+    );
 }

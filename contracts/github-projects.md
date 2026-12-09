@@ -2,6 +2,7 @@
 
 > **[확인]** 2026-12-08 #286 `POST /projects`·#287 범위 `GET /projects/{project_id}`를 포함한 #279의 설치·사용자 Integration, #285의 Project 영속화(설치·저장소 차단 반영)와 #280 설치 webhook 수신·live reconciliation, #281 연결 시 사용자 접근 검증, #282 설치 시작·setup·재인증 callback, #284 선택 가능 저장소 목록, #321 차단 기록의 Project 제한, #286 Project 생성 route, #287의 접근 차단 조회 계약(조회 시 현재 접근 재확인과 403/503 보류 포함), #34 사용자 연결 해제와 자격 증명 저장 정책이다.
 > **[확인]** 2026-12-09 #379 Project 캐시 목록(코드 기준)과 요약 캐시의 Project FK cascade(CI 통과)를 기록했다. 세부는 #379 절에 있다.
+> **[확인]** 2026-12-09 #412 worker의 만료·폐기 세션과 연결 state 주기 정리를 기록했다. 세부는 #282 part A 절에 있다.
 > 근거: `crates/domain/src/github_integration.rs`, `crates/adapters/src/github_integrations.rs`,
 > `crates/adapters/migrations/20261201154000_create_github_integrations.sql`, `crates/adapters/src/projects.rs`,
 > `crates/adapters/migrations/20261201170000_create_projects.sql`, `crates/adapters/src/github_user_access.rs`, `crates/app/src/github_connect.rs`,
@@ -186,7 +187,7 @@ DB 오류 `Store`는 내부 오류로 처리한다. 현재 endpoint·ApiError �
 
 **[확인]** 연결 state는 32바이트 난수(base64url 43자)이고 SHA-256만 저장한다. 목적(install/reauthorize)·서비스 사용자·세션에
 묶이며 DB 시계로 10분 뒤 만료된다. 같은 사용자·같은 세션·같은 목적의 미사용·미만료 state만 한 번 소비한다.
-틀린 값·다른 세션·다른 사용자·만료·재사용은 행을 바꾸지 않고 거부한다. 세션이 폐기됐거나 절대 만료를 넘었거나 사용자 삭제가 시작되면 발급(install은 401, reauthorize 단계는 `invalid`)과 소비 모두 거부한다. 유휴 만료는 호출 직전 `sessions::validate`가 확인한다. 만료·소비된 행은 `connection_states::purge_dead`로 지운다. **[미결정]** 이 정리 함수를 주기 실행에 연결하는 일은 후속이다(`sessions::purge_dead`도 현재 호출하는 곳이 없다). state는 CSRF·상관관계 용도이며 권한이 아니다.
+틀린 값·다른 세션·다른 사용자·만료·재사용은 행을 바꾸지 않고 거부한다. 세션이 폐기됐거나 절대 만료를 넘었거나 사용자 삭제가 시작되면 발급(install은 401, reauthorize 단계는 `invalid`)과 소비 모두 거부한다. 유휴 만료는 호출 직전 `sessions::validate`가 확인한다. 만료·소비된 행은 `connection_states::purge_dead`로 지운다. **[확인]** 2026-12-09 #412 worker 프로세스가 `crates/app/src/purge.rs`로 `sessions::purge_dead`를 먼저, 이어서 `connection_states::purge_dead`를 시작 직후와 `UNFOLDING_PURGE_INTERVAL_SECS`(기본 3600, 1~86400)마다 실행한다. **[추론]** 둘 다 단일 `DELETE`(`connection_states::purge_dead`, `sessions::purge_dead`)라 replica가 여럿이어도 무해하다. 실패는 안정 코드 `purge_failed`만 로그에 남기고 다음 주기에 다시 하며 worker는 계속 돈다. 로그에는 정리 이름과 삭제 행 수만 있고 state 값·세션 ID·사용자 ID는 없다. 근거: `crates/app/src/purge.rs`, `crates/app/src/main.rs`(worker가 시작·종료 시 대기), `crates/app/src/config.rs`, `crates/app/tests/purge.rs`. state는 CSRF·상관관계 용도이며 권한이 아니다.
 웹(#313)이 서버 액션에서 install을 호출하므로 브라우저 쿠키가 아닌 서버 저장 state를 쓴다.
 
 **[확인]** `POST /integrations/github/install`: `Origin`이 웹 origin과 다르거나 없으면 forbidden/403,

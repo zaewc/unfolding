@@ -1,8 +1,8 @@
 # 변경 영향 범위 fixture
 
 > **[제안]** #62 영향 범위 분석의 입출력 계약(impact-set-v1)과 합성 사례.
-> 영향 계산 함수는 아직 없다. 이 fixture는 구현이 맞춰야 할 기대값이다.
-> 실제 #37 graph 대신 필요한 필드만 가진 합성 graph를 쓴다.
+> 영향 계산은 `crates/domain/src/analysis/incremental/impact.rs`의 순수 함수 `impact`이고, 이 fixture를 테스트가 소비한다.
+> 사례는 필요한 필드만 가진 합성 graph를 쓴다. 실제 #37 graph는 `Graph::from_module_graph`로 같은 입력으로 바꾼다.
 
 ## 입력
 
@@ -27,7 +27,16 @@
 3. 삭제된 파일을 import하던 모듈은 `import_target_deleted`로 포함한다.
 4. `graph.unsupported`의 모듈은 변경과 무관해도 `possibly_impacted_unresolved`로 표시하고 `partial`을 `true`로 한다.
 5. `project_wide_patterns`에 맞는 변경은 모든 모듈을 `project_wide`로 포함한다.
-6. 참조 ID는 영향받은 모듈을 가리키는 것만 낸다.
+6. 참조 ID는 영향받은 모듈을 가리키는 것만 낸다. `possibly_impacted_unresolved` 모듈만 가리키는 참조는 내지 않는다(`partial`로 불완전함을 알린다).
+
+구현이 정한 세부 **[제안]**:
+
+- 판정은 파일(모듈) 단위다. #37 graph의 심볼에는 선언 줄만 있어 파일 안의 어느 심볼이 바뀌었는지 알 수 없으므로, 심볼 단위로 좁히지 않는다.
+- `impacted_modules` 순서: 변경 → 직접 importer(`imports_changed`·`import_target_deleted`) → 전이 importer 단계 순서이고, 같은 단계 안에서는 경로순이다. 해석 못한 모듈은 맨 뒤다.
+- 한 모듈이 바뀐 파일과 삭제된 파일을 모두 import하면 `imports_changed`를 쓴다. 삭제 파일 importer의 importer는 `transitive_import`다.
+- 삭제된 파일은 `graph.modules`에 있어도 영향 집합에 넣지 않는다. `added`는 `changed`와 같이 다룬다.
+- `project_wide_patterns`는 경로가 아니라 파일 이름에 맞춘다(`*`만 와일드카드). 그래서 `apps/web/package.json`도 프로젝트 전체 변경이다. 프로젝트 전체 변경이면 모든 모듈을 넣었으므로 `partial`은 `false`다.
+- #37 graph의 `unsupported`는 이유와 상관없이 모두 "해석 못함"으로 본다.
 
 ## 사례
 
@@ -43,6 +52,6 @@
 
 ## 검증 상태
 
-- **[추론]** 이 fixture를 소비하는 테스트는 아직 없다. 영향 계산 구현과 함께 연결한다.
-- `project_wide_patterns`와 `partial` 처리는 [제안]이다. 구현 전에 #63 stale 정책과 맞춰 확정한다.
-- 실제 #37 graph와 #43 학습 reference 인덱스 연결은 그 이슈들이 끝난 뒤 한다. 이 fixture 통과를 통합 완료로 보지 않는다.
+- **[미결정]** `impact.rs`의 `fixture_cases_match_expected`가 일곱 사례를 모두 비교한다. 이 환경에서는 로컬 실행을 못 했으므로 CI 통과 전까지 확인되지 않았다.
+- `project_wide_patterns`와 `partial` 처리는 [제안]이다. #63 stale 정책을 정할 때 함께 확정한다.
+- 변경 파일 목록을 만드는 코드(baseline과 target 비교)와 기능·기술·레슨 참조를 `references`로 모으는 코드는 아직 없다. 실제 이벤트·job 연동은 M3 이후 통합 단계에서 한다. 이 fixture 통과를 통합 완료로 보지 않는다.

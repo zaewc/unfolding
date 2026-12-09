@@ -58,13 +58,13 @@ export function PracticeQuestion({ question, number, result, onSubmit }: {
       className="my-6"
       onSubmit={(event) => { event.preventDefault(); setTried(true); if (answer) {onSubmit?.(answer);} }}
     >
-      <fieldset className="m-0 rounded border border-border p-4">
+      <fieldset className="m-0 min-w-0 rounded border border-border p-4">
         <legend className="px-1 font-semibold [overflow-wrap:anywhere]">문항 {number}. {question.prompt}</legend>
         {question.type === "multiple_choice" ? (
           <>
             <p className="mt-0 text-sm">{question.multiple ? "정답을 모두 고르세요." : "하나를 고르세요."}</p>
             {question.options.map((option) => (
-              <label key={option.id} className="my-2 flex items-start gap-2 [overflow-wrap:anywhere]">
+              <label key={option.id} className="my-2 flex min-h-11 items-center gap-2 [overflow-wrap:anywhere]">
                 <input
                   type={question.multiple ? "checkbox" : "radio"}
                   name={question.id}
@@ -81,7 +81,7 @@ export function PracticeQuestion({ question, number, result, onSubmit }: {
             <label key={index} className="my-2 flex flex-wrap items-center gap-2">
               <span>빈칸 {index + 1}</span>
               <input
-                className="min-w-0 flex-1 rounded border border-muted bg-elevated px-2 py-1 font-mono"
+                className="min-h-11 min-w-0 flex-[1_1_10rem] rounded border border-muted bg-elevated px-2 font-mono text-base"
                 value={value}
                 onChange={(event) => { setDraft(draft.map((v, i) => (i === index ? event.target.value : v))); }}
               />

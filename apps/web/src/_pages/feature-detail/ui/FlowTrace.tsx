@@ -63,7 +63,7 @@ export function FlowTrace({ flow, base, query, back, lessonBase }: {
                   <p className={`m-0 ${small}`}>
                     {i + 1}. {ROLE_TEXT[step.role]} · {EVIDENCE_TEXT[evidence]}{at >= 0 ? ` · 추적 ${at + 1}/${path.length}` : ""}{isSelected ? " · 선택됨" : ""}
                   </p>
-                  <Link className="font-semibold underline" href={link(step)} replace scroll={false} aria-current={isSelected ? "step" : undefined}>{step.title}</Link>
+                  <Link className="inline-flex min-h-11 items-center font-semibold underline" href={link(step)} replace scroll={false} aria-current={isSelected ? "step" : undefined}>{step.title}</Link>
                   <p className={`m-0 ${small}`}>{first ? <><code>{first.path}</code> · {lines(first.startLine, first.endLine)}</> : "연결된 코드 근거 없음 — 미해결 단계"}</p>
                   {step.loop ? <p className={`m-0 mt-2 ${small}`}>↻ 반복 경계(접힘): {step.loop} — 한 번의 구조만 표시</p> : null}
                   {step.branches?.length ? (
@@ -81,7 +81,7 @@ export function FlowTrace({ flow, base, query, back, lessonBase }: {
         <aside aria-labelledby="panel-title" className="mt-8 self-start border-t border-border pt-4 lg:sticky lg:top-4 lg:mt-0 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-6">
           <FocusRescue target="panel-title" />
           <h2 id="panel-title" tabIndex={-1}>{index + 1}. {selected.title}</h2>
-          <a className="text-sm text-primary underline" href={`#step-${selected.id}`}>선택 단계로 이동</a>
+          <a className="inline-flex min-h-11 items-center text-sm text-primary underline" href={`#step-${selected.id}`}>선택 단계로 이동</a>
           <p>{selected.does}</p>
           <Values label="입력" items={selected.inputs} />
           <Values label="출력" items={selected.outputs} />
@@ -94,7 +94,7 @@ export function FlowTrace({ flow, base, query, back, lessonBase }: {
                 next={pos < path.length - 1 ? flowHref(base, query, path[pos + 1].id, traced) : undefined}
                 end={pos === path.length - 1 ? (trace.boundary ? "마지막 추적 단계입니다. 미확인 경계에서 멈췄습니다." : "마지막 추적 단계입니다. 흐름의 끝입니다.") : undefined}
               />
-              <Link className="mt-2 inline-block text-primary underline" replace scroll={false} href={flowHref(base, query, selected.id)}>추적 끝내기</Link>
+              <Link className="mt-2 inline-flex min-h-11 items-center text-primary underline" replace scroll={false} href={flowHref(base, query, selected.id)}>추적 끝내기</Link>
             </>
           ) : (
             <div className="flex flex-wrap gap-2">
@@ -107,7 +107,7 @@ export function FlowTrace({ flow, base, query, back, lessonBase }: {
             <div key={`${ref.path}:${ref.startLine}`}>
               <p className="m-0 text-sm"><code>{ref.path}</code> · {ref.symbol} · {lines(ref.startLine, ref.endLine)} · blob <code>{ref.blobSha.slice(0, 7)}</code></p>
               {ref.excerpt ? (
-                <pre tabIndex={0} aria-label={`${ref.path} 발췌`} className="my-2 overflow-x-auto rounded border border-border bg-surface p-3 text-sm"><code>{ref.excerpt}</code></pre>
+                <pre tabIndex={0} role="region" aria-label={`${ref.path} 발췌`} className="my-2 overflow-x-auto rounded border border-border bg-surface p-3 text-sm"><code>{ref.excerpt}</code></pre>
               ) : null}
             </div>
           )) : <p className="text-sm">이 단계는 확인된 코드 근거가 없어 미해결입니다. 발췌를 만들어 보여주지 않습니다.</p>}

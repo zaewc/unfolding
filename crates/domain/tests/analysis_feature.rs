@@ -219,3 +219,29 @@ fn only_references_to_declared_symbols_are_direct() {
     let verified = verify(vec![candidate("f", &["a.py:2#login"])], &excerpts, &other);
     assert_eq!(verified.features[0].level, EvidenceLevel::Partial);
 }
+
+#[test]
+fn agent_instruction_documents_are_never_evidence() {
+    let excerpts = [
+        excerpt("AGENTS.md", 1, "Use JWT auth\n"),
+        excerpt("docs/BACKEND_INSTRUCTIONS.md", 1, "Test the API\n"),
+        excerpt(".github/copilot-instructions.md", 1, "Be nice\n"),
+        excerpt("CLAUDE.md", 1, "Rules\n"),
+        excerpt("app.py", 1, APP),
+    ];
+    for reference in [
+        "AGENTS.md:1",
+        "docs/BACKEND_INSTRUCTIONS.md:1",
+        ".github/copilot-instructions.md:1",
+        "CLAUDE.md:1",
+    ] {
+        assert!(one(reference, &excerpts).features.is_empty(), "{reference}");
+    }
+    let verified = verify(
+        vec![candidate("Auth", &["AGENTS.md:1", "app.py:7"])],
+        &excerpts,
+        &ModuleGraph::default(),
+    );
+    assert_eq!(verified.features[0].evidence.len(), 1);
+    assert_eq!(verified.features[0].evidence[0].path, "app.py");
+}

@@ -1,0 +1,17 @@
+{
+  "case": "python-pipfile",
+  "contract_version": "manifest-v1",
+  "manifests": [
+    {"path": "Pipfile", "ecosystem": "python", "lockfile": "Pipfile.lock"}
+  ],
+  "dependencies": [
+    {"ecosystem": "python", "manifest_path": "Pipfile", "name": "Django", "declared": "==4.2.7", "resolved": "4.2.7", "scope": "runtime", "source": "registry"},
+    {"ecosystem": "python", "manifest_path": "Pipfile", "name": "flask-login", "declared": "@master", "resolved": null, "scope": "runtime", "source": "git"},
+    {"ecosystem": "python", "manifest_path": "Pipfile", "name": "local-pkg", "declared": null, "resolved": null, "scope": "runtime", "source": "path"},
+    {"ecosystem": "python", "manifest_path": "Pipfile", "name": "requests", "declared": "*", "resolved": "2.32.3", "scope": "runtime", "source": "registry"},
+    {"ecosystem": "python", "manifest_path": "Pipfile", "name": "urllib3", "declared": ">=2.0", "resolved": "2.2.3", "scope": "runtime", "source": "registry"},
+    {"ecosystem": "python", "manifest_path": "Pipfile", "name": "pytest", "declared": ">=8", "resolved": "8.3.3", "scope": "dev", "source": "registry"},
+    {"ecosystem": "python", "manifest_path": "Pipfile", "name": "sphinx", "declared": "*", "resolved": "8.1.3", "scope": "dev", "source": "registry"}
+  ],
+  "unsupported": []
+}

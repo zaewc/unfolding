@@ -5,8 +5,8 @@
 //! 계약과 기대값은 `tests/fixtures/analysis/manifest/`에 있다.
 //!
 //! 지원: npm(`package.json`, `package-lock.json` v1–v3, `yarn.lock` v1의 version), Python(`requirements*.txt`), Go(`go.mod`),
-//! Cargo(`Cargo.toml`, `Cargo.lock`, workspace 상속), Python `pyproject.toml`(PEP 621·735, Poetry).
-//! Pipfile manifest와 pnpm·Poetry·uv lockfile, v1이 아닌 `yarn.lock`은 `unsupported`로 남긴다.
+//! Cargo(`Cargo.toml`, `Cargo.lock`, workspace 상속), Python `pyproject.toml`(PEP 621·735, Poetry),
+//! `Pipfile`(`Pipfile.lock`). pnpm·Poetry·uv lockfile과 v1이 아닌 `yarn.lock`은 `unsupported`로 남긴다.
 
 use std::collections::{HashMap, HashSet};
 
@@ -163,12 +163,23 @@ pub fn extract<'a>(files: &'a [SourceFile<'a>]) -> Extraction {
             .collect(),
         used_locks: HashSet::new(),
     };
+    let pipfile_locks: Vec<(&str, Option<Value>)> = files
+        .iter()
+        .filter(|f| file_name(f.path) == "Pipfile.lock")
+        .map(|f| (f.path, json(f.content)))
+        .collect();
+    let mut pipfile_used: HashSet<&str> = HashSet::new();
     for (path, parsed) in &npm_state.locks {
         if parsed.is_none() {
             out.skip(path, UnsupportedReason::ParseError, None);
         }
     }
     for (path, parsed) in &cargo_state.locks {
+        if parsed.is_none() {
+            out.skip(path, UnsupportedReason::ParseError, None);
+        }
+    }
+    for (path, parsed) in &pipfile_locks {
         if parsed.is_none() {
             out.skip(path, UnsupportedReason::ParseError, None);
         }
@@ -183,7 +194,11 @@ pub fn extract<'a>(files: &'a [SourceFile<'a>]) -> Extraction {
                 }
             }
             "pyproject.toml" => pyproject(f, &mut out),
-            "Pipfile" => out.skip(f.path, UnsupportedReason::ParserNotImplemented, None),
+            "Pipfile" => {
+                if let Some(lock) = pipfile(f, &pipfile_locks, &mut out) {
+                    pipfile_used.insert(lock);
+                }
+            }
             n if n.starts_with("requirements") && n.ends_with(".txt") => python(f, &mut out),
             "pnpm-lock.yaml" | "poetry.lock" | "uv.lock" => {
                 out.skip(f.path, UnsupportedReason::LockfileNotSupported, None)
@@ -214,6 +229,15 @@ pub fn extract<'a>(files: &'a [SourceFile<'a>]) -> Extraction {
     }
     for (path, parsed) in &cargo_state.locks {
         if parsed.is_some() && !cargo_state.used_locks.contains(path) {
+            out.skip(
+                path,
+                UnsupportedReason::UnrecognizedEntry,
+                Some("lockfile without manifest".to_owned()),
+            );
+        }
+    }
+    for (path, parsed) in &pipfile_locks {
+        if parsed.is_some() && !pipfile_used.contains(path) {
             out.skip(
                 path,
                 UnsupportedReason::UnrecognizedEntry,
@@ -1150,6 +1174,135 @@ fn poetry_exact(declared: &str) -> Option<String> {
     (v.starts_with(|c: char| c.is_ascii_digit()) && version_chars).then(|| v.to_owned())
 }
 
+// ---- Python Pipfile ----
+
+/// `Pipfile`. `[packages]`는 `runtime`, `[dev-packages]`와 사용자 정의 분류(`[docs]` 등)는 `dev`다.
+/// 같은 디렉터리의 `Pipfile.lock`에서 같은 분류(`default`·`develop`·분류 이름)의 버전을 쓴다.
+/// 쓴 `Pipfile.lock` 경로를 돌려준다.
+fn pipfile<'a>(
+    f: &SourceFile<'a>,
+    locks: &[(&'a str, Option<Value>)],
+    out: &mut Extraction,
+) -> Option<&'a str> {
+    let Ok(doc) = f.content.parse::<toml::Table>() else {
+        out.skip(f.path, UnsupportedReason::ParseError, None);
+        return None;
+    };
+    let lock_path = join(dir_of(f.path), "Pipfile.lock");
+    let lock = locks.iter().find(|(p, _)| *p == lock_path);
+    let used = lock.map(|(p, _)| *p);
+    out.manifests.push(Manifest {
+        path: f.path.to_owned(),
+        ecosystem: Ecosystem::Python,
+        lockfile: used.map(str::to_owned),
+    });
+    let lock_json = lock.and_then(|(_, v)| v.as_ref());
+    let mut categories: Vec<&String> = doc
+        .keys()
+        .filter(|k| !matches!(k.as_str(), "source" | "requires" | "scripts" | "pipenv"))
+        .collect();
+    // packages, dev-packages, 나머지(이름순) 순서. sort_by_key는 안정 정렬이다.
+    categories.sort_by_key(|k| match k.as_str() {
+        "packages" => 0,
+        "dev-packages" => 1,
+        _ => 2,
+    });
+    for category in categories {
+        let (scope, lock_key) = match category.as_str() {
+            "packages" => (Scope::Runtime, "default"),
+            "dev-packages" => (Scope::Dev, "develop"),
+            other => (Scope::Dev, other),
+        };
+        let Some(deps) = toml_table(doc.get(category.as_str())) else {
+            out.skip(
+                f.path,
+                UnsupportedReason::UnrecognizedEntry,
+                Some(category.clone()),
+            );
+            continue;
+        };
+        let locked = lock_json
+            .and_then(|l| l.get(lock_key))
+            .and_then(Value::as_object);
+        let mut found = Vec::new();
+        for (name, spec) in deps {
+            let Some((declared, source)) = pipfile_spec(spec) else {
+                out.skip(
+                    f.path,
+                    UnsupportedReason::UnrecognizedEntry,
+                    Some(format!("{category}.{name}")),
+                );
+                continue;
+            };
+            let resolved = match source {
+                DependencySource::Registry => {
+                    pipfile_locked(locked, name).or_else(|| declared.as_deref().and_then(pinned))
+                }
+                _ => None,
+            };
+            found.push(Dependency {
+                ecosystem: Ecosystem::Python,
+                manifest_path: f.path.to_owned(),
+                name: name.clone(),
+                declared,
+                resolved,
+                scope,
+                source,
+            });
+        }
+        found.sort_by(|a, b| a.name.cmp(&b.name));
+        out.dependencies.extend(found);
+    }
+    used
+}
+
+/// Pipfile 의존성 값 → (declared, source). git ref 키는 `ref`다. `file` URL 의존성은 해석하지 않는다.
+fn pipfile_spec(value: &toml::Value) -> Option<(Option<String>, DependencySource)> {
+    if let Some(version) = value.as_str() {
+        return Some((Some(version.to_owned()), DependencySource::Registry));
+    }
+    let t = value.as_table()?;
+    let field = |k: &str| t.get(k).and_then(toml::Value::as_str);
+    let version = field("version").map(str::to_owned);
+    if t.contains_key("git") {
+        let git_ref = field("ref").map(|r| format!("@{r}"));
+        Some((version.or(git_ref), DependencySource::Git))
+    } else if t.contains_key("path") {
+        Some((version, DependencySource::Path))
+    } else if t.contains_key("file") {
+        None
+    } else {
+        version.map(|v| (Some(v), DependencySource::Registry))
+    }
+}
+
+/// lock 분류에서 이름을 PEP 503 정규화로 비교해 `==x`의 `x`를 돌려준다. lock 키의 대소문자는
+/// pipenv 설정(`package_name_case`)에 따라 달라질 수 있다.
+fn pipfile_locked(locked: Option<&serde_json::Map<String, Value>>, name: &str) -> Option<String> {
+    let want = pep503(name);
+    let (_, entry) = locked?.iter().find(|(k, _)| pep503(k) == want)?;
+    let version = entry.get("version")?.as_str()?;
+    version.strip_prefix("==").map(str::to_owned)
+}
+
+/// PEP 503 이름 정규화: 소문자, `-`·`_`·`.` 연속은 `-` 하나.
+fn pep503(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    let mut sep = false;
+    for c in name.chars() {
+        if matches!(c, '-' | '_' | '.') {
+            sep = true;
+        } else {
+            if sep && !out.is_empty() {
+                out.push('-');
+            }
+            sep = false;
+            out.push(c.to_ascii_lowercase());
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1238,6 +1391,14 @@ mod tests {
             expected!("python-pyproject"),
         );
         check(
+            "python-pipfile",
+            &[
+                fx!("python-pipfile", "Pipfile"),
+                fx!("python-pipfile", "Pipfile.lock"),
+            ],
+            expected!("python-pipfile"),
+        );
+        check(
             "cargo-workspace",
             &[
                 fx!("cargo-workspace", "Cargo.toml"),
@@ -1261,7 +1422,6 @@ mod tests {
     #[test]
     fn unimplemented_ecosystems_are_reported_not_dropped() {
         let files = [
-            file("Pipfile", "[packages]\n"),
             file("web/pnpm-lock.yaml", "lockfileVersion: '9.0'\n"),
             file("poetry.lock", "[[package]]\n"),
             file("uv.lock", "version = 1\n"),
@@ -1271,7 +1431,6 @@ mod tests {
         assert_eq!(
             reasons(&out),
             [
-                ("Pipfile", UnsupportedReason::ParserNotImplemented, None),
                 (
                     "web/pnpm-lock.yaml",
                     UnsupportedReason::LockfileNotSupported,
@@ -1874,6 +2033,60 @@ pytest = { version = "==8.3.3", extras = ["x"] }
                 ("b/pyproject.toml", UnsupportedReason::ParseError, None),
             ]
         );
+    }
+
+    #[test]
+    fn pipfile_without_lock_uses_pins_and_reports_what_is_not_parsed() {
+        let files = [
+            file(
+                "app/Pipfile",
+                "[packages]\nflask = \"==3.0.3\"\nwheel = {file = \"https://x/w.whl\"}\nbare = {extras = [\"a\"]}\n\n[scripts]\nstart = \"python app.py\"\n",
+            ),
+            file("Pipfile.lock", "{\"default\": {}}"),
+            file("bad/Pipfile", "[packages\n"),
+            file("bad/Pipfile.lock", "{"),
+        ];
+        let out = extract(&files);
+        assert_eq!(out.manifests.len(), 1);
+        assert_eq!(out.manifests[0].lockfile, None);
+        assert_eq!(
+            deps(&out),
+            [(
+                "flask",
+                Some("==3.0.3"),
+                Some("3.0.3"),
+                DependencySource::Registry
+            )]
+        );
+        assert_eq!(
+            reasons(&out),
+            [
+                ("bad/Pipfile.lock", UnsupportedReason::ParseError, None),
+                (
+                    "app/Pipfile",
+                    UnsupportedReason::UnrecognizedEntry,
+                    Some("packages.bare")
+                ),
+                (
+                    "app/Pipfile",
+                    UnsupportedReason::UnrecognizedEntry,
+                    Some("packages.wheel")
+                ),
+                ("bad/Pipfile", UnsupportedReason::ParseError, None),
+                (
+                    "Pipfile.lock",
+                    UnsupportedReason::UnrecognizedEntry,
+                    Some("lockfile without manifest")
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn pep503_normalizes_case_and_separator_runs() {
+        assert_eq!(pep503("Flask_Login"), "flask-login");
+        assert_eq!(pep503("zope..interface"), "zope-interface");
+        assert_eq!(pep503("a-_.b"), "a-b");
     }
 
     #[test]

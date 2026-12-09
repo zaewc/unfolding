@@ -31,6 +31,9 @@ export async function PrototypeIndexPage() {
           <Link className="text-primary underline" href={`/prototype/projects/${project.id}/changes?snapshot=${project.snapshotId}`}>
             변경 기록
           </Link>
+          <Link className="text-primary underline" href="/prototype/timeline">
+            경험 시간축(Experience Timeline)
+          </Link>
         </nav>
       </main>
     </>

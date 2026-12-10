@@ -199,9 +199,18 @@ fn restore_accepts_only_reachable_states() {
     );
 
     let v = |s: &str| Some(s.to_owned());
-    assert_eq!(LessonProgress::restore(Stage::NotStarted, v("v1"), None), None);
+    assert_eq!(
+        LessonProgress::restore(Stage::NotStarted, v("v1"), None),
+        None
+    );
     assert_eq!(LessonProgress::restore(Stage::Learning, None, None), None);
-    assert_eq!(LessonProgress::restore(Stage::NotStarted, None, v("v1")), None);
-    assert_eq!(LessonProgress::restore(Stage::Verified, v("v2"), v("v1")), None);
+    assert_eq!(
+        LessonProgress::restore(Stage::NotStarted, None, v("v1")),
+        None
+    );
+    assert_eq!(
+        LessonProgress::restore(Stage::Verified, v("v2"), v("v1")),
+        None
+    );
     assert_eq!(LessonProgress::restore(Stage::Verified, None, None), None);
 }

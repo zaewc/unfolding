@@ -131,7 +131,8 @@ pub async fn read(
         .await?;
         for (kind, Json(path)) in rows {
             // 값을 되울리는 serde 메시지는 싣지 않는다.
-            let decode = |_: serde_json::Error| sqlx::Error::Protocol("invalid learning_paths row".into());
+            let decode =
+                |_: serde_json::Error| sqlx::Error::Protocol("invalid learning_paths row".into());
             if kind == "feature" {
                 features.push(serde_json::from_value(path).map_err(decode)?);
             } else {

@@ -202,7 +202,10 @@ async fn a_restarted_concept_keeps_its_last_verified_version(pool: PgPool) {
     assert!(completed_concepts(&learning.progress).contains("react.state"));
 
     // 전이로 만들 수 없는 행은 DB가 거부한다.
-    let unreachable = [("verified", Some("v2"), Some("v1")), ("learning", None, None)];
+    let unreachable = [
+        ("verified", Some("v2"), Some("v1")),
+        ("learning", None, None),
+    ];
     for (stage, version, last) in unreachable {
         let refused = sqlx::query(
             "INSERT INTO lesson_progress (project_id, user_id, concept, stage, version,
@@ -231,7 +234,14 @@ async fn blocked_progress_is_purged_and_deletion_cascades(pool: PgPool) {
     let verified = ("verified", "v1", Some("v1"));
     progress(&pool, d_owner, disconnected, verified).await;
     progress(&pool, a_owner, active, verified).await;
-    move_to(&pool, d_owner, disconnected, 1, ConnectionState::Disconnected).await;
+    move_to(
+        &pool,
+        d_owner,
+        disconnected,
+        1,
+        ConnectionState::Disconnected,
+    )
+    .await;
 
     assert_eq!(purge_blocked(&pool, week).await.unwrap(), 0);
     sqlx::query(

@@ -1,7 +1,8 @@
 # GitHub 연결 계약
 
-> **[확인]** 2026-12-08 #286 `POST /projects`·#287 범위 `GET /projects/{project_id}`를 포함한 #279의 설치·사용자 Integration, #285의 Project 영속화(설치·저장소 차단 반영)와 #280 설치 webhook 수신·live reconciliation, #281 연결 시 사용자 접근 검증, #282 설치 시작·setup·재인증 callback, #284 선택 가능 저장소 목록, #321 차단 기록의 Project 제한, #286 Project 생성 route, #287의 접근 차단 조회 계약(조회 시 현재 접근 재확인과 403/503 보류 포함), #34 사용자 연결 해제와 자격 증명 저장 정책이다.
+> **[확인]** 2026-12-08 #286 `POST /projects`·#287 범위 `GET /projects/{project_id}`를 포함한 #279의 설치·사용자 Integration, #285의 Project 영속화(설치·저장소 차단 반영)와 #280 설치 webhook 수신·live reconciliation, #281 연결 시 사용자 접근 검증, #282 설치 시작·setup·재인증 callback, #284 선택 가능 저장소 목록, #321 차단 기록의 Project 제한, #286 Project 생성 route, #287의 접근 차단 조회 계약(조회 시 현재 접근 재확인과 403/503 보류 포함), #34 사용자 연결 해제와 자격 증명 저장 정책이다. 아래 날짜별 줄(#379·#378·#412)이 이 요약을 확장한다.
 > **[확인]** 2026-12-09 #379 Project 캐시 목록(코드 기준)과 요약 캐시의 Project FK cascade(CI 통과)를 기록했다. 세부는 #379 절에 있다.
+> **[확인]** 2026-12-10 #378 소유자 결정: 정지·해제 Project는 같은 `POST /projects`로 재활성화(재분석 필요), 삭제 중은 404, 삭제 완료 뒤 새 Project. 구현 세부와 검증 상태는 #378 절에 있다.
 > **[확인]** 2026-12-09 #412 worker의 만료·폐기 세션과 연결 state 주기 정리를 기록했다. 세부는 #282 part A 절에 있다.
 > 근거: `crates/domain/src/github_integration.rs`, `crates/adapters/src/github_integrations.rs`,
 > `crates/adapters/migrations/20261201154000_create_github_integrations.sql`, `crates/adapters/src/projects.rs`,
@@ -53,14 +54,15 @@ Project와 owner 멤버십을 한 트랜잭션으로 생성한다. 성공은 Som
 
 **[제안]** 유일성은 `owner_id + repository_id + selected_branch`로 정한다(#285 제안).
 설치가 달라도 같은 조합은 동시 생성 중 하나만 성공하며 다른 owner/branch는 별개다.
-deleted tombstone도 이 키를 예약한다. 재연결·키 재사용 정책은 별도 결정이 필요하다.
+~~deleted tombstone도 이 키를 예약한다. 재연결·키 재사용 정책은 별도 결정이 필요하다.~~
+#378 소유자 결정으로 deleted tombstone은 더 이상 키를 예약하지 않고 정지·해제 Project는 같은 키로 재활성화한다(#378 절).
 
 **[확인]** `read_project(owner_id, id)`는 owner 멤버십과 양쪽 연결 상태를 검사하며
 active Project만 Some(Project), 다른 사용자·차단·대상 없음은 None, DB 실패는 오류다.
 연결 상태는 분석 진행과 독립된 active/suspended/disconnected/deleting/deleted다.
 `transition_connection`은 owner 멤버십·예상 generation과 허용 전이를 검사하고 성공 시 generation을
 1 증가시켜 true, 불일치는 false를 반환한다. active→suspended/disconnected/deleting,
-suspended→active/disconnected/deleting, disconnected→deleting, deleting→deleted만 허용한다.
+suspended→active/disconnected/deleting, disconnected→active(#378 추가)/deleting, deleting→deleted만 허용한다.
 재활성화 전 현재 접근 확인은 호출자 책임이다. deleted는 되살리지 않는다.
 기존 jobs.project_id에 값이 있으면 마이그레이션은 명시적 owner 매핑을 요구하며 실패한다.
 빈/NULL 참조는 유지하고 새 FK는 이후 고아 참조를 거부한다(자동 삭제·임의 매핑 없음).
@@ -293,7 +295,26 @@ Project의 대상 SHA는 저장하지 않으며(컬럼 없음) 분석이 고정�
 **[제안]** 중복 규칙(이슈 #286은 '정책 승인 후'라고 하며 승인 기록이 아직 없다): 같은 소유자·저장소·branch 중복은 새로 만들지 않는다.
 같은 Integration의 active Project가 이미 있으면 200으로 그 Project를 돌려주고(멱등), 새로 만들면 201이다. 동시에 같은 요청이 여러 번 와도 `ON CONFLICT DO NOTHING`이 유일 키에서 직렬화해
 정확히 하나가 201이고 나머지는 같은 Project를 200으로 받는다(유일성 오류가 응답으로 나가지 않는다). 충돌 코드(409)는 만들지 않는다(이슈 문구). 이 규칙은 승인 전 제안이며 승인 결과가 다르면 `ensure_project`의 이 분기만 바꾼다.
-같은 소유자·저장소·branch의 Project가 다른 Integration의 것이거나 active가 아니면(정지·해제·삭제 중) 새로 만들지도 돌려주지도 않고 not_found/404다(구분 불가). 이 상태의 재활성화 경로는 #287 후속이다([미결정]: 별도 결정 이슈는 아직 없고 이 PR을 막지 않으며, 그동안 404로 닫혀 있다).
+같은 소유자·저장소·branch의 Project가 다른 Integration의 것이거나 삭제 중(`deleting`)이면 새로 만들지도 돌려주지도 않고 not_found/404다(구분 불가).
+~~이 상태의 재활성화 경로는 #287 후속이다([미결정]).~~ 정지·해제 Project는 아래 #378 절대로 재활성화한다.
+
+## #378 정지·해제 Project 재활성화
+
+**[확인]** 2026-12-10 소유자 결정(zaewc, #378 댓글): 같은 소유자가 같은 저장소·branch로 `POST /projects`를 다시 하면 `suspended`·`disconnected` Project는 새로 만들지 않고 기존 Project를 재활성화한다.
+조건은 유효하게 검증된 Integration·설치와 현재 사용자의 저장소 접근 확인이며, 상태 전이는 `transition_connection` 규칙을 쓴다. `deleting`은 되살리지 않고 계속 404, 삭제가 끝난(`deleted`) 뒤에는 새 Project로 만든다.
+다른 사용자·다른 Integration의 Project는 지금처럼 같은 404다. 차단 뒤 파생 데이터가 지워졌을 수 있으므로 재활성화한 Project는 재분석이 필요하다.
+
+**[추론]** 2026-12-10 구현 근거: `crates/adapters/src/projects.rs`(`ensure_project`, `transition_connection`), `crates/app/src/projects.rs`,
+`crates/adapters/migrations/20261210120000_release_deleted_project_keys.sql`, `crates/adapters/tests/projects.rs`, `crates/app/tests/projects.rs`.
+작성자 환경에 Postgres가 없어 DB 테스트는 로컬에서 실행하지 못했으므로 CI 통과 전까지는 검증되지 않은 동작이다.
+- 현재 사용자 접근은 #286과 같은 `verify_selection`이 먼저 확인한다(15분 이내 접근 스냅샷, 설치 저장소 목록, branch, 차단). 정지 중에는 403, 저장소가 빠져 있으면 404로 끝나고 Project를 건드리지 않는다.
+- `ensure_project`는 같은 소유자·저장소·branch·Integration의 Project가 `suspended`·`disconnected`이면 읽은 generation으로 `transition_connection(active)`를 부른다. 이 전이는 설치 advisory lock 뒤에 Integration·설치의 active·verified·읽기 권한과 설치·저장소 차단 없음을 다시 확인한다.
+  재활성화 도중 차단(webhook·reconciliation의 `fence_denials`)이 커밋되면 차단이 이기고 응답은 404다. 같은 요청이 동시에 오면 하나만 전이하고 나머지는 다시 읽은 active Project를 받는다.
+- `disconnected → active` 전이를 허용 목록에 더했다(위 #285 절의 목록을 갱신한다). 다른 전이 규칙은 그대로다.
+- 재활성화 응답은 같은 `project_id`의 200이고 `connection_state=active`, generation은 1 증가한 값이다(201은 새 Project에만 쓴다).
+- 재분석: 재활성화는 소스를 가져오거나 분석을 시작하지 않는다. generation이 바뀌므로 이전 generation에 묶인 파생물(예: `file_summaries`의 `access_generation` 키)은 재사용되지 않고, 이전 분석 결과는 유효한 것으로 보지 않는다.
+  웹과 이후 분석 job은 재활성화된 Project를 '분석 전 Project'로 다뤄야 한다. 재분석 job 등록은 분석 job 후속 PR에서 다룬다([미결정] 연결 시점, 이 PR을 막지 않음).
+- 삭제 완료 키 해제: 유일 키를 `connection_state <> 'deleted'` 부분 유일 인덱스로 바꿔 `deleted` tombstone은 키를 예약하지 않는다. `deleting`과 다른 상태는 계속 키를 잡는다.
 
 **[확인]** 그 밖의 ApiError: 없는 Integration, 다른 사용자의 Integration, 사용자가 접근할 수 없거나 차단된 저장소, 없는 저장소·branch는 같은 본문의 not_found/404.
 자기 Integration이 active가 아니거나 설치 전체 차단·정지·회수, 15분이 지난 사용자 검증은 forbidden/403(재연결로 해결, #284와 같음).
@@ -322,7 +343,7 @@ provider_unavailable/503이고 rate limit만 `Retry-After: 60`을 붙인다. 저
 이 창이 상태 조회에 너무 짧은지는 UX 판단이 필요하지만 이 변경을 막지 않으며, 별도 `type:decision` 이슈는 아직 없다([미결정]).
 
 **[미결정]** 이 PR은 #287을 닫지 않는다. 남은 후속:
-(1) worker·source fetch·publish 경로의 `guard_project` 연결과 stale job 거부, (2) 정지 해제·저장소 재추가 후 재활성화 흐름과 non-active Project의 재생성 규칙,
+(1) worker·source fetch·publish 경로의 `guard_project` 연결과 stale job 거부, ~~(2) 정지 해제·저장소 재추가 후 재활성화 흐름과 non-active Project의 재생성 규칙~~(#378 절에서 구현),
 (3) 캐시 무효화와 #34/#67 삭제 인계(캐시 목록과 요약 캐시 삭제는 아래 #379 절, 삭제 실행은 #67). route는 #286과 같은 조건(GitHub 로그인 + App 자격 증명 설정)에서만 열린다. #287 이슈는 이 후속이 끝나기 전까지 실제 데이터 사용을 위한 활성화를 막으라고 하므로(#287 Dependencies), 후속 완료 전에는 실제 사용자 데이터로 켜지 않는다. 별도 `type:decision` 이슈는 없다. 조회의 현재 접근 재확인은 위와 같이 들어갔지만, worker·source fetch·publish 경로(1)에는 아직 guard가 없어 지연된 job이 차단 뒤에도 결과를 게시할 수 있다([추론] 이 간극은 합성 데이터 M1 개발 단계에서만 허용된다).
 
 ## #379 Project 캐시 무효화와 삭제 인계

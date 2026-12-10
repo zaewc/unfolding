@@ -483,8 +483,8 @@ async fn an_existing_project_of_another_integration_or_state_is_not_found_not_re
         StatusCode::NOT_FOUND
     );
     assert_eq!(count(&pool).await, (1, 1));
-    // The same Integration, once the Project is no longer active, is not handed back either.
-    sqlx::query("UPDATE projects SET integration_id = $1, connection_state = 'suspended'")
+    // The same Integration, once the Project is being deleted, is never revived (#378).
+    sqlx::query("UPDATE projects SET integration_id = $1, connection_state = 'deleting'")
         .bind(a_id)
         .execute(&pool)
         .await
@@ -493,6 +493,84 @@ async fn an_existing_project_of_another_integration_or_state_is_not_found_not_re
         create(&app, &a, a_id, 1, "main").await.0,
         StatusCode::NOT_FOUND
     );
+    // Once deletion has finished, the same selection is a new Project.
+    sqlx::query("UPDATE projects SET connection_state = 'deleted'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, renewed) = create(&app, &a, a_id, 1, "main").await;
+    assert_eq!(
+        (status, &renewed["generation"]),
+        (StatusCode::CREATED, &json!(1))
+    );
+    assert_eq!(count(&pool).await, (2, 2));
+}
+
+/// Restricts installation 20 the way a stored denial does (#321): repository 0
+/// suspends, a repository ID disconnects.
+async fn restrict(pool: &PgPool, repository: i64) {
+    sqlx::query(DENY)
+        .bind(repository)
+        .execute(pool)
+        .await
+        .unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    unfolding_adapters::projects::fence_denials(&mut tx, (10, "development"), 20, &[repository])
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+async fn lift(pool: &PgPool) {
+    sqlx::query("DELETE FROM github_installation_denials")
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+/// The same owner's identical request reactivates the Project in place once access is
+/// proven again: same ID, new generation, no second row (#378).
+async fn reactivates_in_place(pool: PgPool, denied: i64, blocked: StatusCode) {
+    let app = app(&pool, "one").await;
+    let [(a, a_id), (b, b_id)] = fixture(&pool, [&[1], &[1]]).await;
+    let (status, created) = create(&app, &a, a_id, 1, "main").await;
+    assert_eq!(status, StatusCode::CREATED);
+    let uri = format!("/projects/{}", created["project_id"].as_str().unwrap());
+    restrict(&pool, denied).await;
+    assert_eq!(create(&app, &a, a_id, 1, "main").await.0, blocked);
+    lift(&pool).await;
+    // Another user's identical selection is their own Project, never this one.
+    assert_eq!(
+        create(&app, &b, b_id, 1, "main").await.0,
+        StatusCode::CREATED
+    );
+    assert_eq!(get(&app, Some(&a), &uri).await.0, StatusCode::FORBIDDEN);
+    let (status, again) = create(&app, &a, a_id, 1, "main").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(again["project_id"], created["project_id"]);
+    assert_eq!(again["connection_state"], "active");
+    assert_eq!(again["generation"], 3);
+    assert_eq!(
+        get(&app, Some(&a), &uri).await,
+        (StatusCode::OK, again.clone())
+    );
+    assert_eq!(
+        create(&app, &a, a_id, 1, "main").await,
+        (StatusCode::OK, again)
+    );
+    assert_eq!(count(&pool).await, (2, 2));
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn a_suspended_project_is_reactivated_by_the_same_request(pool: PgPool) {
+    // While the installation is suspended the owner's Integration is not usable.
+    reactivates_in_place(pool, 0, StatusCode::FORBIDDEN).await;
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn a_disconnected_project_is_reactivated_by_the_same_request(pool: PgPool) {
+    // While the repository is removed it is not selectable.
+    reactivates_in_place(pool, 1, StatusCode::NOT_FOUND).await;
 }
 
 async fn get(app: &axum::Router, cookie: Option<&str>, uri: &str) -> (StatusCode, Value) {

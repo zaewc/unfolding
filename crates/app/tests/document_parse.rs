@@ -33,6 +33,7 @@ const GOOD: &str = "d1_korean_single_column.pdf";
 
 fn settings() -> ParseSettings {
     ParseSettings {
+        ocr: false,
         config: ParseConfig {
             limits: ParseLimits {
                 max_pages: 500,

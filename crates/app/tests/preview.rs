@@ -41,6 +41,7 @@ fn app(pool: &PgPool) -> axum::Router {
         gate: Default::default(),
         cipher: cipher(),
         config: config(),
+        parser: Default::default(),
     }))
 }
 
@@ -466,6 +467,7 @@ async fn partial_documents_list_missing_pages_and_limits_apply(pool: PgPool) {
         gate: Default::default(),
         cipher: cipher(),
         config: tight,
+        parser: Default::default(),
     }));
     let (_, _, body) = get(
         &tight_app,

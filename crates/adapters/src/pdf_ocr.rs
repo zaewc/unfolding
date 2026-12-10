@@ -24,12 +24,29 @@ use crate::pdf_parser::{LopdfParser, PARSER_VERSION, normalize, spans_of};
 const MAX_PIXELS: i64 = 40_000_000;
 const MAX_TEXT_BYTES: u64 = 1_000_000;
 
-#[derive(Debug, Clone)]
+/// 기본값은 OCR을 끈다. 이때 결과는 `LopdfParser`와 같다.
+#[derive(Debug, Clone, Default)]
 pub struct OcrParser {
-    /// `tesseract` 실행 파일.
-    pub command: PathBuf,
+    /// `tesseract` 실행 파일. `None`이면 OCR을 하지 않는다.
+    pub command: Option<PathBuf>,
     /// `None`이면 설치 기본 경로를 쓴다. `kor`와 `eng` 데이터가 필요하다.
     pub tessdata: Option<PathBuf>,
+}
+
+impl OcrParser {
+    /// `UNFOLDING_OCR_TESSERACT`(실행 파일)가 있으면 OCR을 켠다.
+    /// `UNFOLDING_OCR_TESSDATA`는 언어 데이터 폴더다.
+    pub fn from_env() -> Self {
+        let path = |name| {
+            std::env::var_os(name)
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+        };
+        Self {
+            command: path("UNFOLDING_OCR_TESSERACT"),
+            tessdata: path("UNFOLDING_OCR_TESSDATA"),
+        }
+    }
 }
 
 impl DocumentParser for OcrParser {
@@ -40,10 +57,12 @@ impl DocumentParser for OcrParser {
     ) -> Result<ParseOutcome, ParseFailure> {
         let deadline = Instant::now() + config.limits.timeout;
         let base = LopdfParser.parse(bytes.clone(), config).await;
-        if !matches!(
-            base,
-            Ok(ParseOutcome::Partial { .. }) | Err(ParseFailure::UnsupportedScanned)
-        ) {
+        if self.command.is_none()
+            || !matches!(
+                base,
+                Ok(ParseOutcome::Partial { .. }) | Err(ParseFailure::UnsupportedScanned)
+            )
+        {
             return base;
         }
         let ocr = self.clone();
@@ -154,7 +173,7 @@ impl OcrParser {
 
     /// 기한이 지나면 process를 죽인다.
     fn recognize(&self, image: &[u8], deadline: Instant) -> Option<String> {
-        let mut command = Command::new(&self.command);
+        let mut command = Command::new(self.command.as_ref()?);
         // psm 4(한 단, 크기 다양): 기본값은 긴 줄을 둘로 갈라 순서를 섞었다.
         command.args(["stdin", "stdout", "-l", "kor+eng", "--psm", "4"]);
         if let Some(dir) = &self.tessdata {

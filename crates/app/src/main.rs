@@ -71,6 +71,7 @@ async fn serve_api(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                             gate: Default::default(),
                             cipher: cipher.clone(),
                             config: parse,
+                            parser: unfolding_adapters::pdf_ocr::OcrParser::from_env(),
                         },
                     ));
                 }
@@ -250,7 +251,7 @@ async fn run_worker(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 cipher: std::sync::Arc::new(cipher),
                 gate: Default::default(),
                 settings,
-                parser: unfolding_adapters::pdf_parser::LopdfParser,
+                parser: unfolding_adapters::pdf_ocr::OcrParser::from_env(),
             },
         );
     }

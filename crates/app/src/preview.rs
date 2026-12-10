@@ -37,7 +37,7 @@ use serde::Deserialize;
 use unfolding_adapters::consent_store::PgConsentStore;
 use unfolding_adapters::db::PgPool;
 use unfolding_adapters::document_store;
-use unfolding_adapters::pdf_parser::LopdfParser;
+use unfolding_adapters::pdf_ocr::OcrParser;
 use unfolding_adapters::sessions;
 use unfolding_domain::consent::{ConsentItem, ConsentStore, Gate};
 use unfolding_domain::credentials::CredentialCipher;
@@ -124,6 +124,7 @@ pub struct PreviewState {
     pub gate: Gate,
     pub cipher: Arc<dyn CredentialCipher>,
     pub config: PreviewConfig,
+    pub parser: OcrParser,
 }
 
 pub fn routes(state: PreviewState) -> Router {
@@ -221,7 +222,7 @@ async fn preview(
         .map_err(|_| internal())?
         .ok_or_else(|| api(ErrorKind::NotFound, &id))?;
 
-    let body = match LopdfParser.parse(bytes, state.config.0).await {
+    let body = match state.parser.parse(bytes, state.config.0).await {
         Err(failure) => failure_body(failure),
         Ok(outcome) => {
             let identifiers = Identifiers::new(&request.identifiers);

@@ -1,6 +1,6 @@
 # Document Ingestion — 문서에서 검토 가능한 경험 후보까지
 
-> **[제안]** 상태: 설계 Proposed, PDF parser adapter(#276)만 구현(job·OCR·AI 미구현). 텍스트 PDF 우선. 이미지 PDF는 서버 로컬 OCR로 지원한다(2026-12-10 소유자 결정). OCR adapter(#470)는 있고 job·preview 연결은 없다.
+> **[제안]** 상태: 설계 Proposed, PDF parser adapter(#276)만 구현(job·OCR·AI 미구현). 텍스트 PDF 우선. 이미지 PDF는 서버 로컬 OCR로 지원한다(2026-12-10 소유자 결정). OCR(#470)은 설정을 켜면 parse job과 preview에서 동작한다. 배포·CI 설치는 없다.
 > **[확인]** 2026-11-29 코드·공식 자료 확인 결과는 [AI 정본](ai-architecture.md), 제품 범위는 [Profile](../product/developer-knowledge-profile.md)이다.
 > **[확인]** 2026-12-01 소유자가 업로드 byte 상한을 PDF당 25MB로 정했다(25MB = 25,000,000 bytes; 소유자가 MiB가 아니라 MB라고 정정, 대화 응답). **[미결정]** #178 page·해제량·시간 상한, #179 parser/OCR·품질 기준, #180 추출 계약. 업로드 intake(#257)와 PDF parser adapter(#276, 아래)는 구현됐고 job 연결·OCR·AI 호출은 없다.
 
@@ -300,12 +300,14 @@ URL은 후보 텍스트로만 저장하고 서버가 자동 fetch하지 않는�
 
 ## 로컬 OCR 구현 (#470)
 
-**[확인]** 2026-12-10 코드·실측 기준. adapter `adapters::pdf_ocr::OcrParser`. job·preview·배포·CI에는 연결하지 않았다.
+**[확인]** 2026-12-10 코드·실측 기준. adapter `adapters::pdf_ocr::OcrParser`. parse job과 preview가 이 adapter를 쓴다. 배포·CI에는 Tesseract가 없다.
 
 - `LopdfParser`가 텍스트를 찾지 못한 쪽의 내장 이미지만 Tesseract 별도 process에 stdin으로 넘긴다. 임시 파일·외부 전송이 없고 Rust 의존성을 추가하지 않았다.
 - 인식한 쪽은 `ocr_text` 경고를 갖고 `parser_version`에 `+tesseract`가 붙는다. 미설치·실패·시간 초과면 그 쪽은 누락으로 남아 기존 결과가 나간다. 기한이 지나면 process를 죽인다.
 - 읽는 형식은 JPEG와 8-bit 회색조·RGB(Flate·무압축), 이미지당 4,000만 화소 이하다. CCITT·JBIG2·JPX와 벡터 글자는 읽지 않는다.
-- 설정: `-l kor+eng --psm 4`. 기본 분할은 긴 줄을 둘로 갈라 순서를 섞었다.
+- 켜기: `UNFOLDING_OCR_TESSERACT`(실행 파일)를 설정한다. `UNFOLDING_OCR_TESSDATA`는 언어 데이터 폴더(선택). 없으면 OCR 없이 이전과 같다. 켜면 job 중복 키가 바뀌어 같은 문서를 다시 파싱한다. OCR 시간은 `UNFOLDING_PARSE_*`의 시간 상한 안에 든다.
+- 합성 `d11_scanned_contact.pdf`(JPEG)의 이메일·전화는 인식 뒤 기존 마스킹으로 가려졌다.
+- 인식 설정: `-l kor+eng --psm 4`. 기본 분할은 긴 줄을 둘로 갈라 순서를 섞었다.
 
 | 구성 요소 | 확인값 | 라이선스(GitHub API) |
 | --- | --- | --- |
@@ -315,4 +317,4 @@ URL은 후보 텍스트로만 저장하고 서버가 자동 fetch하지 않는�
 
 합성 D3–D5(1회, Windows): 쪽당 약 0.2–0.5초. D4·D5의 확인 문장과 표 숫자는 맞았다. D3의 첫 긴 줄은 `tessdata_best`에서도 "API의"를 "APIS]"로, 잘린 끝 글자를 틀리게 읽었고 `tessdata_fast`는 같은 줄의 한글도 영문자로 읽었다.
 **[추론]** `tessdata_best`를 권장한다. 영문 약어가 섞인 줄은 틀릴 수 있으므로 OCR 결과는 사용자 확인이 필요하다.
-**[미결정]** job·preview 연결, 배포 이미지의 Tesseract·언어 데이터, CI 설치(#114 합의), OS 메모리·CPU 제한, 실제 스캔 문서 품질.
+**[미결정]** 배포 이미지의 Tesseract·언어 데이터, CI 설치(#114 합의), OS 메모리·CPU 제한, 실제 스캔 문서 품질.

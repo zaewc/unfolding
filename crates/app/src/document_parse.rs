@@ -39,6 +39,8 @@ const MAX_ATTEMPTS: i32 = 3;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ParseSettings {
     pub config: ParseConfig,
+    /// 로컬 OCR이 켜졌는지. 켜면 같은 문서를 다시 파싱한다.
+    pub ocr: bool,
 }
 
 impl ParseSettings {
@@ -54,19 +56,21 @@ impl ParseSettings {
     pub fn from_lookup(
         lookup: impl Fn(&str) -> Result<String, std::env::VarError>,
     ) -> Result<Option<Self>, String> {
-        Ok(PreviewConfig::from_lookup(lookup)?.map(|c| Self { config: c.0 }))
+        let ocr = lookup("UNFOLDING_OCR_TESSERACT").is_ok_and(|path| !path.is_empty());
+        Ok(PreviewConfig::from_lookup(lookup)?.map(|c| Self { config: c.0, ocr }))
     }
 
     /// Part of the dedupe key: a different limit set parses again.
     pub fn limits_version(&self) -> String {
         let l = &self.config.limits;
         format!(
-            "p{}-b{}-t{}-o{}-c{}",
+            "p{}-b{}-t{}-o{}-c{}{}",
             l.max_pages,
             l.max_decompressed_bytes,
             l.timeout.as_secs(),
             l.max_objects,
-            self.config.min_page_chars
+            self.config.min_page_chars,
+            if self.ocr { "-ocr" } else { "" }
         )
     }
 }

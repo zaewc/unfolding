@@ -1,10 +1,11 @@
 export type FeatureDetailState =
-  | "loading" | "empty" | "not-connected" | "error" | "partial"
+  | "loading" | "empty" | "not-found" | "not-connected" | "error" | "partial"
   | "stale" | "limit" | "revoked" | "deleting";
 
 export const FEATURE_COPY = {
   loading: { title: "코드 흐름을 불러오는 중", body: "로그인 상태와 기능의 흐름·근거를 확인하고 있습니다." },
   empty: { title: "코드 흐름 없음", body: "이 기능에 제공할 흐름이 없습니다. 프로젝트 지식 지도에서 다른 기능을 확인해 주세요." },
+  "not-found": { title: "코드 흐름을 찾을 수 없음", body: "이 주소에서 볼 수 있는 기능 흐름이 없습니다. 아직 분석하지 않은 기능일 수도 있습니다. 프로젝트 지식 지도에서 기능과 분석 범위를 확인해 주세요." },
   "not-connected": { title: "데이터 미연결", body: "흐름·근거 데이터 소스가 아직 연결되지 않았습니다. 흐름이 없다는 뜻은 아닙니다. 연결 전에는 추적 단계·소스 발췌·근거를 표시하지 않습니다." },
   error: { title: "코드 흐름을 불러오지 못했습니다", body: "로그인 상태 또는 흐름·근거를 확인하지 못했습니다. 잠시 뒤 다시 시도해 주세요." },
   partial: { title: "일부 흐름 확인 불가", body: "누락되거나 확인되지 않은 범위가 있습니다. 확인되지 않은 단계·분기·근거는 표시하지 않습니다. 프로젝트 지식 지도에서 분석 범위를 확인해 주세요." },

@@ -18,27 +18,24 @@ function CodePanel({ lesson, state, retry, flow }: { lesson: ProtoLesson; state:
     );}
   const { code } = lesson;
   return (
-    <details open className="my-6 rounded border border-border bg-surface">
-      <summary className="min-h-11 cursor-pointer px-4 py-2 font-semibold">코드 근거</summary>
-      <figure className="m-0">
-        <figcaption className="flex flex-wrap gap-x-3 gap-y-1 border-b border-border px-4 py-2 text-sm [overflow-wrap:anywhere]">
-          <code className="min-w-0 font-semibold">{code.path}</code>
-          <span className="min-w-0">
-            {code.symbol} · {code.lines}줄
-          </span>
-          <Sha sha={lesson.targetSha} />
-        </figcaption>
-        <pre tabIndex={0} aria-label={`${code.path} ${code.lines}줄 발췌`} className="m-0 overflow-x-auto p-4 text-[0.9375rem] leading-relaxed">
-          <code>{code.excerpt}</code>
-        </pre>
-        <div className="flex flex-wrap items-center gap-x-4 border-t border-border px-4 py-2 text-sm">
-          <span>근거: {evidenceText.confirmed}</span>
-          <Link className="inline-flex min-h-11 items-center text-primary underline" href={flow}>
-            결제 흐름에서 이 코드 보기
-          </Link>
-        </div>
-      </figure>
-    </details>
+    <figure className="my-6 mx-0 rounded border border-border bg-surface">
+      <figcaption className="flex flex-wrap gap-x-3 gap-y-1 border-b border-border px-4 py-2 text-sm [overflow-wrap:anywhere]">
+        <code className="min-w-0 font-semibold">{code.path}</code>
+        <span className="min-w-0">
+          {code.symbol} · {code.lines}줄
+        </span>
+        <Sha sha={lesson.targetSha} />
+      </figcaption>
+      <pre tabIndex={0} aria-label={`${code.path} ${code.lines}줄 발췌`} className="m-0 overflow-x-auto p-4 text-[0.9375rem] leading-relaxed">
+        <code>{code.excerpt}</code>
+      </pre>
+      <div className="flex flex-wrap gap-x-4 border-t border-border px-4 py-2 text-sm">
+        <span>근거: {evidenceText.confirmed}</span>
+        <Link className="inline-flex min-h-11 items-center text-primary underline" href={flow}>
+          결제 흐름에서 이 코드 보기
+        </Link>
+      </div>
+    </figure>
   );
 }
 

@@ -1,6 +1,6 @@
 # Document Ingestion — 문서에서 검토 가능한 경험 후보까지
 
-> **[제안]** 상태: 설계 Proposed, PDF parser adapter(#276)만 구현(job·OCR·AI 미구현). 텍스트 PDF 우선. 이미지 PDF는 서버 로컬 OCR로 지원한다(2026-12-10 소유자 결정, 미구현).
+> **[제안]** 상태: 설계 Proposed, PDF parser adapter(#276)만 구현(job·OCR·AI 미구현). 텍스트 PDF 우선. 이미지 PDF는 서버 로컬 OCR로 지원한다(2026-12-10 소유자 결정). OCR adapter(#470)는 있고 job·preview 연결은 없다.
 > **[확인]** 2026-11-29 코드·공식 자료 확인 결과는 [AI 정본](ai-architecture.md), 제품 범위는 [Profile](../product/developer-knowledge-profile.md)이다.
 > **[확인]** 2026-12-01 소유자가 업로드 byte 상한을 PDF당 25MB로 정했다(25MB = 25,000,000 bytes; 소유자가 MiB가 아니라 MB라고 정정, 대화 응답). **[미결정]** #178 page·해제량·시간 상한, #179 parser/OCR·품질 기준, #180 추출 계약. 업로드 intake(#257)와 PDF parser adapter(#276, 아래)는 구현됐고 job 연결·OCR·AI 호출은 없다.
 
@@ -297,3 +297,22 @@ URL은 후보 텍스트로만 저장하고 서버가 자동 fetch하지 않는�
 - 발견한 버그 2건(수정, 회귀 테스트 `crates/domain/tests/pii_masking.rs`): PDF 추출은 text run마다 줄을 나누므로 (1) `narae.kang⏎@example⏎.com`처럼 줄로 쪼개진 이메일, (2) 줄바꿈으로 이어진 URL이 마스킹되지 않거나 일부만 마스킹됐다. 이메일은 `@`·`.`·`-` 바로 옆의 줄바꿈, URL은 구분 문자 옆의 줄바꿈만 이어 붙이며 일반 문장·다음 글머리표 항목은 삼키지 않는다.
 - 유형별 누락(전체 텍스트를 마스킹했을 때, 수정 후): 이메일 0/6, 전화 0/9, 주민번호 0/4, URL 0/4, 카드·계좌 0/5. 수정 전에는 이메일 2건과 URL 1건이 누락됐다.
 - **한계 [확인]:** 표본이 작은 합성 데이터이므로 이 비율은 보증이 아니다. 알려진 남은 공백: `example.⏎com`처럼 도메인의 점 뒤에서 끊긴 이메일, 호칭 없는 이름(사용자가 `identifiers`로 주지 않으면 마스킹·경고 모두 없음), 제목이 다른 표현이거나 이미지 안의 문구, 실제 Word/한글 출력의 글자 간격·하이픈 줄바꿈, OCR 텍스트. 인적사항 블록은 제거되지만 제목이 검출되지 않으면(`confidence: low`) 전체 텍스트가 마스킹만 거쳐 전달된다.
+
+## 로컬 OCR 구현 (#470)
+
+**[확인]** 2026-12-10 코드·실측 기준. adapter `adapters::pdf_ocr::OcrParser`. job·preview·배포·CI에는 연결하지 않았다.
+
+- `LopdfParser`가 텍스트를 찾지 못한 쪽의 내장 이미지만 Tesseract 별도 process에 stdin으로 넘긴다. 임시 파일·외부 전송이 없고 Rust 의존성을 추가하지 않았다.
+- 인식한 쪽은 `ocr_text` 경고를 갖고 `parser_version`에 `+tesseract`가 붙는다. 미설치·실패·시간 초과면 그 쪽은 누락으로 남아 기존 결과가 나간다. 기한이 지나면 process를 죽인다.
+- 읽는 형식은 JPEG와 8-bit 회색조·RGB(Flate·무압축), 이미지당 4,000만 화소 이하다. CCITT·JBIG2·JPX와 벡터 글자는 읽지 않는다.
+- 설정: `-l kor+eng --psm 4`. 기본 분할은 긴 줄을 둘로 갈라 순서를 섞었다.
+
+| 구성 요소 | 확인값 | 라이선스(GitHub API) |
+| --- | --- | --- |
+| Tesseract | 5.4.0.20240606 (Windows, UB-Mannheim 설치본) | Apache-2.0 |
+| `tessdata_best` 4.1.0 | kor `f888d403…`, eng `8280aed0…` (SHA-256 앞부분) | Apache-2.0 |
+| `tessdata_fast` 4.1.0 | 비교용 | Apache-2.0 |
+
+합성 D3–D5(1회, Windows): 쪽당 약 0.2–0.5초. D4·D5의 확인 문장과 표 숫자는 맞았다. D3의 첫 긴 줄은 `tessdata_best`에서도 "API의"를 "APIS]"로, 잘린 끝 글자를 틀리게 읽었고 `tessdata_fast`는 같은 줄의 한글도 영문자로 읽었다.
+**[추론]** `tessdata_best`를 권장한다. 영문 약어가 섞인 줄은 틀릴 수 있으므로 OCR 결과는 사용자 확인이 필요하다.
+**[미결정]** job·preview 연결, 배포 이미지의 Tesseract·언어 데이터, CI 설치(#114 합의), OS 메모리·CPU 제한, 실제 스캔 문서 품질.

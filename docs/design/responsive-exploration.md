@@ -2,7 +2,7 @@
 
 > **[확인]** 2026-11-29 [#170](https://github.com/zaewc/unfolding/issues/170): 모바일은 데스크톱 지도를 축소하는 방식으로 대체하지 않는다.
 > **[제안]** 같은 entity ID·관계·선택·복귀 상태를 유지하면서 사용 가능한 공간에 맞게 탐색 표면을 전환한다.
-> **[확인]** #240 owner comment, 2026-12-01: **구조·접근성 검증 통과, 학습 효과 미검증**. 아래 표는 합성 fixture 결과와 NOT RUN 항목을 구분한다.
+> **[확인]** #240 owner comment, 2026-12-01: **구조·접근성 검증 통과, 학습 효과 미검증**. 아래 표는 합성 fixture 결과와 NOT RUN 항목을 구분한다. 2026-12-09 선택 노드 삭제 후 복구를 fixture PASS로 갱신했다([#240 owner comment](https://github.com/zaewc/unfolding/issues/240#issuecomment-7549217837)).
 > 기준: [디자인 시스템](spatial-design-system.md), [상호작용 계약](spatial-interactions.md). 아래 폭은 검수 후보이며 지원 기기 보증이 아니다.
 
 ## 영역 전환
@@ -44,9 +44,11 @@ Code Anatomy는 동일한 단계·분기를 순서 목록으로 제공하고 선
 | 키보드로 되는가? | PASS | pan/zoom/select/focus/search/filter/expand/collapse·부분 실패 재시도·취소, trace·live 안내, 레슨 단계 제목 focus |
 | 모바일 기능이 유지되는가? | NOT RUN | 모바일 실기기 touch·스크린리더 미실행. 360/390px axe·레이아웃만 확인 |
 | 일반 SaaS 패턴을 피하는가? | PASS (검토) | 관계 탐색 동작; 대시보드는 이어하기·추천 하나·발견·변경으로 구성 |
-| 실패와 규모 변화에도 되는가? | PASS / NOT RUN (선택 노드 삭제) | 8개 시스템 상태·화면 상태, 확장 부분 실패·재시도·취소·늦은 응답 무시 확인. 선택 노드 삭제 후 복구는 NOT RUN |
+| 실패와 규모 변화에도 되는가? | PASS (fixture) | 8개 시스템 상태·화면 상태, 확장 부분 실패·재시도·취소·늦은 응답 무시 확인. **[확인]** 선택 노드 삭제 후 복구는 키보드만 390·1280px에서 PASS([#430](https://github.com/zaewc/unfolding/pull/430), 2026-12-09); 스크린리더·실행 중 snapshot 교체는 NOT RUN |
 
-**[확인]** #240 owner comment, 2026-12-01: 판정은 **구조·접근성 검증 통과, 학습 효과 미검증**이다([게이트 현황](spatial-design-system.md#검토-게이트)). 사용자 과제, 모바일 실기기 touch, 스크린리더, 선택 노드 삭제 후 복구는 NOT RUN으로 유지한다.
+**[확인]** #240 owner comment, 2026-12-01: 판정은 **구조·접근성 검증 통과, 학습 효과 미검증**이다([게이트 현황](spatial-design-system.md#검토-게이트)). 사용자 과제, 모바일 실기기 touch, 스크린리더, 선택 노드 삭제 후 복구는 NOT RUN으로 유지한다(선택 노드 삭제 후 복구는 아래 2026-12-09 갱신으로 대체).
+
+**[확인]** [#240 owner comment, 2026-12-09](https://github.com/zaewc/unfolding/issues/240#issuecomment-7549217837): #430 머지 후 선택 노드 삭제 후 복구를 fixture 기준 PASS로 반영하고 나머지 NOT RUN은 유지한다.
 
 **[확인]** #240 cfcromn 성능 요약(측정 2026-11-30, 확인 2026-12-01): 총 1k/10k노드·가시 40/200노드, production Chrome에서 초기 load 252–404ms(1x CPU), 683–973ms(4x), heap 5.2–8.6MB였다. 군집·라벨 정리 후 select/pan 27–33ms(1x), 28–72ms(4x), expand 43–49ms(1x), 36–78ms(4x), heap 4.6–8.5MB로 보고됐다. expand는 모사 지연 300ms를 제외하며 실제 이웃 API 지연·payload는 미측정이다. 속도보다 60개 초과 가독성이 한계였다.
 

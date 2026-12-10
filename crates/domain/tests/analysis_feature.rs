@@ -124,6 +124,24 @@ fn documents_and_manifests_alone_are_insufficient() {
 }
 
 #[test]
+fn ci_settings_alone_are_insufficient() {
+    let excerpts = [
+        excerpt(".github/workflows/ci.yml", 1, "on: push\n"),
+        excerpt("app.py", 1, APP),
+    ];
+    let verified = verify(
+        vec![
+            candidate("Run tests in CI", &[".github/workflows/ci.yml:1"]),
+            candidate("Health", &[".github/workflows/ci.yml:1", "app.py:7"]),
+        ],
+        &excerpts,
+        &ModuleGraph::default(),
+    );
+    assert_eq!(verified.features[0].level, EvidenceLevel::Insufficient);
+    assert_eq!(verified.features[1].level, EvidenceLevel::Partial);
+}
+
+#[test]
 fn flow_steps_without_evidence_leave_a_gap() {
     let step = |text: &str, reference: &str| Step {
         step: text.into(),

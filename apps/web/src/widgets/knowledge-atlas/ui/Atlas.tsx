@@ -13,7 +13,7 @@ import {
   CAP, formatExpansions, type Graph, graphFor, KINDS, layout, LEVELS, MAX, neighbors, nextCount,
   NODE, nodeOf, other, PAGE, parseExpansions, parseSet, type Point, visibleBlocks, visibleEdges,
 } from "../model/graph";
-import { missingNotice } from "../model/recovery";
+import { missingNotice, recoverFocus } from "../model/recovery";
 import { Filters, Search } from "./controls";
 
 const VIEW_KEY = `proto:view:${project.id}:${project.snapshotId}`;
@@ -31,16 +31,15 @@ type Query = Record<string, string | null>;
 
 // URL → exploration state. Render and the async expand response both read through this.
 function derive(g: Graph, q: URLSearchParams) {
-  const valid = (id: string | null) => (id && g.byId.has(id) ? id : null);
+  const has = (id: string) => g.byId.has(id);
   const rawSel = q.get("sel");
-  const rawFocus = q.get("focus");
-  const sel = valid(rawSel);
-  const focus = valid(rawFocus);
+  const { focus, trail, missing } = recoverFocus(q.get("focus"), (q.get("trail") ?? "").split(","), has);
+  // A recovered focus takes the selection: the asked one belonged to the scope that is gone.
+  const sel = missing && focus ? focus : rawSel !== null && has(rawSel) ? rawSel : null;
   const exp = parseExpansions(q.get("exp"), g);
   return {
-    sel, focus, exp,
-    missingMsg: missingNotice(rawSel !== null && !sel, rawFocus !== null && !focus),
-    trail: (q.get("trail") ?? "").split(",").filter((id) => g.byId.has(id)),
+    sel, focus, exp, trail,
+    missingMsg: missingNotice(rawSel !== null && !sel, missing, focus && missing ? g.byId.get(focus)?.name : undefined),
     blocks: visibleBlocks(g, focus, sel ?? focus, exp),
   };
 }

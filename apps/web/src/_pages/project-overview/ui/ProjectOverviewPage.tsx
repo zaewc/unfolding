@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import { readProject } from "@/entities/project";
 import { readSession, SESSION_COOKIE } from "@/shared/api";
 import { readProjectOverview } from "../model/overview";
-import { readProject } from "../model/read";
 import { OverviewState } from "@/widgets/project-overview-state";
 import { OverviewContent } from "./OverviewContent";
 

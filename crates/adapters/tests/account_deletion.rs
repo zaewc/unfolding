@@ -242,6 +242,7 @@ async fn tombstone_has_no_personal_data_and_usage_rows_are_kept(pool: PgPool) {
         daily_micro_credits: 10,
         concurrent_calls: 1,
         margin_percent: 0,
+        user_daily_micro_credits: None,
     };
     PgLedger(pool.clone()).begin(&call, limits).await.unwrap();
     let named: i64 =

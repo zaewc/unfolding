@@ -200,7 +200,7 @@ pub struct LedgerError;
 /// 호출을 예약하지 못한 이유.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BeginError {
-    /// 일일 예산이 거절했다.
+    /// 일일 예산이나 사용자별 상한이 거절했다.
     Refused(Refusal),
     /// 같은 계정×서비스의 동시 호출이 다 찼다.
     LaneBusy,
@@ -258,6 +258,9 @@ impl GatewayError {
             }
             Self::NotStarted(BeginError::Refused(Refusal::QuotaExhausted { until })) => {
                 wait(until_reset(until), "ai_quota_exhausted")
+            }
+            Self::NotStarted(BeginError::Refused(Refusal::UserCapReached { until })) => {
+                wait(until_reset(until), "ai_user_cap_reached")
             }
             Self::NotStarted(BeginError::Refused(Refusal::ExceedsDailyLimit)) => {
                 Some(Blocked::GiveUp {

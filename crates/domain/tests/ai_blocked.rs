@@ -26,6 +26,10 @@ fn limits_become_a_wait_or_a_give_up() {
             wait(reset, "ai_quota_exhausted"),
         ),
         (
+            GatewayError::NotStarted(BeginError::Refused(Refusal::UserCapReached { until })),
+            wait(reset, "ai_user_cap_reached"),
+        ),
+        (
             GatewayError::NotStarted(BeginError::Refused(Refusal::ExceedsDailyLimit)),
             Some(Blocked::GiveUp {
                 code: "ai_budget_too_small",

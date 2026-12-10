@@ -756,20 +756,20 @@ async fn seed_learning(pool: &PgPool, project: &str) {
 
 #[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
 async fn learning_paths_follow_the_contract_for_the_owner_only(pool: PgPool) {
-    let app = app(&pool, "one").await;
+    let ok = app(&pool, "one").await;
     let [(a, a_id), (b, _)] = fixture(&pool, [&[1], &[1]]).await;
-    let (_, created) = create(&app, &a, a_id, 1, "main").await;
+    let (_, created) = create(&ok, &a, a_id, 1, "main").await;
     let project = created["project_id"].as_str().unwrap().to_owned();
     let uri = format!("/projects/{project}/learning-paths");
 
     // No published analysis yet: an empty 200, not an error.
-    let (status, empty) = get(&app, Some(&a), &uri).await;
+    let (status, empty) = get(&ok, Some(&a), &uri).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(empty["snapshot_id"], Value::Null);
     assert_eq!(empty["paths"], json!([]));
 
     seed_learning(&pool, &project).await;
-    let response = app
+    let response = ok
         .clone()
         .oneshot(
             Request::builder()
@@ -781,7 +781,7 @@ async fn learning_paths_follow_the_contract_for_the_owner_only(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
-    let (status, body) = get(&app, Some(&a), &uri).await;
+    let (status, body) = get(&ok, Some(&a), &uri).await;
     assert_eq!(status, StatusCode::OK);
     let both = json!({"features": ["auth", "login"], "technologies": ["react"]});
     let expected = json!({
@@ -812,11 +812,11 @@ async fn learning_paths_follow_the_contract_for_the_owner_only(pool: PgPool) {
     assert!(!body.to_string().contains("login.tsx") && !body.to_string().contains("package"));
 
     // Same error semantics as GET /projects/{project_id}, without any path field.
-    let foreign = get(&app, Some(&b), &uri).await;
+    let foreign = get(&ok, Some(&b), &uri).await;
     assert_eq!(foreign.0, StatusCode::NOT_FOUND);
     assert!(foreign.1.get("paths").is_none());
-    assert_eq!(get(&app, None, &uri).await.0, StatusCode::UNAUTHORIZED);
-    let bad = get(&app, Some(&a), "/projects/not-a-uuid/learning-paths").await;
+    assert_eq!(get(&ok, None, &uri).await.0, StatusCode::UNAUTHORIZED);
+    let bad = get(&ok, Some(&a), "/projects/not-a-uuid/learning-paths").await;
     assert_eq!(bad.0, StatusCode::BAD_REQUEST);
     for (state, expected, code) in [
         ("suspended", StatusCode::FORBIDDEN, "forbidden"),
@@ -831,7 +831,7 @@ async fn learning_paths_follow_the_contract_for_the_owner_only(pool: PgPool) {
             .execute(&pool)
             .await
             .unwrap();
-        let (status, body) = get(&app, Some(&a), &uri).await;
+        let (status, body) = get(&ok, Some(&a), &uri).await;
         assert_eq!(
             (status, &body["error"]["code"]),
             (expected, &json!(code)),

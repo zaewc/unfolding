@@ -132,6 +132,8 @@ lane 사용 중·원장 오류로 구분한다. 한도·여유율·단가는 호
 사용자 안내와 사용자별 상한은 아직 없다.
 남은 `reserved` 행은 만료될 때까지 해당 계정×서비스의 lane을 차지한다.
 
+**[확인]** 2026-12-10 #461 운영자는 `GET /ai/spend`로 일자×사용자×프로젝트×서비스별 사용액을 본다(접근 규칙은 [development.md](../development.md#ai-사용액-운영자-보기--461)).
+
 **[제안]** 오늘(KST) `insufficient_quota`를 받은 계정×서비스는 일일 한도 초기화(KST 자정)까지 정지한다.
 
 **[확인]** 2026-11-29 #40 대기 처리([원장](../../crates/adapters/src/ai/ledger.rs)·[작업 큐](../../crates/adapters/src/jobs.rs)): 위 정지는 원장이

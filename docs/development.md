@@ -226,6 +226,7 @@ ID·시크릿 쌍 검증은 단위 테스트가 확인하고, 데이터베이스
 | `GET /auth/github/callback` | `state` 쿠키와 쿼리를 상수 시간 비교 → code 교환 → `/user` 조회 → 사용자 확정 → 기존 세션 폐기(실패하면 로그인 거부) → **항상 새 세션 발급** → 웹으로 리다이렉트. 실패는 JSON 대신 웹 `/?login=<원인>`으로 303 리다이렉트(원인: `cancelled` 사용자 취소·`invalid` state 불일치/code 없음/잘못된 쿼리·`rejected` GitHub의 code 거절·`unavailable` GitHub 또는 저장소 오류). 위조 callback은 `cancelled`를 주장할 수 없도록 state를 먼저 검사하고, 모든 경우에 state 쿠키를 만료시킨다 |
 | `GET /auth/session` | 쿠키의 세션이 유효하면 `{user_id, login}`(`login`은 표시용이며 식별자가 아님), 아니면 401 |
 | `POST /auth/logout` | `Origin`이 `UNFOLDING_WEB_ORIGIN`과 정확히 같을 때만 세션 폐기, 아니면 403 |
+| `GET /ai/spend` | `UNFOLDING_OPERATOR_GITHUB_IDS`에 든 운영자에게만 기간별 AI 사용액, 그 밖에는 404([#461](#ai-사용액-운영자-보기--461)) |
 
 동의 기록(#252)은 같은 조건(GitHub 로그인 설정)에서 로그인한 본인 것만 다룬다. **[제안]** 쓰기는 `Origin` 검사를 거친다.
 
@@ -366,6 +367,15 @@ GUI 도구(VS Code의 커밋 버튼 등)에서 `pnpm`·`cargo`를 못 찾으면 
 묘비는 불투명 id와 `deleted_at`만 갖는다. 트리거가 같은 id의 사용자 재생성과 그 계정 소유 job의 새 등록을 막는다. `jobs.owner_id`는 FK 없이 둔 소유자 열이다.
 **[제안]** `ai_usage` 행은 계정 예산 사용액이므로 삭제하지 않고 유지한다. #69에서 추가한 `user_id`·`project_id`는 FK `ON DELETE SET NULL`이라 사용자 행 삭제(프로젝트는 cascade로 함께 삭제)가 두 열을 비운다. 남는 것은 불투명 계정 id 문자열과 모델·토큰·비용 수치이며, 연결고리는 묘비의 같은 id뿐이다.
 **[미결정]** 사용량·감사 행의 보관 기간과 만료 후 삭제는 2026-12-01 소유자가 법률 검토 이후로 보류했다(MVP 영향 없음, 기간을 임의로 정하지 않았다). 백업 복원, 제공자 측 삭제, 저장소·스냅샷·레슨 데이터, UI는 이 슬라이스 밖이다.
+
+## AI 사용액 운영자 보기 — #461
+
+**[확인]** 2026-12-10 #461 결정 A(이슈 코멘트): `UNFOLDING_OPERATOR_GITHUB_IDS`(쉼표로 구분한 GitHub 숫자 사용자 id, 기본 비어 있음)에 든 계정만 `GET /ai/spend?from=YYYY-MM-DD&to=YYYY-MM-DD`를 읽는다. 비어 있으면 라우트를 붙이지 않고, 로그인하지 않았거나 목록에 없는 사용자도 404를 받는다. 마이그레이션은 없다(출처: `crates/app/src/spend.rs`, `crates/app/tests/spend.rs`).
+
+- 응답 `groups`는 정산된 `ai_usage` 행을 KST 정산일 × 사용자 × 프로젝트 × 서비스로 합친 micro-credit(`micro_credits`)과 호출 수(`calls`)다. usage를 모르는 호출은 예산과 같이 예약액으로 센다. 아직 `reserved`인 호출은 넣지 않는다.
+- 사용자나 프로젝트를 모르는 시스템 호출은 `user_id`·`project_id`가 `null`인 별도 묶음이다.
+- **[제안]** 공급자 계정(`account`)은 묶음 기준이 아니어서 계정이 달라도 합쳐진다. 계정별 보기가 필요하면 후속 이슈로 추가한다.
+- 범위는 최대 366일이다. 응답에 프롬프트·저장소 내용은 없고, 로그에 사용자 id를 남기지 않는다.
 
 ## 문서 파싱 job — #291
 

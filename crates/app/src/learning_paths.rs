@@ -70,17 +70,17 @@ pub(crate) async fn read<P: InstallationTokenProvider + Send + Sync + 'static>(
     Extension(id): Extension<RequestId>,
     headers: HeaderMap,
     Path(project): Path<String>,
-) -> Result<Response, Response> {
-    let project = owned_project(&state, &id, &headers, &project).await?;
+) -> Response {
+    let project = match owned_project(&state, &id, &headers, &project).await {
+        Ok(project) => project,
+        Err(error) => return *error,
+    };
     let fail = |kind| ApiError::new(kind, id.clone()).into_response();
-    let learning = learning_paths::read(
-        &state.pool,
-        project.owner_id,
-        project.id,
-        project.generation,
-    )
-    .await
-    .map_err(|_| fail(ErrorKind::Internal))?;
+    let pinned = (project.owner_id, project.id, project.generation);
+    let learning = match learning_paths::read(&state.pool, pinned.0, pinned.1, pinned.2).await {
+        Ok(learning) => learning,
+        Err(_) => return fail(ErrorKind::Internal),
+    };
     // The Project changed after the owner check: answer as the table says for its state.
     let Some(mut learning) = learning else {
         let kind = match access_project(&state.pool, project.owner_id, project.id).await {
@@ -89,7 +89,7 @@ pub(crate) async fn read<P: InstallationTokenProvider + Send + Sync + 'static>(
             Ok(_) => ErrorKind::Forbidden,
             Err(_) => ErrorKind::Internal,
         };
-        return Err(fail(kind));
+        return fail(kind);
     };
     // Byte order, independent of the database collation.
     learning
@@ -147,7 +147,7 @@ pub(crate) async fn read<P: InstallationTokenProvider + Send + Sync + 'static>(
         .clone()
         .map(|(id, sha)| (id.to_string(), sha))
         .unzip();
-    Ok(no_store(PathsView {
+    no_store(PathsView {
         contract_version: CONTRACT_VERSION,
         project_id: project.id.to_string(),
         generation: project.generation,
@@ -155,5 +155,5 @@ pub(crate) async fn read<P: InstallationTokenProvider + Send + Sync + 'static>(
         target_sha,
         paths,
         progress,
-    }))
+    })
 }

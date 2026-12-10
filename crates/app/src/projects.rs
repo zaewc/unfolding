@@ -171,12 +171,13 @@ pub(crate) async fn owned_project<P: InstallationTokenProvider + Send + Sync + '
     id: &RequestId,
     headers: &HeaderMap,
     project: &str,
-) -> Result<Project, Response> {
-    let fail = |kind| ApiError::new(kind, id.clone()).into_response();
+) -> Result<Project, Box<Response>> {
+    let api = |kind| ApiError::new(kind, id.clone());
+    let fail = |kind| Box::new(api(kind).into_response());
     let project = Uuid::parse_str(project).map_err(|_| fail(ErrorKind::InvalidRequest))?;
     let user = signed_in_user(&state.pool, state.policy, headers, id)
         .await
-        .map_err(IntoResponse::into_response)?;
+        .map_err(|error| Box::new(error.into_response()))?;
     let project = match access_project(&state.pool, user, project)
         .await
         .map_err(|_| fail(ErrorKind::Internal))?
@@ -194,9 +195,7 @@ pub(crate) async fn owned_project<P: InstallationTokenProvider + Send + Sync + '
         .await
     {
         return Err(match error {
-            Error::RateLimited => {
-                rate_limited(ApiError::new(ErrorKind::ProviderUnavailable, id.clone()))
-            }
+            Error::RateLimited => Box::new(rate_limited(api(ErrorKind::ProviderUnavailable))),
             Error::NotFound | Error::Forbidden => fail(ErrorKind::Forbidden),
             Error::Store => fail(ErrorKind::Internal),
             Error::ProviderUnavailable => fail(ErrorKind::ProviderUnavailable),
@@ -219,7 +218,9 @@ async fn read<P: InstallationTokenProvider + Send + Sync + 'static>(
     Extension(id): Extension<RequestId>,
     headers: HeaderMap,
     Path(project): Path<String>,
-) -> Result<Response, Response> {
-    let project = owned_project(&state, &id, &headers, &project).await?;
-    Ok(no_store(ProjectView::from(project)))
+) -> Response {
+    match owned_project(&state, &id, &headers, &project).await {
+        Ok(project) => no_store(ProjectView::from(project)),
+        Err(error) => *error,
+    }
 }

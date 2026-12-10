@@ -183,3 +183,25 @@ fn mastery_and_progress_are_independent() {
     assert_eq!(progress.stage(), Stage::Verified);
     assert_eq!(mastery.level(DAY), Level::Struggling);
 }
+
+#[test]
+fn restore_accepts_only_reachable_states() {
+    let mut progress = LessonProgress::default();
+    progress.start("v1");
+    progress.practice("v1").unwrap();
+    progress.verify("v1").unwrap();
+    progress.start("v2");
+    let restored = LessonProgress::restore(Stage::Learning, Some("v2".into()), Some("v1".into()));
+    assert_eq!(restored, Some(progress));
+    assert_eq!(
+        LessonProgress::restore(Stage::NotStarted, None, None),
+        Some(LessonProgress::default())
+    );
+
+    let v = |s: &str| Some(s.to_owned());
+    assert_eq!(LessonProgress::restore(Stage::NotStarted, v("v1"), None), None);
+    assert_eq!(LessonProgress::restore(Stage::Learning, None, None), None);
+    assert_eq!(LessonProgress::restore(Stage::NotStarted, None, v("v1")), None);
+    assert_eq!(LessonProgress::restore(Stage::Verified, v("v2"), v("v1")), None);
+    assert_eq!(LessonProgress::restore(Stage::Verified, None, None), None);
+}

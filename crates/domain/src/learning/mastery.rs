@@ -41,6 +41,23 @@ pub struct LessonProgress {
 }
 
 impl LessonProgress {
+    /// 저장된 상태를 되살린다(#434). 전이로 만들 수 없는 조합(시작 전인데 버전이 있음,
+    /// 시작했는데 버전이 없음, 시작 전 검증 기록, 현재 버전을 검증하지 않은 Verified)은 `None`이다.
+    pub fn restore(
+        stage: Stage,
+        version: Option<String>,
+        last_verified: Option<String>,
+    ) -> Option<Self> {
+        let valid = (stage == Stage::NotStarted) == version.is_none()
+            && (version.is_some() || last_verified.is_none())
+            && (stage != Stage::Verified || last_verified == version);
+        valid.then_some(Self {
+            stage,
+            version,
+            last_verified,
+        })
+    }
+
     pub fn stage(&self) -> Stage {
         self.stage
     }

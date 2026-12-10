@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::catalog::Catalog;
 
@@ -24,7 +24,7 @@ pub struct ConceptNeed {
 }
 
 /// 경로에 모듈이 들어간 이유.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ModuleRole {
     /// 기능 코드 근거가 직접 가리키는 개념.
@@ -35,7 +35,7 @@ pub enum ModuleRole {
     Owned,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PathModule {
     /// 프로젝트 안 모듈의 안정 키. 기능·기술 경로가 같은 값을 공유한다.
     pub concept: String,
@@ -46,7 +46,7 @@ pub struct PathModule {
     pub prerequisites: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FeaturePath {
     pub feature_id: String,
     pub catalog_version: u32,
@@ -71,7 +71,7 @@ pub enum PathError {
 }
 
 /// 기술 하나의 학습 경로. 모듈은 기능 경로와 같은 개념 키를 쓴다.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TechnologyPath {
     pub technology: String,
     pub catalog_version: u32,

@@ -19,6 +19,7 @@
 //! For a granted Project the owner's access is rechecked live (repository still selectable
 //! in the installation, user access snapshot fresh): 403 when no longer proven, 503
 //! `provider_unavailable` (`Retry-After` only for a rate limit) while GitHub cannot answer.
+//! `GET /projects/{project_id}/learning-paths` (#434) passes the same checks first.
 use std::sync::Arc;
 
 use axum::{
@@ -56,6 +57,10 @@ where
     Router::new()
         .route("/projects", post(create::<P>))
         .route("/projects/{project_id}", get(read::<P>))
+        .route(
+            "/projects/{project_id}/learning-paths",
+            get(crate::learning_paths::read::<P>),
+        )
         .layer(DefaultBodyLimit::max(4096))
         .with_state(Arc::new(state))
 }
@@ -158,15 +163,20 @@ async fn create<P: InstallationTokenProvider + Send + Sync + 'static>(
     Ok(with_cookies(response, vec![]))
 }
 
-async fn read<P: InstallationTokenProvider + Send + Sync + 'static>(
-    State(state): State<Arc<ProjectState<P>>>,
-    Extension(id): Extension<RequestId>,
-    headers: HeaderMap,
-    Path(project): Path<String>,
-) -> Result<Response, ApiError> {
-    let fail = |kind| ApiError::new(kind, id.clone());
-    let project = Uuid::parse_str(&project).map_err(|_| fail(ErrorKind::InvalidRequest))?;
-    let user = signed_in_user(&state.pool, state.policy, &headers, &id).await?;
+/// Owner check shared by every Project read (#287): session, owner-only `guard_project`
+/// and a live recheck of the owner's repository access. The error is the finished
+/// response (400, 401, 403, 404, 500, 503 with `Retry-After` only for a rate limit).
+pub(crate) async fn owned_project<P: InstallationTokenProvider + Send + Sync + 'static>(
+    state: &ProjectState<P>,
+    id: &RequestId,
+    headers: &HeaderMap,
+    project: &str,
+) -> Result<Project, Response> {
+    let fail = |kind| ApiError::new(kind, id.clone()).into_response();
+    let project = Uuid::parse_str(project).map_err(|_| fail(ErrorKind::InvalidRequest))?;
+    let user = signed_in_user(&state.pool, state.policy, headers, id)
+        .await
+        .map_err(IntoResponse::into_response)?;
     let project = match access_project(&state.pool, user, project)
         .await
         .map_err(|_| fail(ErrorKind::Internal))?
@@ -183,16 +193,33 @@ async fn read<P: InstallationTokenProvider + Send + Sync + 'static>(
         .verify_repository(user, project.integration_id, project.repository_id)
         .await
     {
-        return match error {
-            Error::RateLimited => Ok(rate_limited(fail(ErrorKind::ProviderUnavailable))),
-            Error::NotFound | Error::Forbidden => Err(fail(ErrorKind::Forbidden)),
-            Error::Store => Err(fail(ErrorKind::Internal)),
-            Error::ProviderUnavailable => Err(fail(ErrorKind::ProviderUnavailable)),
-        };
+        return Err(match error {
+            Error::RateLimited => {
+                rate_limited(ApiError::new(ErrorKind::ProviderUnavailable, id.clone()))
+            }
+            Error::NotFound | Error::Forbidden => fail(ErrorKind::Forbidden),
+            Error::Store => fail(ErrorKind::Internal),
+            Error::ProviderUnavailable => fail(ErrorKind::ProviderUnavailable),
+        });
     }
-    let mut response = Json(ProjectView::from(project)).into_response();
+    Ok(project)
+}
+
+/// `Cache-Control: no-store` on a 200 JSON body.
+pub(crate) fn no_store(body: impl Serialize) -> Response {
+    let mut response = Json(body).into_response();
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    Ok(with_cookies(response, vec![]))
+    with_cookies(response, vec![])
+}
+
+async fn read<P: InstallationTokenProvider + Send + Sync + 'static>(
+    State(state): State<Arc<ProjectState<P>>>,
+    Extension(id): Extension<RequestId>,
+    headers: HeaderMap,
+    Path(project): Path<String>,
+) -> Result<Response, Response> {
+    let project = owned_project(&state, &id, &headers, &project).await?;
+    Ok(no_store(ProjectView::from(project)))
 }

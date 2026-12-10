@@ -679,3 +679,171 @@ async fn a_read_rechecks_current_access_and_holds_when_the_provider_cannot_answe
         StatusCode::FORBIDDEN
     );
 }
+
+/// Publishes a snapshot with one feature path and one technology path and records
+/// `react.state` as verified in v1 and restarted in v2, `react.effects` as verified
+/// (#434). Synthetic data only.
+async fn seed_learning(pool: &PgPool, project: &str) {
+    use unfolding_adapters::analysis_snapshots::{NewSnapshot, Publish, publish};
+    use unfolding_adapters::learning_paths::save_paths;
+    use unfolding_domain::learning::path::{FeaturePath, ModuleRole, PathModule, TechnologyPath};
+    let id = Uuid::parse_str(project).unwrap();
+    let owner: Uuid = sqlx::query_scalar("SELECT owner_id FROM projects WHERE id = $1")
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    let snapshot = NewSnapshot {
+        project_id: id,
+        generation: 1,
+        target_sha: "a".repeat(40),
+        analyzer_version: "analysis-v1".into(),
+        config_hash: "0".repeat(64),
+        job_id: None,
+        results: vec![],
+    };
+    let Publish::Published(snapshot_id) = publish(pool, owner, &snapshot).await.unwrap() else {
+        panic!("publish fenced");
+    };
+    let module = |concept: &str, role, prerequisites: &[&str], evidence: &[&str]| PathModule {
+        concept: concept.into(),
+        role,
+        evidence: evidence.iter().map(|e| e.to_string()).collect(),
+        prerequisites: prerequisites.iter().map(|p| p.to_string()).collect(),
+    };
+    let feature = FeaturePath {
+        feature_id: "login".into(),
+        catalog_version: 1,
+        modules: vec![
+            module("react.state", ModuleRole::Prerequisite, &[], &[]),
+            module(
+                "react.effects",
+                ModuleRole::Evidenced,
+                &["react.state"],
+                &["src/login.tsx:12"],
+            ),
+        ],
+    };
+    let technology = TechnologyPath {
+        technology: "react".into(),
+        catalog_version: 1,
+        evidence: vec!["package.json:3".into()],
+        modules: vec![module("react.state", ModuleRole::Owned, &[], &[])],
+    };
+    // Saved out of order; the response sorts by subject.
+    let auth = FeaturePath {
+        feature_id: "auth".into(),
+        catalog_version: 1,
+        modules: vec![module("react.state", ModuleRole::Prerequisite, &[], &[])],
+    };
+    let features = [feature, auth];
+    assert!(
+        save_paths(pool, owner, id, 1, snapshot_id, &features, &[technology])
+            .await
+            .unwrap()
+    );
+    sqlx::query(
+        "INSERT INTO lesson_progress (project_id, user_id, concept, stage, version, last_verified)
+         VALUES ($1, $2, 'react.state', 'learning', 'v2', 'v1'),
+                ($1, $2, 'react.effects', 'verified', 'v1', 'v1')",
+    )
+    .bind(id)
+    .bind(owner)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn learning_paths_follow_the_contract_for_the_owner_only(pool: PgPool) {
+    let app = app(&pool, "one").await;
+    let [(a, a_id), (b, _)] = fixture(&pool, [&[1], &[1]]).await;
+    let (_, created) = create(&app, &a, a_id, 1, "main").await;
+    let project = created["project_id"].as_str().unwrap().to_owned();
+    let uri = format!("/projects/{project}/learning-paths");
+
+    // No published analysis yet: an empty 200, not an error.
+    let (status, empty) = get(&app, Some(&a), &uri).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(empty["snapshot_id"], Value::Null);
+    assert_eq!(empty["paths"], json!([]));
+
+    seed_learning(&pool, &project).await;
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(&uri)
+                .header(header::COOKIE, &a)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    let (status, body) = get(&app, Some(&a), &uri).await;
+    assert_eq!(status, StatusCode::OK);
+    let both = json!({"features": ["auth", "login"], "technologies": ["react"]});
+    let expected = json!({
+        "contract_version": 1,
+        "project_id": project,
+        "generation": 1,
+        "snapshot_id": body["snapshot_id"],
+        "target_sha": "a".repeat(40),
+        "paths": [
+            {"kind": "feature", "subject": "auth", "catalog_version": 1, "modules": [
+                {"concept": "react.state", "role": "prerequisite", "prerequisites": [],
+                 "links": both}]},
+            {"kind": "feature", "subject": "login", "catalog_version": 1, "modules": [
+                {"concept": "react.state", "role": "prerequisite", "prerequisites": [],
+                 "links": both},
+                {"concept": "react.effects", "role": "evidenced",
+                 "prerequisites": ["react.state"],
+                 "links": {"features": ["login"], "technologies": []}}]},
+            {"kind": "technology", "subject": "react", "catalog_version": 1, "modules": [
+                {"concept": "react.state", "role": "owned", "prerequisites": [],
+                 "links": both}]}],
+        "progress": {"completed_concepts": ["react.effects", "react.state"],
+                     "needs_reverification": ["react.state"]}
+    });
+    assert_eq!(body, expected);
+    assert!(body["snapshot_id"].is_string());
+    // No evidence or file path leaves the server.
+    assert!(!body.to_string().contains("login.tsx") && !body.to_string().contains("package"));
+
+    // Same error semantics as GET /projects/{project_id}, without any path field.
+    let foreign = get(&app, Some(&b), &uri).await;
+    assert_eq!(foreign.0, StatusCode::NOT_FOUND);
+    assert!(foreign.1.get("paths").is_none());
+    assert_eq!(get(&app, None, &uri).await.0, StatusCode::UNAUTHORIZED);
+    let bad = get(&app, Some(&a), "/projects/not-a-uuid/learning-paths").await;
+    assert_eq!(bad.0, StatusCode::BAD_REQUEST);
+    for (state, expected, code) in [
+        ("suspended", StatusCode::FORBIDDEN, "forbidden"),
+        (
+            "deleting",
+            StatusCode::SERVICE_UNAVAILABLE,
+            "deletion_pending",
+        ),
+    ] {
+        sqlx::query("UPDATE projects SET connection_state = $1, generation = generation + 1")
+            .bind(state)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (status, body) = get(&app, Some(&a), &uri).await;
+        assert_eq!(
+            (status, &body["error"]["code"]),
+            (expected, &json!(code)),
+            "{state}"
+        );
+        assert!(body.get("paths").is_none() && body.get("progress").is_none());
+    }
+    // Provider trouble holds the read like the project read does.
+    sqlx::query("UPDATE projects SET connection_state = 'active'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let down = read_status(&app(&pool, "down").await, &a, &uri).await;
+    assert_eq!(down, (StatusCode::SERVICE_UNAVAILABLE, None));
+}

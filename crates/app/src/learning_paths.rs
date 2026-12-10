@@ -2,16 +2,17 @@
 //!
 //! The owner check of `GET /projects/{project_id}` runs first (`projects::owned_project`),
 //! then paths and progress are read under `guard_project` with the generation it pinned;
-//! a change in between is answered from the Project's new state (403, 404 or 503). 200 body: the current published
-//! snapshot's paths (feature first, then by subject), module links, and the session user's
-//! concept progress, with `Cache-Control: no-store`. No evidence, file path, lesson or
-//! code text is sent or logged.
+//! a change in between is answered from the Project's new state (403, 404 or 503).
+//! 200 body: the current published snapshot's paths (feature first, then by subject),
+//! module links, and the session user's concept progress. Every response, errors
+//! included, has `Cache-Control: no-store`. No evidence, file path, lesson or code text
+//! is sent or logged.
 use std::sync::Arc;
 
 use axum::{
     Extension,
     extract::{Path, State},
-    http::HeaderMap,
+    http::{HeaderMap, HeaderValue, header},
     response::{IntoResponse, Response},
 };
 use serde::Serialize;
@@ -71,19 +72,41 @@ pub(crate) async fn read<P: InstallationTokenProvider + Send + Sync + 'static>(
     headers: HeaderMap,
     Path(project): Path<String>,
 ) -> Response {
-    let project = match owned_project(&state, &id, &headers, &project).await {
+    // Every answer, errors included, is per user: never cached.
+    let mut response = respond(&state, &id, &headers, &project).await;
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+async fn respond<P: InstallationTokenProvider + Send + Sync + 'static>(
+    state: &ProjectState<P>,
+    id: &RequestId,
+    headers: &HeaderMap,
+    project: &str,
+) -> Response {
+    let mut project = match owned_project(state, id, headers, project).await {
         Ok(project) => project,
         Err(error) => return *error,
     };
     let fail = |kind| ApiError::new(kind, id.clone()).into_response();
-    let pinned = (project.owner_id, project.id, project.generation);
-    let learning = match learning_paths::read(&state.pool, pinned.0, pinned.1, pinned.2).await {
-        Ok(learning) => learning,
-        Err(_) => return fail(ErrorKind::Internal),
-    };
-    // The Project changed after the owner check: answer as the table says for its state.
-    let Some(mut learning) = learning else {
+    let mut retried = false;
+    let mut learning = loop {
+        let pinned = (project.owner_id, project.id, project.generation);
+        match learning_paths::read(&state.pool, pinned.0, pinned.1, pinned.2).await {
+            Ok(Some(learning)) => break learning,
+            Ok(None) => {}
+            Err(_) => return fail(ErrorKind::Internal),
+        }
+        // The Project changed after the owner check: answer as the table says for its new
+        // state. Still granted under a new generation (e.g. reactivated in between, which
+        // re-verifies access itself): read once more with it.
         let kind = match access_project(&state.pool, project.owner_id, project.id).await {
+            Ok(Access::Granted(current)) if !retried => {
+                (project, retried) = (current, true);
+                continue;
+            }
             Ok(Access::DeletionPending) => ErrorKind::DeletionPending,
             Ok(Access::NotFound) => ErrorKind::NotFound,
             Ok(_) => ErrorKind::Forbidden,

@@ -890,6 +890,18 @@ async fn learning_paths_follow_the_contract_for_the_owner_only(pool: PgPool) {
     assert!(!body.to_string().contains("login.tsx") && !body.to_string().contains("package"));
 
     // Same error semantics as GET /projects/{project_id}, without any path field.
+    let foreign_response = ok
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(&uri)
+                .header(header::COOKIE, &b)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(foreign_response.headers()[header::CACHE_CONTROL], "no-store");
     let foreign = get(&ok, Some(&b), &uri).await;
     assert_eq!(foreign.0, StatusCode::NOT_FOUND);
     assert!(foreign.1.get("paths").is_none());

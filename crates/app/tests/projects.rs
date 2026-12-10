@@ -973,6 +973,10 @@ async fn record_progress(
     (status, cache, serde_json::from_slice(&bytes).unwrap())
 }
 
+fn event(concept: &str, version: &str, event: &str) -> Value {
+    json!({"concept": concept, "lesson_version": version, "event": event})
+}
+
 #[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
 async fn progress_records_keep_verified_concepts_complete_for_the_owner_only(pool: PgPool) {
     let ok = app(&pool, "one").await;
@@ -981,9 +985,7 @@ async fn progress_records_keep_verified_concepts_complete_for_the_owner_only(poo
     let project = created["project_id"].as_str().unwrap().to_owned();
     seed_learning(&pool, &project).await;
     let uri = format!("/projects/{project}/progress");
-    let event = |concept: &str, version: &str, event: &str| {
-        json!({"concept": concept, "lesson_version": version, "event": event})
-    };
+    let paths_uri = format!("/projects/{project}/learning-paths");
 
     // react.effects was verified in v1; opening v2 keeps it complete and asks to re-verify.
     let (status, cache, body) = record_progress(
@@ -998,7 +1000,7 @@ async fn progress_records_keep_verified_concepts_complete_for_the_owner_only(poo
     let expected = json!({"concept": "react.effects", "stage": "learning", "version": "v2",
                           "last_verified": "v1", "needs_reverification": true});
     assert_eq!(body, expected);
-    let (_, paths) = get(&ok, Some(&a), &format!("/projects/{project}/learning-paths")).await;
+    let (_, paths) = get(&ok, Some(&a), &paths_uri).await;
     let both = json!(["react.effects", "react.state"]);
     assert_eq!(paths["progress"]["completed_concepts"], both);
     assert_eq!(paths["progress"]["needs_reverification"], both);
@@ -1028,16 +1030,14 @@ async fn progress_records_keep_verified_concepts_complete_for_the_owner_only(poo
     assert_eq!(wrong_origin.0, StatusCode::FORBIDDEN);
     let foreign = record_progress(&ok, &b, Some(ORIGIN), &uri, start).await;
     assert_eq!(foreign.0, StatusCode::NOT_FOUND);
-    let state: (String, String) = sqlx::query_as(
-        "SELECT stage, version FROM lesson_progress WHERE concept = 'react.state'",
-    )
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let state: (String, String) =
+        sqlx::query_as("SELECT stage, version FROM lesson_progress WHERE concept = 'react.state'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!(state, ("learning".to_owned(), "v2".to_owned()));
 
     // Same errors as the paths read for a revoked or cleaning Project.
-    let paths_uri = format!("/projects/{project}/learning-paths");
     for (lifecycle, expected) in [
         ("suspended", StatusCode::FORBIDDEN),
         ("deleting", StatusCode::SERVICE_UNAVAILABLE),

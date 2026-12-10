@@ -23,6 +23,7 @@ pub mod installation_events;
 pub mod installation_reconcile;
 pub mod jobs;
 pub mod learning_paths;
+pub mod ops_metrics;
 pub mod pdf_ocr;
 pub mod pdf_parser;
 pub mod projects;

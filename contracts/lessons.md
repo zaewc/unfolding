@@ -94,10 +94,10 @@
 
 | 상태 | code | 조건 | 웹 상태 |
 | --- | --- | --- | --- |
-| 400 | invalid_request | `project_id`·`lesson_id` 형식 오류 | `empty`([확인] 2026-12-10 `apps/web/src/_pages/project-overview/model/project.ts` `fetchProject`도 400·404를 not-found로 본다) |
+| 400 | invalid_request | `project_id`·`lesson_id` 형식 오류 | `not-found`([확인] 2026-12-10 `apps/web/src/_pages/project-overview/model/project.ts` `fetchProject`도 400·404를 not-found로 본다) |
 | 401 | unauthorized | 세션 없음·무효 | `/`로 이동([확인] 2026-12-10 `LessonPage.tsx`가 signed-out을 `redirect("/")`로 이미 처리) |
 | 403 | forbidden | 권한 회수: Project `suspended`·`disconnected`, 설치·저장소 차단, Integration 비활성, 15분이 지난 사용자 스냅샷, 현재 설치 목록에 저장소 없음 | `revoked` |
-| 404 | not_found | 없는·다른 사용자의·`deleted` Project, 없는·다른 Project의·미게시 레슨. 모두 같은 본문 | `empty` |
+| 404 | not_found | 없는·다른 사용자의·`deleted` Project, 없는·다른 Project의·미게시 레슨. 모두 같은 본문 | `not-found`(없는 레슨·남의 레슨·생성 전 레슨을 구분하지 않는 문구) |
 | 503 | deletion_pending | Project `deleting`(삭제 진행 중) | `deleting` |
 | 503 | provider_unavailable | 현재 접근을 GitHub에서 확인하지 못함. rate limit만 `Retry-After: 60` | `error`(재시도) |
 | 500 | internal_error | DB 실패 | `error`(재시도) |
@@ -138,8 +138,8 @@
 | `sections[]` (`step`·`body`·`references`) | `sections[]` | 같음. `lessonSteps`가 5단계 순서·빈 본문·`parseReference`를 다시 검사해 어긋나면 `partial` |
 | `progress.stage`·`needs_reverification` | `progress.stage`·`needsReverification` | 이름만 camelCase |
 | `practice.version`·`questions` | `practice.version`·`questions` | 같음(`QuestionView` 그대로) |
-| `practice.grading = "unsupported"` | 없음 | `results`를 비우고 `onSubmit`을 넘기지 않는다. 웹 `QuestionResult.unsupported`(#56 AI 채점 표시)와는 다른 뜻이라 쓰지 않는다. |
-| `freshness` | 없음 | `state=stale`이면 지금 UI는 `{ kind: "stale" }`(내용 없는 상태)로 보낸다. [확인] 2026-12-10 내용과 stale 표시를 함께 보인다. 숙련도는 자동으로 되돌리지 않는다([#54 소유자 승인](https://github.com/zaewc/unfolding/issues/54#issuecomment-7575697999)). 웹 타입 변경은 cfcromn |
+| `practice.grading = "unsupported"` | 없음 | [확인] 2026-12-10 `LessonView.practice`에 `results`가 없고 `onSubmit`을 넘기지 않는다. 웹 `QuestionResult.unsupported`(#56 AI 채점 표시)와는 다른 뜻이라 쓰지 않는다. |
+| `freshness` (`state`·`changed`·`needs_review`) | `freshness` (`state`·`changed`·`needsReview`) | [확인] 2026-12-10 이름만 camelCase. `state=stale`이면 내용과 stale 표시(바뀐 파일 목록 포함)를 함께 보인다. 숙련도는 자동으로 되돌리지 않는다([#54 소유자 승인](https://github.com/zaewc/unfolding/issues/54#issuecomment-7575697999)). 내용 없는 `stale` 상태는 없앴다 |
 | `lesson_id`·`project_id`·`version.generator`·`content_sha256` | 없음 | 웹은 요청 값과 일치하는지만 확인하고 버린다. 불일치는 `error` |
 
 **오류 → `LessonResult.kind`.** 위 오류 표의 "웹 상태" 열이다. `loading`은 응답 전 화면 상태이고 `not-connected`는 route가 열리기 전(설정 없음)에만 쓴다.

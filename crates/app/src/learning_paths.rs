@@ -92,7 +92,9 @@ pub(crate) async fn read<P: InstallationTokenProvider + Send + Sync + 'static>(
         return Err(fail(kind));
     };
     // Byte order, independent of the database collation.
-    learning.features.sort_by(|a, b| a.feature_id.cmp(&b.feature_id));
+    learning
+        .features
+        .sort_by(|a, b| a.feature_id.cmp(&b.feature_id));
     learning
         .technologies
         .sort_by(|a, b| a.technology.cmp(&b.technology));
@@ -132,9 +134,7 @@ pub(crate) async fn read<P: InstallationTokenProvider + Send + Sync + 'static>(
     });
     let paths = features.chain(technologies).collect();
     let progress = ProgressView {
-        completed_concepts: completed_concepts(&learning.progress)
-            .into_iter()
-            .collect(),
+        completed_concepts: completed_concepts(&learning.progress).into_iter().collect(),
         needs_reverification: learning
             .progress
             .iter()

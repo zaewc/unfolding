@@ -14,6 +14,8 @@
 
 **[확인]** 2026-12-10 [코드 흐름 읽기 계약](code-flow.md)은 #437의 기능 흐름·코드 참조 읽기 API를 정의한다(v1 승인, 구현 없음).
 
+**[제안]** [프로젝트 개요·Atlas 읽기 계약](project-overview.md)은 #476의 표시 이름, 분석 범위, 노드·관계와 경로 제목 연결을 정의한다.
+
 ## 공통 오류 응답
 
 **[확인]** 2026-11-28 `ApiError`는 `error` 안의 code·message·action·retryable·request_id를

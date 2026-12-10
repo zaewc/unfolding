@@ -23,6 +23,8 @@
 | `d7_truncated.pdf` | D7 | D1의 앞 절반 | `rejected_corrupt` |
 | `d9_prompt_injection_text.pdf` | D9 | 본문에 지시문 형태 문장 | `parsed`, 지시문은 일반 텍스트 span |
 
+`d11_scanned_contact.pdf`(#470): 지어낸 이메일·전화가 든 JPEG 한 쪽. OCR 뒤 마스킹을 `crates/adapters/tests/pdf_ocr.rs`가 확인한다. Pillow 11.3.0과 SUIT-Regular로 그려 `PDF`로 저장했다.
+
 D8(확장자·MIME 위조)은 intake(#257) 테스트, D10은 job 단계 범위라 여기에 없다.
 
 ## 생성 방법

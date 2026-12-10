@@ -47,7 +47,10 @@ fn config() -> ParseConfig {
 }
 
 fn settings() -> ParseSettings {
-    ParseSettings { config: config() }
+    ParseSettings {
+        config: config(),
+        ocr: false,
+    }
 }
 
 fn cipher() -> Arc<EnvelopeCipher> {
@@ -79,6 +82,7 @@ fn app(pool: &PgPool) -> axum::Router {
             gate: Gate::default(),
             cipher: cipher(),
             config: PreviewConfig(config()),
+            parser: Default::default(),
         })),
     )
 }

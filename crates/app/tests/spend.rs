@@ -53,7 +53,10 @@ async fn get(app: &axum::Router, uri: &str, cookie: Option<&str>) -> (StatusCode
         .unwrap();
     let status = response.status();
     let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
-    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
 }
 
 /// Calls of `user` ($1) and system calls. `unconfirmed` rows are charged their

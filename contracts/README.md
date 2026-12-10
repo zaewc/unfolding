@@ -9,6 +9,8 @@
 
 **[확인]** 2026-12-01 [GitHub 연결 계약](github-projects.md)은 #279의 설치·Integration 저장소를 정의한다(HTTP endpoint 없음).
 
+**[제안]** 2026-12-10 [학습 경로 읽기 계약](learning-paths.md)은 #436의 기능·기술 경로, 모듈 순서, 개념 키 진척, 모듈 링크 응답과 HTTP 오류(400–503)를 정의한다(구현 없음).
+
 ## 공통 오류 응답
 
 **[확인]** 2026-11-28 `ApiError`는 `error` 안의 code·message·action·retryable·request_id를

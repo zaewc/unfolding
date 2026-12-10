@@ -1,5 +1,6 @@
 //! Periodic cleanup of rows that can never be valid again (#412): expired or revoked
-//! sessions and expired or spent GitHub connection states. Runs in worker mode.
+//! sessions, expired or spent GitHub connection states, and analysis snapshots of
+//! projects blocked for longer than the #101 retention. Runs in worker mode.
 //!
 //! Each purge is one idempotent `DELETE`, so several replicas running it at once is
 //! harmless. A failed run is logged and retried at the next tick. Logs carry the purge
@@ -9,11 +10,16 @@ use std::time::Duration;
 
 use tokio::sync::watch;
 use unfolding_adapters::db::PgPool;
-use unfolding_adapters::{connection_states, sessions};
+use unfolding_adapters::{analysis_snapshots, connection_states, sessions};
 
-/// Runs both purges once, sessions first (their deletion cascades to connection
-/// states, so the second call removes the rest). The two are independent: a failure
-/// in one does not skip the other.
+/// #101: derived data of a blocked project is deleted within 7 days of the block. The
+/// purge interval is at most one day (`config`), so deleting after 6 days keeps the
+/// deletion inside 7 days.
+pub const BLOCKED_RETENTION: Duration = Duration::from_secs(6 * 24 * 60 * 60);
+
+/// Runs every purge once, sessions first (their deletion cascades to connection
+/// states, so the second call removes the rest). The purges are independent: a failure
+/// in one does not skip the others.
 pub async fn purge_once(pool: &PgPool) {
     match sessions::purge_dead(pool).await {
         Ok(removed) => tracing::info!(purge = "sessions", removed, "purge_done"),
@@ -23,6 +29,14 @@ pub async fn purge_once(pool: &PgPool) {
         Ok(removed) => tracing::info!(purge = "connection_states", removed, "purge_done"),
         Err(_) => tracing::warn!(
             purge = "connection_states",
+            code = "purge_failed",
+            "purge_failed"
+        ),
+    }
+    match analysis_snapshots::purge_blocked(pool, BLOCKED_RETENTION).await {
+        Ok(removed) => tracing::info!(purge = "analysis_snapshots", removed, "purge_done"),
+        Err(_) => tracing::warn!(
+            purge = "analysis_snapshots",
             code = "purge_failed",
             "purge_failed"
         ),

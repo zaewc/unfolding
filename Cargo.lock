@@ -2593,9 +2593,11 @@ name = "unfolding-app"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "flate2",
  "serde",
  "serde_json",
  "sqlx",
+ "tar",
  "tokio",
  "tower",
  "tracing",

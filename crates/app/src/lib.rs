@@ -1,4 +1,5 @@
 pub mod account;
+pub mod analysis_initial;
 pub mod auth;
 pub mod config;
 pub mod consent;
@@ -10,6 +11,7 @@ pub mod github_disconnect;
 pub mod github_repositories;
 pub mod http;
 pub mod learning_paths;
+pub mod ops_metrics;
 pub mod panic_hook;
 pub mod preview;
 pub mod projects;

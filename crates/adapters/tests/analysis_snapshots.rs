@@ -53,7 +53,7 @@ fn snapshot(project_id: Uuid, generation: i64, sha: char) -> NewSnapshot {
         target_sha: sha.to_string().repeat(40),
         analyzer_version: "analysis-v1".into(),
         config_hash: "0".repeat(64),
-        job_id: None,
+        job: None,
         results: vec![StageResult {
             stage: "manifest".into(),
             schema_version: "manifest-v1".into(),

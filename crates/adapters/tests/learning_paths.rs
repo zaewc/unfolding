@@ -91,7 +91,7 @@ async fn with_paths(pool: &PgPool) -> (Uuid, Uuid, Uuid) {
         target_sha: "a".repeat(40),
         analyzer_version: "analysis-v1".into(),
         config_hash: "0".repeat(64),
-        job_id: None,
+        job: None,
         results: vec![],
     };
     let Publish::Published(snapshot_id) = publish(pool, owner, &snapshot).await.unwrap() else {

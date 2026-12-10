@@ -44,6 +44,20 @@ export function LessonContent({ lesson, steps, back }: {
         <span>스냅샷 <code title={lesson.snapshotSha}>{lesson.snapshotSha.slice(0, 7)}</code></span>
         <span>진행 상태: {STAGE_LABEL[stage]}</span>
       </p>
+      {lesson.freshness.state === "stale" ? (
+        <section role="status" aria-label="이전 버전의 레슨" className="rounded border-2 border-dashed border-text p-3 text-text">
+          <p className="m-0 font-semibold">이전 버전의 레슨 — 게시 뒤 참조한 코드가 바뀌었습니다.</p>
+          <p className="m-0 mt-1 text-sm">
+            아래 내용과 코드 근거는 스냅샷 <code title={lesson.snapshotSha}>{lesson.snapshotSha.slice(0, 7)}</code> 기준이며 현재 코드와 다를 수 있습니다. 진행 상태는 그대로 둡니다.
+            {lesson.freshness.needsReview ? " 검증을 마친 레슨이라 바뀐 코드로 다시 확인해 보세요." : ""}
+          </p>
+          {lesson.freshness.changed.length ? (
+            <ul aria-label="바뀌었거나 사라진 파일" className="mt-2 mb-0 pl-5 text-sm">
+              {lesson.freshness.changed.map((path) => <li key={path} className="[overflow-wrap:anywhere]"><code>{path}</code></li>)}
+            </ul>
+          ) : null}
+        </section>
+      ) : null}
       {needsReverification ? (
         <p role="status" className="rounded border border-muted p-3 text-text">
           이전 레슨 버전에서 검증했습니다. 이 버전은 아직 검증하지 않았습니다.
@@ -59,7 +73,7 @@ export function LessonContent({ lesson, steps, back }: {
               <Evidence references={references} sha={lesson.snapshotSha} />
               {step === "practice"
                 ? lesson.practice?.questions.map((question, index) => (
-                  <PracticeQuestion key={question.id} question={question} number={index + 1} result={lesson.practice?.results?.[question.id]} />
+                  <PracticeQuestion key={question.id} question={question} number={index + 1} />
                 ))
                 : null}
             </>

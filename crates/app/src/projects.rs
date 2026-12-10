@@ -4,13 +4,15 @@
 //! `{integration_id, repository_id, branch}` (unknown fields rejected, at most 4 KiB).
 //! The selection is re-verified server-side against current GitHub access (#284 listing
 //! plus the branch), never trusted from the client. 201 for a new Project, 200 for the
-//! identical existing active one (same owner, repository, branch and Integration), both
+//! identical existing one (same owner, repository, branch and Integration): active as is,
+//! or reactivated from suspended or disconnected with a new generation (#378), both
 //! `{project_id, repository_id, branch, connection_state, generation}` with
 //! `Cache-Control: no-store`. ApiError: 403 wrong Origin or the user's own Integration is
 //! not usable (re-authorize), 401 no session, 400 bad body, 404 unknown, foreign, denied,
-//! unselectable repository or branch, or a Project owned by another Integration
-//! (indistinguishable), 503 provider failure (`Retry-After` only for a rate limit),
-//! 500 store failure. Nothing is fetched from the repository and no analysis starts.
+//! unselectable repository or branch, a Project owned by another Integration, a deleting
+//! one, or a reactivation refused by a racing denial (indistinguishable), 503 provider
+//! failure (`Retry-After` only for a rate limit), 500 store failure. Nothing is fetched
+//! from the repository and no analysis starts; a reactivated Project needs re-analysis.
 //!
 //! `GET /projects/{project_id}`: session cookie, owner only, same 200 body through
 //! `projects::guard_project`. 400 bad ID, 401 no session, 404 unknown, another user's or
@@ -154,7 +156,7 @@ async fn create<P: InstallationTokenProvider + Send + Sync + 'static>(
     .ok_or_else(|| fail(ErrorKind::NotFound))?;
     let (status, project) = match ensured {
         Ensured::Created(project) => (StatusCode::CREATED, project),
-        Ensured::Existing(project) => (StatusCode::OK, project),
+        Ensured::Existing(project) | Ensured::Reactivated(project) => (StatusCode::OK, project),
     };
     let mut response = (status, Json(ProjectView::from(project))).into_response();
     response

@@ -79,7 +79,7 @@
 | 400 | invalid_request | ID·query 형식 오류, 알 수 없는 query | 404와 같음 |
 | 401 | unauthorized | 세션 없음·무효 | `/`로 redirect |
 | 403 | forbidden | Project `suspended`·`disconnected`, 설치·저장소 차단, Integration 비활성, 15분 지난 사용자 검증, 현재 접근에서 저장소 빠짐(내용 없음) | `revoked` |
-| 404 | not_found | 없는·다른 사용자의·`deleted` Project, 그 Project에 없는 기능·snapshot, `insufficient` 기능, 분석이 한 번도 끝나지 않은 기능(한도 대기는 429)(같은 본문) | `error` **[미결정]** not-found 상태 추가 전까지(아래 대조 절) |
+| 404 | not_found | 없는·다른 사용자의·`deleted` Project, 그 Project에 없는 기능·snapshot, `insufficient` 기능, 분석이 한 번도 끝나지 않은 기능(한도 대기는 429)(같은 본문) | `not-found` |
 | 429 | budget_exceeded | 이 기능의 흐름 분석이 한도로 대기 중이고 게시된 결과가 없음 | `limit` |
 | 503 | deletion_pending | Project `deleting` | `deleting` |
 | 503 | provider_unavailable | GitHub·토큰 provider 응답 없음. rate limit만 `Retry-After: 60` | `error`(재시도) |
@@ -117,7 +117,7 @@
 | 200, 그 외 | `ready` |
 | 401 | 페이지 redirect(세션 상태 처리와 같음) |
 | 403 / 503 deletion_pending / 429 | `revoked` / `deleting` / `limit` |
-| 400·404 | **[미결정]** `FeatureDetailState`에 not-found가 없다. #404처럼 존재 여부를 드러내지 않는 상태 추가가 필요하며, 그 전에는 `error` |
+| 400·404 | `not-found` **[확인] 2026-12-10** 어느 경우인지 드러내지 않는 한 가지 문구다(미분석 기능 포함) |
 | 503 provider_unavailable·500·네트워크 오류·모르는 본문·모르는 major | `error` |
 
 **`FeatureFlow` 필드**
@@ -130,18 +130,18 @@
 | `snapshotId` | `snapshot.snapshot_id` | |
 | `targetSha` | `snapshot.target_sha` | |
 | `scope` | `coverage.scope` | |
-| `steps` | `steps` 중 `kind=step` | gap은 현재 `FlowStep`에 자리가 없다 **[미결정]** 웹 타입에 gap 추가 또는 앞 단계 `stopAfter`로 변환 |
+| `steps` | `steps` (`kind`: `step`·`gap`, 순서 유지) | **[확인] 2026-12-10** gap은 `FlowGap`(`kind`·`id`)이다. 추적은 gap에서 멈추고, 연결선·이전/다음 이동이 gap을 건너지 않으며, 단계 번호에 세지 않는다 |
 | `FlowStep.id` / `title` / `evidence` | `step_id` / `title` / `evidence` | |
-| `FlowStep.role` | `role` | **[미결정]** 필수인 웹 타입과 달리 nullable |
-| `FlowStep.does` / `inputs` / `outputs` | `does` / `inputs` / `outputs` | **[미결정]** 웹은 `does`가 필수 string, 응답은 nullable |
+| `FlowStep.role` | `role` | **[확인] 2026-12-10** 둘 다 nullable. 없으면 역할 표시를 뺀다 |
+| `FlowStep.does` / `inputs` / `outputs` | `does` / `inputs` / `outputs` | **[확인] 2026-12-10** `does`는 둘 다 nullable. 없으면 "아직 분석되지 않았습니다"를 보인다 |
 | `FlowStep.targetId` | `target_id` | |
 | `FlowStep.module` | `module` (`{ name, lesson_id? }`) | |
 | `FlowStep.edgeIn` | `edge_in` (`{ kind, label, evidence }`) | `kind`: call·return·data, `evidence`: confirmed·inferred·unresolved |
 | `FlowStep.branches` / `asyncBefore` / `loop` / `stopAfter` | `branches` / `async_before` / `loop` / `stop_after` | |
 | `SourceRef.commitSha` / `path` / `blobSha` | `commit_sha` / `path` / `blob_sha` | |
-| `SourceRef.symbol` | `symbol` | **[미결정]** 웹은 필수 string, 응답은 nullable |
+| `SourceRef.symbol` | `symbol` | **[확인] 2026-12-10** 둘 다 nullable. 없으면 표시를 뺀다 |
 | `SourceRef.startLine` / `endLine` | `start_line` / `end_line` | |
-| `SourceRef.excerpt` | `excerpt` | 웹 선택 필드, 응답 nullable |
+| `SourceRef.excerpt` | `excerpt` | 둘 다 nullable |
 | 없음 | `cites_declaration`, `feature.level`, `coverage.omitted_steps`·`dropped_refs` | 웹은 아직 쓰지 않는다. 근거 표시에 쓸 수 있다 |
 
 ## 구현 순서

@@ -31,7 +31,7 @@ function CodePanel({ lesson, state, retry, flow }: { lesson: ProtoLesson; state:
       </pre>
       <div className="flex flex-wrap gap-x-4 border-t border-border px-4 py-2 text-sm">
         <span>근거: {evidenceText.confirmed}</span>
-        <Link className="text-primary underline" href={flow}>
+        <Link className="inline-flex min-h-11 items-center text-primary underline" href={flow}>
           결제 흐름에서 이 코드 보기
         </Link>
       </div>

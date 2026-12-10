@@ -1,6 +1,7 @@
 import type { FeatureDetailStateKind } from "@/widgets/feature-detail-state";
 import type { FeatureFlow } from "./flow";
 
+// 400 and 404 (unknown, foreign, insufficient or never-analyzed feature) are one `not-found` state.
 export type FeatureResult =
   | { readonly kind: Exclude<FeatureDetailStateKind, "loading"> }
   | { readonly kind: "ready"; readonly flow: FeatureFlow };

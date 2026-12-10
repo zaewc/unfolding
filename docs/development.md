@@ -226,6 +226,7 @@ ID·시크릿 쌍 검증은 단위 테스트가 확인하고, 데이터베이스
 | `GET /auth/github/callback` | `state` 쿠키와 쿼리를 상수 시간 비교 → code 교환 → `/user` 조회 → 사용자 확정 → 기존 세션 폐기(실패하면 로그인 거부) → **항상 새 세션 발급** → 웹으로 리다이렉트. 실패는 JSON 대신 웹 `/?login=<원인>`으로 303 리다이렉트(원인: `cancelled` 사용자 취소·`invalid` state 불일치/code 없음/잘못된 쿼리·`rejected` GitHub의 code 거절·`unavailable` GitHub 또는 저장소 오류). 위조 callback은 `cancelled`를 주장할 수 없도록 state를 먼저 검사하고, 모든 경우에 state 쿠키를 만료시킨다 |
 | `GET /auth/session` | 쿠키의 세션이 유효하면 `{user_id, login}`(`login`은 표시용이며 식별자가 아님), 아니면 401 |
 | `POST /auth/logout` | `Origin`이 `UNFOLDING_WEB_ORIGIN`과 정확히 같을 때만 세션 폐기, 아니면 403 |
+| `GET /ai/spend` | `UNFOLDING_OPERATOR_GITHUB_IDS`에 든 운영자에게만 기간별 AI 사용액, 그 밖에는 404([#461](#ai-사용액-운영자-보기--461)) |
 
 동의 기록(#252)은 같은 조건(GitHub 로그인 설정)에서 로그인한 본인 것만 다룬다. **[제안]** 쓰기는 `Origin` 검사를 거친다.
 
@@ -367,10 +368,20 @@ GUI 도구(VS Code의 커밋 버튼 등)에서 `pnpm`·`cargo`를 못 찾으면 
 **[제안]** `ai_usage` 행은 계정 예산 사용액이므로 삭제하지 않고 유지한다. #69에서 추가한 `user_id`·`project_id`는 FK `ON DELETE SET NULL`이라 사용자 행 삭제(프로젝트는 cascade로 함께 삭제)가 두 열을 비운다. 남는 것은 불투명 계정 id 문자열과 모델·토큰·비용 수치이며, 연결고리는 묘비의 같은 id뿐이다.
 **[미결정]** 사용량·감사 행의 보관 기간과 만료 후 삭제는 2026-12-01 소유자가 법률 검토 이후로 보류했다(MVP 영향 없음, 기간을 임의로 정하지 않았다). 백업 복원, 제공자 측 삭제, 저장소·스냅샷·레슨 데이터, UI는 이 슬라이스 밖이다.
 
+## AI 사용액 운영자 보기 — #461
+
+**[확인]** 2026-12-10 #461 결정 A(이슈 코멘트): `UNFOLDING_OPERATOR_GITHUB_IDS`(쉼표로 구분한 GitHub 숫자 사용자 id, 기본 비어 있음)에 든 계정만 `GET /ai/spend?from=YYYY-MM-DD&to=YYYY-MM-DD`를 읽는다. 비어 있으면 라우트를 붙이지 않고, 로그인하지 않았거나 목록에 없는 사용자도 404를 받는다. 마이그레이션은 없다(출처: `crates/app/src/spend.rs`, `crates/app/tests/spend.rs`).
+
+- 응답 `groups`는 정산된 `ai_usage` 행을 KST 정산일 × 사용자 × 프로젝트 × 서비스로 합친 micro-credit(`micro_credits`)과 호출 수(`calls`)다. usage를 모르는 호출은 예산과 같이 예약액으로 센다. 아직 `reserved`인 호출은 넣지 않는다.
+- 사용자나 프로젝트를 모르는 시스템 호출은 `user_id`·`project_id`가 `null`인 별도 묶음이다.
+- **[제안]** 공급자 계정(`account`)은 묶음 기준이 아니어서 계정이 달라도 합쳐진다. 계정별 보기가 필요하면 후속 이슈로 추가한다.
+- 범위는 최대 366일이다. 응답에 프롬프트·저장소 내용은 없고, 로그에 사용자 id를 남기지 않는다.
+
 ## 문서 파싱 job — #291
 
 **[확인]** 2026-12-01 저장된 문서를 백그라운드로 파싱하고 결과를 저장한다(AI 호출·마스킹·OCR·UI 없음).
 - **설정(기본값 없음, 소유자 결정 #178)**: `UNFOLDING_PARSE_MAX_PAGES`, `UNFOLDING_PARSE_MAX_DECOMPRESSED_BYTES`, `UNFOLDING_PARSE_TIMEOUT_MS`, `UNFOLDING_PARSE_MAX_OBJECTS`, `UNFOLDING_PARSE_COVERAGE_THRESHOLD`(쪽당 최소 비공백 글자, `min_page_chars`). 마스킹 미리보기(#292)와 같은 한 세트를 `preview::PreviewConfig::from_lookup` 한 곳에서 읽는다. 전부 양의 정수여야 하고 하나도 없으면 기능이 꺼진다(라우트 미마운트, 워커가 핸들러 미등록). 일부만 있거나 값이 잘못되면 값을 출력하지 않고 변수 이름만 밝히며 기동을 거부한다.
+- **로컬 OCR(#470, 선택)**: `UNFOLDING_OCR_TESSERACT`(`tesseract` 실행 파일)를 설정하면 parse job과 마스킹 미리보기가 이미지 쪽을 읽는다. `UNFOLDING_OCR_TESSDATA`는 `kor`·`eng` 데이터 폴더다. 설치·언어 데이터와 한계는 [Document Ingestion](architecture/document-ingestion.md)의 "로컬 OCR 구현"이다.
 - **job**: 종류 `parse_document`, `owner_id` 설정(계정 삭제가 취소·삭제), 중복 키 = 사용자·문서 id·sha256·파서 버전·한도 버전, payload는 `user_id`·`document_id`만 담는다. 핸들러는 시작할 때 저장·분석 동의를 Gate로 확인하고, 복호화·파싱 뒤 게시 직전에 같은 사용자 행 잠금 트랜잭션에서 동의·job fence(취소 요청 포함)·문서 존재를 다시 확인한다. 하나라도 어긋나면 아무것도 쓰지 않는다(동의 철회는 `consent_withdrawn`으로 재시도 없이 실패, 낡은 fence는 조용히 종료). 파서의 거부(`rejected_*`, `unsupported_scanned`, `parse_failed`)는 job 실패가 아니라 문서의 파싱 상태로 저장한다.
 - **저장**: 테이블 `document_parses`(마이그레이션 `20261201153000`). 문서당 한 행(재파싱은 교체), FK `document_versions`·`users` 모두 `ON DELETE CASCADE`. 열은 상태·파서 버전·쪽 수·쪽별 글자 수(`coverage_pages`/`coverage_chars`)·누락 쪽·경고 코드·한도 종류와, 암호화된 쪽 텍스트(`key_id`·`wrapped_key`·`ciphertext`, 컨텍스트 = 사용자 id + 문서 id)다. 평문 텍스트 열은 없다. 문서 만료·저장 동의 철회·계정 삭제는 cascade로, 분석 동의 철회는 `consent_store`의 훅이 같은 트랜잭션에서 파싱 행과 끝난 `parse_document` job을 삭제하고 진행 중 job에 취소를 요청한다(이후 다시 동의하면 새로 파싱할 수 있다).
 - **엔드포인트**: `POST /documents/{id}/parse`(세션 쿠키·Origin 검사, 사용자는 쿠키로만 정함) → `202 {"state":"accepted"}`, 저장·분석 동의가 없으면 `403 consent_required`, 다른 사용자의 문서나 잘못된 id는 `404`. 업로드 라우트와 같은 조건에 위 설정이 모두 있을 때만 마운트한다. `GET /documents/{id}`는 `parse`(상태·쪽 수·쪽별 글자 수·누락 쪽·경고 코드·한도·시각, 없으면 `null`)를 함께 돌려주며 텍스트는 절대 포함하지 않는다.

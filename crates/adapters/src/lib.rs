@@ -3,6 +3,7 @@
 pub mod account_deletion;
 pub mod ai;
 pub mod analysis;
+pub mod analysis_snapshots;
 pub mod commit_source;
 pub mod connection_states;
 pub mod consent_store;
@@ -21,6 +22,8 @@ pub mod identities;
 pub mod installation_events;
 pub mod installation_reconcile;
 pub mod jobs;
+pub mod learning_paths;
+pub mod pdf_ocr;
 pub mod ops_metrics;
 pub mod pdf_parser;
 pub mod projects;

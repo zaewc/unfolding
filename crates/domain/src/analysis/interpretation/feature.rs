@@ -128,7 +128,7 @@ pub fn verify(
         }
         let level = if evidence
             .iter()
-            .all(|found| is_declaration_only(&found.path))
+            .all(|found| is_declaration_only(&found.path) || is_repository_automation(&found.path))
         {
             EvidenceLevel::Insufficient
         } else if evidence.iter().all(|found| found.cites_declaration) {
@@ -248,6 +248,12 @@ fn contains_source(masked: &str, symbol: &str) -> bool {
         rest = marker.split_once(']').map_or("", |(_, after)| after);
     }
     rest.contains(symbol)
+}
+
+/// CI·저장소 설정(`.github/`)은 제품 기능이 아니다.
+// shortcut: GitHub만 본다. 다른 CI 설정이 기능으로 나오면 더한다.
+fn is_repository_automation(path: &str) -> bool {
+    path.starts_with(".github/")
 }
 
 /// 문서와 manifest·lockfile은 선언일 뿐 기능이 구현됐다는 근거가 아니다.

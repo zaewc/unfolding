@@ -4,8 +4,8 @@
 > **[확인]** 2026-11-29 승인 방향 [#170](https://github.com/zaewc/unfolding/issues/170)과 [공간 시스템](spatial-design-system.md)을 따른다. 기존 Atlas는 설계이며 렌더 컴포넌트는 아직 없다.
 > **[확인]** 2026-12-01 소유자가 #186/#187 구조를 승인했다. **[미결정]** 프로토타입·학습 효과·사용성 검증(NOT RUN) 후 구현한다. 이번 작업은 화면/컴포넌트를 만들지 않는다.
 > **[제안]** 2026-12-04 [Timeline 세부 계약 초안 (#187)](#timeline-세부-계약-초안-187)을 추가했다. #186이 아직 확정되지 않아 함께 바뀔 수 있는 초안이다.
-> **[확인]** 2026-12-09 소유자가 이 세부 계약을 승인했다(G2, [#187 코멘트](https://github.com/zaewc/unfolding/issues/187#issuecomment-7541537567)). #186 확정 후 재검토(G3)와 G4·G5는 남아 있다.
-> **[확인]** 2026-12-09 #442 합성 fixture 프로토타입(`/prototype/timeline`)의 G4 구조·접근성 검사를 [G4 수락표](#g4-합성-fixture-수락표-442)에 기록했다. G4 소유자 판정, touch·스크린리더, G5 세션은 남아 있다. 2026-12-01 줄의 “화면/컴포넌트를 만들지 않는다”는 그 작업 범위에 대한 기록이며, 이 프로토타입은 제품 화면이 아니다.
+> **[확인]** 2026-12-09 소유자가 이 세부 계약을 승인했다(G2, [#187 코멘트](https://github.com/zaewc/unfolding/issues/187#issuecomment-7541537567)). #186 확정 후 재검토(G3)와 G5는 남아 있다(G4는 아래 줄).
+> **[확인]** 2026-12-09 #442 합성 fixture 프로토타입(`/prototype/timeline`)의 G4 구조·접근성 검사를 [G4 수락표](#g4-합성-fixture-수락표-442)에 기록했다. 2026-12-09 소유자가 이 수락표 기준으로 G4를 승인했다([#187 코멘트](https://github.com/zaewc/unfolding/issues/187#issuecomment-7569728692), 합성 fixture 기준). 수락표의 NOT RUN 항목(목록 정정 입력·레슨 진입, 지도↔시간축 전환, 실제 touch·스크린리더·실기기)과 G5 세션은 남아 있다. 2026-12-01 줄의 “화면/컴포넌트를 만들지 않는다”는 그 작업 범위에 대한 기록이며, 이 프로토타입은 제품 화면이 아니다.
 
 ## 배경과 문제 / 목표 / 비목표
 
@@ -285,7 +285,7 @@ Timeline은 표준 React 목록/시간축이며 Atlas와 같은 Claim/Experience
 ## Timeline 세부 계약 초안 (#187)
 
 > **[확인]** 2026-12-04 `gh issue view 186` 기준 [#186](https://github.com/zaewc/unfolding/issues/186)은 열려 있고 수락 기준이 충족되지 않았다. **[미결정]** 프로토타입·가시량 상한·렌더 adapter. 이 절은 그 위에 올린 **초안**이며 #186 확정 결과에 따라 바뀔 수 있다.
-> **[추론]** 이 절은 위 [Experience Timeline 계약 (#187)](#experience-timeline-계약-187)부터 검토 판정까지(2026-12-01 소유자 구조 승인)를 수정하지 않고 세부만 추가한다. 승인 내용을 넓히는 항목은 따로 표시했고, 2026-12-09 G2 승인이 기록돼 열린 항목은 G3~G5다. 용어는 [Evidence Mapping #183](../architecture/evidence-mapping.md#세부-계약--축-상태--정정-이력-183), 필드는 [Document Ingestion](../architecture/document-ingestion.md)·[Developer Knowledge Graph](../architecture/developer-knowledge-graph.md)를 따른다.
+> **[추론]** 이 절은 위 [Experience Timeline 계약 (#187)](#experience-timeline-계약-187)부터 검토 판정까지(2026-12-01 소유자 구조 승인)를 수정하지 않고 세부만 추가한다. 승인 내용을 넓히는 항목은 따로 표시했고, 2026-12-09 G2·G4 승인이 기록돼 열린 항목은 G3·G5다. 용어는 [Evidence Mapping #183](../architecture/evidence-mapping.md#세부-계약--축-상태--정정-이력-183), 필드는 [Document Ingestion](../architecture/document-ingestion.md)·[Developer Knowledge Graph](../architecture/developer-knowledge-graph.md)를 따른다.
 
 ### 기간: 원문·AI 후보·사용자 정정 분리
 
@@ -420,15 +420,15 @@ PartialDate { year, month?, day? }           // 정밀도는 있는 필드로만
 
 ### 검토 게이트와 NOT RUN
 
-| 게이트 | 내용 | 상태 (2026-12-04, G2는 2026-12-09) |
+| 게이트 | 내용 | 상태 (2026-12-04, G2·G4는 2026-12-09) |
 | --- | --- | --- |
 | G1 문서 검토 | `check_docs.py`·규칙 검토·이 PR 리뷰 | 이 PR에서 진행 |
 | G2 소유자 판정 | 이 세부 계약(기간 층·근거 검사·복귀·비교·데이터 계약) 승인/수정 | **[확인]** 2026-12-09 승인([#187 코멘트](https://github.com/zaewc/unfolding/issues/187#issuecomment-7541537567)) |
 | G3 #186 확정 정렬 | #186 확정 후 선택 상태·가시량·adapter와 맞는지 재검토 | **[미결정]** #186 열림 |
-| G4 합성 fixture 프로토타입 | 별도 승인 이슈에서 TL-S/TL-L로 360/390/768/1280·키보드·touch·무모션·스크린리더·200% 검사 | 구조·접근성 fixture 검사 기록([G4 수락표](#g4-합성-fixture-수락표-442)), touch·스크린리더 NOT RUN, 소유자 판정 **[미결정]** |
+| G4 합성 fixture 프로토타입 | 별도 승인 이슈에서 TL-S/TL-L로 360/390/768/1280·키보드·touch·무모션·스크린리더·200% 검사 | **[확인]** 2026-12-09 [G4 수락표](#g4-합성-fixture-수락표-442) 기준 승인([#187 코멘트](https://github.com/zaewc/unfolding/issues/187#issuecomment-7569728692), 합성 fixture 기준). 목록 정정 입력·레슨 진입, 지도↔시간축 전환, 실제 touch·스크린리더·실기기는 NOT RUN |
 | G5 사용자 과제 | 시간축 대 목록 이해도, 날짜 순서를 실력 순서로 오해하는지 관찰 | NOT RUN |
 
-**NOT RUN**: 사용성 테스트, 학습 효과 검증, 렌더·접근성 검사, 성능·조회 비용 측정, fixture 작성·실행. 문서 CI 통과는 이들의 통과가 아니다. (2026-12-09 갱신: 합성 fixture 렌더·접근성 검사는 아래 G4 수락표에 기록했고, 나머지는 그대로 NOT RUN이다.)
+**NOT RUN**: 사용성 테스트, 학습 효과 검증, 렌더·접근성 검사, 성능·조회 비용 측정, fixture 작성·실행. 문서 CI 통과는 이들의 통과가 아니다. (2026-12-09 갱신: 합성 fixture 작성·렌더·접근성 검사는 아래 G4 수락표에 기록했고 G4는 그 기준으로 승인됐다. 사용성·학습 효과·성능, 실제 touch·스크린리더·실기기 검사는 그대로 NOT RUN이다.)
 
 ### G4 합성 fixture 수락표 (#442)
 
@@ -447,7 +447,7 @@ PartialDate { year, month?, day? }           // 정밀도는 있는 필드로만
 | 지도↔시간축 전환 (T4) | NOT RUN | G3(#186 확정) 이후; Atlas fixture와 Experience ID가 공유되지 않는다 |
 | 접근성 | PASS (fixture) / NOT RUN (touch·스크린리더·실기기) | 측정 중 heading 순서·선택 행 대비·768px 200% 넘침·좁은 화면 복귀 focus를 고친 뒤 위 수치를 얻었다 |
 
-**[미결정]** G4 소유자 판정([#442](https://github.com/zaewc/unfolding/issues/442)). G5 사용자 과제 계획은 [PR #448](https://github.com/zaewc/unfolding/pull/448)에서 다루며 세션은 NOT RUN이다. 스크린샷은 저장소에 커밋하지 않는다.
+**[확인]** 2026-12-09 소유자가 이 수락표 기준으로 G4를 승인했다([#187 코멘트](https://github.com/zaewc/unfolding/issues/187#issuecomment-7569728692)). 합성 fixture 기준이며 위 NOT RUN 항목은 그대로 남는다. G5 사용자 과제 계획은 [PR #448](https://github.com/zaewc/unfolding/pull/448)에서 다루며 세션은 NOT RUN이다. 스크린샷은 저장소에 커밋하지 않는다.
 
 ## 검토 판정 (#187)
 
@@ -455,4 +455,5 @@ PartialDate { year, month?, day? }           // 정밀도는 있는 필드로만
 **[확인]** 2026-12-01 소유자가 #187 Timeline 구조를 승인했다(구조 검토 통과, 대화 응답).
 **[미결정]** 프로토타입·학습 효과 판정, 시간축의 구체 시각 형태(행 높이·구간 단위)는 프로토타입 후 정한다.
 **NOT RUN**: 사용자 과제와 학습 효과 검증, 실제 touch·스크린리더 검사는 수행하지 않았다.
-**[제안]** 2026-12-04 세부 계약 초안을 추가했다. 소유자 판정(G2)은 2026-12-09 승인됐고(위 게이트 표), #186 확정 후 재검토(G3)와 G4·G5가 남아 있어 #187은 열어 둔다.
+**[제안]** 2026-12-04 세부 계약 초안을 추가했다.
+**[확인]** 2026-12-09 소유자 판정(G2, [#187 코멘트](https://github.com/zaewc/unfolding/issues/187#issuecomment-7541537567))과 G4([#187 코멘트](https://github.com/zaewc/unfolding/issues/187#issuecomment-7569728692))가 승인됐다. #186 확정 후 재검토(G3)와 G5가 남아 있어 #187은 열어 둔다.

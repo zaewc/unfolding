@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT COALESCE(micro_credits, reserved_micro_credits, 0) AS \"amount!\",\n                       floor(extract(epoch FROM COALESCE(settled_at,\n                           CASE WHEN expires_at < clock_timestamp() THEN expires_at END)))::bigint\n                           AS settled_at\n                   FROM ai_usage\n                   WHERE user_id = $1::text::uuid AND account = $2\n                     AND started_at > clock_timestamp() - interval '2 days'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "amount!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "settled_at",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "cab254b4e7d250d91f111a6343fc0d739b05b7b5c7316ba63f84147fd386d707"
+}

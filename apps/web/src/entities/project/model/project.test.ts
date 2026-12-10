@@ -26,7 +26,7 @@ afterEach(() => {
 describe("fetchProject", () => {
   it("sends the session cookie without caching and accepts an active Project", async () => {
     const calls = stub(() => json(active));
-    assert.deepEqual(await fetchProject(url, "unfolding_session=tok", id), { kind: "active" });
+    assert.deepEqual(await fetchProject(url, "unfolding_session=tok", id), { kind: "active", branch: "main" });
     assert.equal(calls[0]?.url, url);
     assert.equal(calls[0]?.init?.cache, "no-store");
     assert.deepEqual(calls[0]?.init?.headers, { cookie: "unfolding_session=tok" });

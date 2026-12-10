@@ -63,7 +63,7 @@
 
 **[확인]** [#240 owner comment, 2026-12-01](https://github.com/zaewc/unfolding/issues/240)의 게이트 현황(게이트 정의·D1–D6: [#198 구조 검토](https://github.com/zaewc/unfolding/issues/198)):
 - 게이트 1(구조 검토): 승인. Atlas(#186)·Timeline(#187) 구조는 승인됐다.
-- 게이트 2(합성 fixture 프로토타입): **구조·접근성 검증 통과, 학습 효과 미검증**. fixture 기준 판정이며 지도 vs 목록 사용자 과제, 모바일 실기기 touch, 스크린리더, 선택 노드 삭제 후 복구는 **NOT RUN**이다.
+- 게이트 2(합성 fixture 프로토타입): **구조·접근성 검증 통과, 학습 효과 미검증**. fixture 기준 판정이며 지도 vs 목록 사용자 과제, 모바일 실기기 touch, 스크린리더는 **NOT RUN**이다. 선택 노드 삭제 후 복구는 2026-12-09 fixture 기준 PASS로 반영했다([#430](https://github.com/zaewc/unfolding/pull/430), [#240 owner comment](https://github.com/zaewc/unfolding/issues/240#issuecomment-7549217837)).
 - **[확인]** 2026-12-09 소유자가 게이트 2를 승인했다([#240 코멘트](https://github.com/zaewc/unfolding/issues/240#issuecomment-7541537919)). 이 승인은 위 NOT RUN 항목을 실행한 것으로 바꾸지 않는다.
 - 게이트 3~5: 미완료(3은 NOT RUN). 따라서 전체 UI 구현 시작 조건(게이트 5)은 충족되지 않았다.
 - 프로토타입 결정: URL 계약 D4는 프로토타입 구현대로 확정(`snapshot`, `focus`, `sel`, `trail`, `exp`, `kind`, `ev`, `scale`, `trace`, `dir`, `from`; 선택·필터·확장은 replace, 초점·검색 진입은 push). 200 노드 가시 시 조밀 지도 compact 레이아웃은 군집화(60 초과)가 부족하다는 사용자 과제 결과가 나올 때까지 보류.

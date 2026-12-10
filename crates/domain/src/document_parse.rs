@@ -27,7 +27,7 @@ pub struct ParseLimits {
 pub struct ParseConfig {
     pub limits: ParseLimits,
     /// A page counts as text only if it has at least this many non-whitespace
-    /// characters; below that it is treated as image-only (no OCR is attempted).
+    /// characters; below that it is treated as image-only (only `OcrParser` reads it).
     pub min_page_chars: usize,
 }
 
@@ -56,6 +56,8 @@ pub enum ParseWarning {
     ReadingOrderSuspected,
     /// The file structure was damaged and rebuilt by the parser.
     StructureRecovered,
+    /// 이미지에서 OCR로 읽은 쪽이다. 글자가 틀릴 수 있다.
+    OcrText,
 }
 
 impl ParseWarning {
@@ -63,6 +65,7 @@ impl ParseWarning {
         match self {
             Self::ReadingOrderSuspected => "reading_order_suspected",
             Self::StructureRecovered => "structure_recovered",
+            Self::OcrText => "ocr_text",
         }
     }
 }
@@ -202,7 +205,7 @@ impl ParseOutcome {
 /// `rejected_type` belongs to intake (`document::IntakeState`), not to the parser.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ParseFailure {
-    /// No page has enough text; the document is image-only. OCR is not offered.
+    /// No page has enough text; the document is image-only and OCR read nothing.
     UnsupportedScanned,
     RejectedEncrypted,
     RejectedLimit(LimitKind),

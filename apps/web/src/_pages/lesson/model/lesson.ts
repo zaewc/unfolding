@@ -1,9 +1,9 @@
 import type { LessonStateKind } from "@/widgets/lesson-state";
-import type { PracticeView, QuestionResult } from "./question";
+import type { PracticeView } from "./question";
 
-// [제안] View shape pending the HTTP contract. Mirrors crates/domain/src/learning:
-// lesson.rs (Step, Section, Lesson, LessonDraft.snapshot_sha/version) and mastery.rs (Stage,
-// needs_reverification). `title` and `version` as a per-lesson id are guesses.
+// Web view of the approved v1 read contract (contracts/lessons.md, #54 owner decision 2026-12-10).
+// `title` is the catalog title of `LessonDraft.concept`, built by the server; the web never invents one.
+// `version` is the response's `version.lesson`: the current published version of a stable `lesson_id`.
 export type LessonStep = "discover" | "understand" | "practice" | "apply" | "review";
 export type ProgressStage = "not_started" | "learning" | "practiced" | "verified";
 
@@ -13,11 +13,14 @@ export interface LessonView {
   readonly snapshotSha: string;
   readonly minutes: number;
   readonly sections: readonly { readonly step: LessonStep; readonly body: string; readonly references: readonly string[] }[];
+  // Stale is not an error: the published content stays readable with a stale mark (no mastery reset).
+  readonly freshness: { readonly state: "current" | "stale"; readonly changed: readonly string[]; readonly needsReview: boolean };
   readonly progress: { readonly stage: ProgressStage; readonly needsReverification: boolean };
-  // Guessed: #55 questions shown in the Practice step and their server results by question id.
-  readonly practice?: PracticeView & { readonly results?: Readonly<Record<string, QuestionResult>> };
+  // `practice.grading` is always "unsupported" in v1, so there are no results and no submission.
+  readonly practice?: PracticeView;
 }
 
+// 400 and 404 both become `not-found`: one state, so another user's project or lesson stays hidden.
 export type LessonResult =
   | { readonly kind: "ready"; readonly lesson: LessonView }
   | { readonly kind: Exclude<LessonStateKind, "loading"> };

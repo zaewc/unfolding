@@ -105,6 +105,16 @@ async fn serve_api(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                     web_origin: config.web_origin.clone(),
                 },
             ));
+            if !config.operator_github_ids.is_empty() {
+                tracing::info!("ai_spend_routes_enabled");
+                extra = extra.merge(unfolding_app::spend::routes(
+                    unfolding_app::spend::SpendState {
+                        pool: pool.clone(),
+                        policy: Default::default(),
+                        operators: config.operator_github_ids.clone(),
+                    },
+                ));
+            }
             // Disconnect works without App configuration: it only restricts stored state.
             extra = extra.merge(unfolding_app::github_disconnect::routes(
                 unfolding_app::github_disconnect::DisconnectState {

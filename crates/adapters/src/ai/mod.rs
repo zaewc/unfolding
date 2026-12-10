@@ -4,6 +4,7 @@
 
 pub mod explanation_cache;
 pub mod ledger;
+pub mod spend;
 pub mod summary_cache;
 
 use std::fmt;

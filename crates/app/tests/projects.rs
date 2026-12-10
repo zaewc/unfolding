@@ -901,7 +901,10 @@ async fn learning_paths_follow_the_contract_for_the_owner_only(pool: PgPool) {
         )
         .await
         .unwrap();
-    assert_eq!(foreign_response.headers()[header::CACHE_CONTROL], "no-store");
+    assert_eq!(
+        foreign_response.headers()[header::CACHE_CONTROL],
+        "no-store"
+    );
     let foreign = get(&ok, Some(&b), &uri).await;
     assert_eq!(foreign.0, StatusCode::NOT_FOUND);
     assert!(foreign.1.get("paths").is_none());

@@ -9,7 +9,7 @@ use unfolding_adapters::learning_paths::*;
 use unfolding_adapters::projects::{
     ConnectionState, ConnectionTransition, NewProject, create_project, transition_connection,
 };
-use unfolding_domain::learning::mastery::Stage;
+use unfolding_domain::learning::mastery::{LessonProgress, Stage, TransitionError};
 use unfolding_domain::learning::path::{FeaturePath, ModuleRole, PathModule, TechnologyPath};
 use unfolding_domain::learning::progress::completed_concepts;
 
@@ -269,4 +269,63 @@ async fn blocked_progress_is_purged_and_deletion_cascades(pool: PgPool) {
         .unwrap();
     assert_eq!(paths, 0);
     assert_eq!(progress_rows(&pool, active).await, 0);
+}
+
+async fn step(
+    pool: &PgPool,
+    (owner, id): (Uuid, Uuid),
+    concept: &str,
+    change: impl FnOnce(&mut LessonProgress) -> Result<(), TransitionError>,
+) -> Recorded {
+    record(pool, owner, id, 1, concept, change).await.unwrap()
+}
+
+fn at(version: &'static str) -> impl FnOnce(&mut LessonProgress) -> Result<(), TransitionError> {
+    move |p| {
+        p.start(version);
+        Ok(())
+    }
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn recording_keeps_a_verified_concept_complete_in_a_new_version(pool: PgPool) {
+    let (owner, id, _) = with_paths(&pool).await;
+    let verified = step(&pool, (owner, id), "react.state", |p| {
+        p.start("v1");
+        p.practice("v1")?;
+        p.verify("v1")
+    })
+    .await;
+    assert!(matches!(verified, Recorded::Saved(_)), "{verified:?}");
+    let Recorded::Saved(moved) = step(&pool, (owner, id), "react.state", at("v2")).await else {
+        panic!("not saved");
+    };
+    assert_eq!(moved.stage(), Stage::Learning);
+    let learning = read(&pool, owner, id, 1).await.unwrap().unwrap();
+    assert_eq!(learning.progress["react.state"], moved);
+    assert!(moved.needs_reverification());
+    assert!(completed_concepts(&learning.progress).contains("react.state"));
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn rejected_unknown_foreign_and_fenced_records_write_nothing(pool: PgPool) {
+    let (owner, id, _) = with_paths(&pool).await;
+    let (other, _, _) = with_paths(&pool).await;
+    let early = step(&pool, (owner, id), "react.effects", |p| {
+        p.start("v1");
+        p.verify("v1")
+    })
+    .await;
+    let too_early = TransitionError::TooEarly {
+        stage: Stage::Learning,
+    };
+    assert_eq!(early, Recorded::Rejected(too_early));
+    let unknown = step(&pool, (owner, id), "vue.refs", at("v1")).await;
+    assert_eq!(unknown, Recorded::UnknownConcept);
+    let foreign = step(&pool, (other, id), "react.state", at("v1")).await;
+    assert_eq!(foreign, Recorded::Fenced);
+    move_to(&pool, owner, id, 1, ConnectionState::Suspended).await;
+    let fenced = step(&pool, (owner, id), "react.state", at("v1")).await;
+    assert_eq!(fenced, Recorded::Fenced);
+    assert_eq!(progress_rows(&pool, id).await, 0);
 }

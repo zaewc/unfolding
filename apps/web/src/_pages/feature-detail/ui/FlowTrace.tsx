@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { EVIDENCE_TEXT, type Evidence, type FeatureFlow, flowHref, flowSelection, type FlowStep, type Relation, ROLE_TEXT, stepEvidence, type TraceDir, usableRefs } from "../model/flow";
+import { EVIDENCE_TEXT, type Evidence, type FeatureFlow, flowHref, flowSelection, type FlowStep, isStep, neighbor, type Relation, ROLE_TEXT, stepEvidence, type TraceDir, usableRefs } from "../model/flow";
 import { FocusRescue } from "./FocusRescue";
 import { TraceNav } from "./TraceNav";
 
@@ -24,13 +24,15 @@ function Values({ label, items }: { label: string; items: readonly string[] }) {
 export function FlowTrace({ flow, base, query, back, lessonBase }: {
   flow: FeatureFlow; base: string; query: Record<string, string | string[] | undefined>; back: string; lessonBase: string;
 }) {
-  const { steps, targetSha } = flow;
+  const { targetSha } = flow;
+  const steps = flow.steps.filter(isStep);
   const { dir, trace, selected, pos, index } = flowSelection(flow, query);
   const path = trace?.path ?? [];
   const traced = trace ? { start: path[0].id, dir } : undefined;
   const link = (step: FlowStep) => flowHref(base, query, step.id, path.includes(step) ? traced : undefined);
   const here = flowHref(base, query, selected.id, traced);
   const refs = usableRefs(flow, selected);
+  const [before, after] = [neighbor(flow, selected, -1), neighbor(flow, selected, 1)];
   const shared = steps.filter((step) => step !== selected && step.targetId === selected.targetId);
   return (
     <main className="max-w-7xl [overflow-wrap:anywhere]">
@@ -42,8 +44,18 @@ export function FlowTrace({ flow, base, query, back, lessonBase }: {
       <p>정적 코드 근거로 복원한 흐름이며 실제 실행 기록이 아닙니다. 선 모양과 글자가 근거 수준(실선 정적 확인 · 파선 추론 · 점선 미해결)을, 화살표 글자가 관계(호출 · 반환 · 데이터 전달)를 나타냅니다.</p>
       <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(18rem,26rem)] lg:gap-8">
         <ol aria-label="흐름 단계" className="m-0 list-none p-0">
-          {steps.map((step, i) => {
+          {flow.steps.map((item, i) => {
+            if (!isStep(item)) {
+              return (
+                <li key={item.id} className="my-2 rounded border-2 border-dotted border-muted px-4 py-3 text-sm">
+                  ⋯ 근거 없는 단계 생략 — 근거가 없어 분석에서 지운 단계입니다. 앞뒤 단계를 이어진 흐름으로 보지 않습니다.
+                </li>
+              );
+            }
+            const step = item;
+            const n = steps.indexOf(step) + 1;
             const at = path.indexOf(step);
+            const prev = neighbor(flow, step, -1);
             const isSelected = step === selected;
             const stopsHere = trace?.boundary && at === path.length - 1;
             const evidence = stepEvidence(flow, step);
@@ -53,20 +65,20 @@ export function FlowTrace({ flow, base, query, back, lessonBase }: {
             return (
               <li key={step.id} id={`step-${step.id}`} className="scroll-mt-4">
                 {stopsHere && dir === "backward" ? <Boundary dir={dir} /> : null}
-                {step.edgeIn ? (
-                  <p className={`my-0 ml-6 border-0 py-3 pl-4 text-sm ${at >= 0 && i > 0 && path.includes(steps[i - 1]) ? "border-l-[6px] font-semibold" : "border-l-2 border-muted"} ${LINE[step.edgeIn.evidence]}`}>
+                {step.edgeIn && (i === 0 || prev) ? (
+                  <p className={`my-0 ml-6 border-0 py-3 pl-4 text-sm ${at >= 0 && prev && path.includes(prev) ? "border-l-[6px] font-semibold" : "border-l-2 border-muted"} ${LINE[step.edgeIn.evidence]}`}>
                     {ARROW[step.edgeIn.kind]} — {step.edgeIn.label} · {EVIDENCE_TEXT[step.edgeIn.evidence]}
                   </p>
                 ) : null}
                 {step.asyncBefore ? <p className="my-2 border-0 border-y-4 border-double border-muted py-2 text-sm">‖ 비동기 경계 — {step.asyncBefore}</p> : null}
                 <div className={`rounded p-4 ${LINE[evidence]} ${at >= 0 ? "border-4 border-text" : isSelected ? "border-2 border-primary" : "border border-border"} ${isSelected ? "bg-selected" : "bg-elevated"}`}>
                   <p className={`m-0 ${small}`}>
-                    {i + 1}. {ROLE_TEXT[step.role]} · {EVIDENCE_TEXT[evidence]}{at >= 0 ? ` · 추적 ${at + 1}/${path.length}` : ""}{isSelected ? " · 선택됨" : ""}
+                    {n}. {step.role ? `${ROLE_TEXT[step.role]} · ` : ""}{EVIDENCE_TEXT[evidence]}{at >= 0 ? ` · 추적 ${at + 1}/${path.length}` : ""}{isSelected ? " · 선택됨" : ""}
                   </p>
                   <Link className="inline-flex min-h-11 items-center font-semibold underline" href={link(step)} replace scroll={false} aria-current={isSelected ? "step" : undefined}>{step.title}</Link>
                   <p className={`m-0 ${small}`}>{first ? <><code>{first.path}</code> · {lines(first.startLine, first.endLine)}</> : "연결된 코드 근거 없음 — 미해결 단계"}</p>
                   {step.loop ? <p className={`m-0 mt-2 ${small}`}>↻ 반복 경계(접힘): {step.loop} — 한 번의 구조만 표시</p> : null}
-                  {step.branches?.length ? (
+                  {step.branches.length ? (
                     <ul aria-label="분기" className={`mt-2 mb-0 list-none pl-0 ${small}`}>
                       {step.branches.map((b) => <li key={b.condition}>◇ 분기 조건: {b.condition} → {b.outcome}</li>)}
                     </ul>
@@ -82,7 +94,7 @@ export function FlowTrace({ flow, base, query, back, lessonBase }: {
           <FocusRescue target="panel-title" />
           <h2 id="panel-title" tabIndex={-1}>{index + 1}. {selected.title}</h2>
           <a className="inline-flex min-h-11 items-center text-sm text-primary underline" href={`#step-${selected.id}`}>선택 단계로 이동</a>
-          <p>{selected.does}</p>
+          <p>{selected.does ?? "이 단계가 하는 일은 아직 분석되지 않았습니다."}</p>
           <Values label="입력" items={selected.inputs} />
           <Values label="출력" items={selected.outputs} />
           <h3 className="mt-6 text-base font-semibold">추적</h3>
@@ -105,7 +117,7 @@ export function FlowTrace({ flow, base, query, back, lessonBase }: {
           <h3 className="mt-6 text-base font-semibold">소스 근거 · {EVIDENCE_TEXT[stepEvidence(flow, selected)]}</h3>
           {refs.ok.length ? refs.ok.map((ref) => (
             <div key={`${ref.path}:${ref.startLine}`}>
-              <p className="m-0 text-sm"><code>{ref.path}</code> · {ref.symbol} · {lines(ref.startLine, ref.endLine)} · blob <code>{ref.blobSha.slice(0, 7)}</code></p>
+              <p className="m-0 text-sm"><code>{ref.path}</code> · {ref.symbol ? `${ref.symbol} · ` : ""}{lines(ref.startLine, ref.endLine)} · blob <code>{ref.blobSha.slice(0, 7)}</code></p>
               {ref.excerpt ? (
                 <pre tabIndex={0} role="region" aria-label={`${ref.path} 발췌`} className="my-2 overflow-x-auto rounded border border-border bg-surface p-3 text-sm"><code>{ref.excerpt}</code></pre>
               ) : null}
@@ -124,8 +136,8 @@ export function FlowTrace({ flow, base, query, back, lessonBase }: {
             </>
           ) : <p>연결된 학습 모듈이 없습니다.</p>}
           <nav aria-label="단계 이동" className="mt-6 flex flex-wrap gap-2">
-            {!trace && index > 0 ? <Link className="button" replace scroll={false} href={link(steps[index - 1])}>이전 단계</Link> : null}
-            {!trace && index < steps.length - 1 ? <Link className="button" replace scroll={false} href={link(steps[index + 1])}>다음 단계</Link> : null}
+            {!trace && before ? <Link className="button" replace scroll={false} href={link(before)}>이전 단계</Link> : null}
+            {!trace && after ? <Link className="button" replace scroll={false} href={link(after)}>다음 단계</Link> : null}
             <Link className="button" href={back}>이전 학습 문맥으로 돌아가기</Link>
           </nav>
         </aside>

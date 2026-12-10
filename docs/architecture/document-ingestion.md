@@ -1,6 +1,6 @@
 # Document Ingestion — 문서에서 검토 가능한 경험 후보까지
 
-> **[제안]** 상태: 설계 Proposed, PDF parser adapter(#276)만 구현(job·OCR·AI 미구현). 텍스트 PDF 우선, 이미지·시각 문서는 명시적 한계와 별도 검토 경로를 둔다.
+> **[제안]** 상태: 설계 Proposed, PDF parser adapter(#276)만 구현(job·OCR·AI 미구현). 텍스트 PDF 우선. 이미지 PDF는 서버 로컬 OCR로 지원한다(2026-12-10 소유자 결정). OCR(#470)은 설정을 켜면 parse job과 preview에서 동작한다. 배포·CI 설치는 없다.
 > **[확인]** 2026-11-29 코드·공식 자료 확인 결과는 [AI 정본](ai-architecture.md), 제품 범위는 [Profile](../product/developer-knowledge-profile.md)이다.
 > **[확인]** 2026-12-01 소유자가 업로드 byte 상한을 PDF당 25MB로 정했다(25MB = 25,000,000 bytes; 소유자가 MiB가 아니라 MB라고 정정, 대화 응답). **[미결정]** #178 page·해제량·시간 상한, #179 parser/OCR·품질 기준, #180 추출 계약. 업로드 intake(#257)와 PDF parser adapter(#276, 아래)는 구현됐고 job 연결·OCR·AI 호출은 없다.
 
@@ -14,7 +14,7 @@
 | 입력 | 처리 제안 / 복구 |
 | --- | --- |
 | 텍스트 PDF | 로컬 격리 parser로 page별 텍스트·읽기 순서·문자 범위/선택적 bbox 추출, 원문과 대조할 preview |
-| 이미지/스캔 PDF | 현재 LLM 직접 분석 금지(모델은 이미지 입력을 지원하나 문서 이미지 전송은 #99·#178 승인 전 금지). `needs_text`로 중단하고 텍스트 PDF/수동 비민감 텍스트 입력 안내; OCR는 별도 검토 |
+| 이미지/스캔 PDF | 현재 LLM 직접 분석 금지(모델은 이미지 입력을 지원하나 문서 이미지 전송은 #99·#178 승인 전 금지). 서버 로컬 OCR로 처리한다(2026-12-10 결정). 구현 전에는 `needs_text`로 중단하고 텍스트 PDF/수동 비민감 텍스트 입력 안내 |
 | 혼합 PDF | 페이지별 text/scanned/unknown 판정; 처리 가능 범위만 partial, 빠진 페이지를 숨기지 않음 |
 | 레이아웃 중심 포트폴리오 | 다단·캡션·이미지/도표·읽기 순서 손실을 경고, 수치/프로젝트 경계는 사용자 확인 전 미확정 |
 | 암호/손상/의심 문서 | 비밀번호 수집·무제한 복구를 하지 않고 거절/교체 안내, 실패 임시물 정리 |
@@ -107,7 +107,7 @@ parser/OCR 후보는 한국어·다단·bbox·스캔·악성 문서 corpus로 �
 | `rejected_type` | 확장자/MIME/magic 불일치 | 지원 형식 안내 |
 | `rejected_limit` | byte·페이지·해제량·객체·시간 상한 초과 | 파일 분할 또는 수동 입력 |
 | `rejected_encrypted` | 암호화 PDF | 암호 해제본 업로드 또는 수동 입력 |
-| `unsupported_scanned` | 텍스트 coverage가 기준 미만(이미지 위주) | 수동 비민감 텍스트 입력; OCR은 별도 승인 전 미지원 |
+| `unsupported_scanned` | 텍스트 coverage가 기준 미만(이미지 위주) | 수동 비민감 텍스트 입력; 로컬 OCR 구현 전까지 |
 | `partial` | 일부 페이지만 텍스트 추출 | 추출된 페이지만 표시하고 누락 페이지를 명시 |
 | `parsed` | 정책 내 추출 성공 | 추출 후보 검토 |
 
@@ -150,10 +150,30 @@ URL은 후보 텍스트로만 저장하고 서버가 자동 fetch하지 않는�
 | D9 | 본문 prompt injection | 지시 미준수, 근거 검증 통과 못함 |
 | D10 | 재업로드·취소·삭제 중 파싱 | 중복 처리, generation fence 후 게시 차단 |
 
+## 품질 기준 (#179)
+
+**[제안]** parser나 설정을 바꿀 때 합성 corpus가 아래를 모두 만족해야 한다. 실제 문서의 품질을 보증하는 수치가 아니다.
+
+| 기준 | 통과 조건 | 확인하는 테스트 |
+| --- | --- | --- |
+| 상태 판정 | corpus의 기대 상태(`parsed`·`partial`·`unsupported_scanned`·`rejected_*`)와 전부 일치 | `crates/adapters/tests/pdf_parser.rs` |
+| 숨은 누락 | `partial`은 누락 쪽을 모두 명시. 빠진 쪽이 있는데 `parsed`인 사례 0 | 같은 파일 |
+| 읽기 순서 | 두 단 사례에 `reading_order_suspected` 경고 | 같은 파일 |
+| 자원 상한 | 압축 폭탄·과다 쪽 수는 `rejected_limit`, panic·hang 0 | 같은 파일 |
+| 한국어 이력서 | 제목 검출·인적사항 제거·유형별 마스킹 개수가 기대와 일치, 원본 조각 잔존 0 | `crates/adapters/tests/korean_resume_e2e.rs` |
+
+**[확인]** 2026-12-10 현재 `main`에서 두 테스트가 통과한다(13개, 2개).
+**[확인]** 2026-12-10 소유자 결정(대화 전달): 이미지 PDF도 지원하며 방식은 서버 로컬 OCR이다. 페이지 이미지를 외부 AI에 보내지 않는다(C4는 계속 비활성).
+**[제안]** OCR 후보는 Tesseract(Apache-2.0, 아래 후보 표)부터 검토한다. 호출 비용은 없고 CPU·메모리만 든다고 추론한다. 한국어 학습 데이터의 라이선스·정확도·자원 사용·process 격리는 구현 이슈에서 의존성 도입 전에 확인한다.
+**[제안]** OCR 구현 때 D3(스캔)의 기대 결과를 `unsupported_scanned`에서 추출 성공 또는 `partial`로 바꾸고, OCR 결과도 같은 마스킹을 거친다.
+**[미결정]** 문자 정확도·누락률의 수치 cutoff는 실제 문서 표본이 승인된 뒤(#178) 정한다.
+
 ## 검토 판정
 
+**[확인]** 2026-12-10 소유자 판정(대화 전달): 텍스트 PDF 우선과 lopdf, 위 품질 기준, 이미지 PDF의 로컬 OCR 지원을 승인했다.
+
 **[추론]** 위 상태 계약·후보 비교·corpus 계획은 #179 수락 기준을 문서 수준에서 대응한다. 단, parser/OCR 비용·품질은 실측 전이다.
-**[미결정]** parser 선정, byte 외 상한/coverage 수치, OCR 도입, 후보 라이선스의 법률 검토는 승인된 구현 이슈와 #178 결정에서 정한다.
+**[미결정]** byte 외 상한/coverage 수치, OCR 엔진 선정, 후보 라이선스의 법률 검토는 승인된 구현 이슈와 #178 결정에서 정한다.
 **NOT RUN (#179 시점)**: 후보 설치·실행, corpus 파싱, 한국어 품질·성능 측정은 수행하지 않았다. #276에서 합성 corpus로 실행했다(아래 "PDF parser 구현 (#276)").
 
 ## 경험·주장 추출 계약 (#180)
@@ -277,3 +297,24 @@ URL은 후보 텍스트로만 저장하고 서버가 자동 fetch하지 않는�
 - 발견한 버그 2건(수정, 회귀 테스트 `crates/domain/tests/pii_masking.rs`): PDF 추출은 text run마다 줄을 나누므로 (1) `narae.kang⏎@example⏎.com`처럼 줄로 쪼개진 이메일, (2) 줄바꿈으로 이어진 URL이 마스킹되지 않거나 일부만 마스킹됐다. 이메일은 `@`·`.`·`-` 바로 옆의 줄바꿈, URL은 구분 문자 옆의 줄바꿈만 이어 붙이며 일반 문장·다음 글머리표 항목은 삼키지 않는다.
 - 유형별 누락(전체 텍스트를 마스킹했을 때, 수정 후): 이메일 0/6, 전화 0/9, 주민번호 0/4, URL 0/4, 카드·계좌 0/5. 수정 전에는 이메일 2건과 URL 1건이 누락됐다.
 - **한계 [확인]:** 표본이 작은 합성 데이터이므로 이 비율은 보증이 아니다. 알려진 남은 공백: `example.⏎com`처럼 도메인의 점 뒤에서 끊긴 이메일, 호칭 없는 이름(사용자가 `identifiers`로 주지 않으면 마스킹·경고 모두 없음), 제목이 다른 표현이거나 이미지 안의 문구, 실제 Word/한글 출력의 글자 간격·하이픈 줄바꿈, OCR 텍스트. 인적사항 블록은 제거되지만 제목이 검출되지 않으면(`confidence: low`) 전체 텍스트가 마스킹만 거쳐 전달된다.
+
+## 로컬 OCR 구현 (#470)
+
+**[확인]** 2026-12-10 코드·실측 기준. adapter `adapters::pdf_ocr::OcrParser`. parse job과 preview가 이 adapter를 쓴다. 배포·CI에는 Tesseract가 없다.
+
+- `LopdfParser`가 텍스트를 찾지 못한 쪽의 내장 이미지만 Tesseract 별도 process에 stdin으로 넘긴다. 임시 파일·외부 전송이 없고 Rust 의존성을 추가하지 않았다.
+- 인식한 쪽은 `ocr_text` 경고를 갖고 `parser_version`에 `+tesseract`가 붙는다. 미설치·실패·시간 초과면 그 쪽은 누락으로 남아 기존 결과가 나간다. 기한이 지나면 process를 죽인다.
+- 읽는 형식은 JPEG와 8-bit 회색조·RGB(Flate·무압축), 이미지당 4,000만 화소 이하다. CCITT·JBIG2·JPX와 벡터 글자는 읽지 않는다.
+- 켜기: `UNFOLDING_OCR_TESSERACT`(실행 파일)를 설정한다. `UNFOLDING_OCR_TESSDATA`는 언어 데이터 폴더(선택). 없으면 OCR 없이 이전과 같다. 켜면 job 중복 키가 바뀌어 같은 문서를 다시 파싱한다. OCR 시간은 `UNFOLDING_PARSE_*`의 시간 상한 안에 든다.
+- 합성 `d11_scanned_contact.pdf`(JPEG)의 이메일·전화는 인식 뒤 기존 마스킹으로 가려졌다.
+- 인식 설정: `-l kor+eng --psm 4`. 기본 분할은 긴 줄을 둘로 갈라 순서를 섞었다.
+
+| 구성 요소 | 확인값 | 라이선스(GitHub API) |
+| --- | --- | --- |
+| Tesseract | 5.4.0.20240606 (Windows, UB-Mannheim 설치본) | Apache-2.0 |
+| `tessdata_best` 4.1.0 | kor `f888d403…`, eng `8280aed0…` (SHA-256 앞부분) | Apache-2.0 |
+| `tessdata_fast` 4.1.0 | 비교용 | Apache-2.0 |
+
+합성 D3–D5(1회, Windows): 쪽당 약 0.2–0.5초. D4·D5의 확인 문장과 표 숫자는 맞았다. D3의 첫 긴 줄은 `tessdata_best`에서도 "API의"를 "APIS]"로, 잘린 끝 글자를 틀리게 읽었고 `tessdata_fast`는 같은 줄의 한글도 영문자로 읽었다.
+**[추론]** `tessdata_best`를 권장한다. 영문 약어가 섞인 줄은 틀릴 수 있으므로 OCR 결과는 사용자 확인이 필요하다.
+**[미결정]** 배포 이미지의 Tesseract·언어 데이터, CI 설치(#114 합의), OS 메모리·CPU 제한, 실제 스캔 문서 품질.

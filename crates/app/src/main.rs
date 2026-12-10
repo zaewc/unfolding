@@ -71,6 +71,7 @@ async fn serve_api(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                             gate: Default::default(),
                             cipher: cipher.clone(),
                             config: parse,
+                            parser: unfolding_adapters::pdf_ocr::OcrParser::from_env(),
                         },
                     ));
                 }
@@ -105,6 +106,16 @@ async fn serve_api(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                     web_origin: config.web_origin.clone(),
                 },
             ));
+            if !config.operator_github_ids.is_empty() {
+                tracing::info!("ai_spend_routes_enabled");
+                extra = extra.merge(unfolding_app::spend::routes(
+                    unfolding_app::spend::SpendState {
+                        pool: pool.clone(),
+                        policy: Default::default(),
+                        operators: config.operator_github_ids.clone(),
+                    },
+                ));
+            }
             // Disconnect works without App configuration: it only restricts stored state.
             extra = extra.merge(unfolding_app::github_disconnect::routes(
                 unfolding_app::github_disconnect::DisconnectState {
@@ -240,7 +251,7 @@ async fn run_worker(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 cipher: std::sync::Arc::new(cipher),
                 gate: Default::default(),
                 settings,
-                parser: unfolding_adapters::pdf_parser::LopdfParser,
+                parser: unfolding_adapters::pdf_ocr::OcrParser::from_env(),
             },
         );
     }

@@ -27,6 +27,8 @@ pub struct Config {
     pub document_max_bytes: Option<u64>,
     /// Unreviewed documents are deleted after this many days (#101 decision: 14).
     pub document_retention_days: i32,
+    /// GitHub user ids that may read `GET /ai/spend` (#461). Empty: route off.
+    pub operator_github_ids: Vec<i64>,
 }
 
 #[derive(Debug)]
@@ -198,6 +200,13 @@ impl Config {
                 .ok()
                 .filter(|n| (1..=365).contains(n))
                 .ok_or("UNFOLDING_DOCUMENT_RETENTION_DAYS must be 1 to 365")?,
+            operator_github_ids: value(&lookup, "UNFOLDING_OPERATOR_GITHUB_IDS", "")?
+                .split(',')
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .map(|id| id.parse::<i64>().ok().filter(|n| *n > 0))
+                .collect::<Option<_>>()
+                .ok_or("UNFOLDING_OPERATOR_GITHUB_IDS must be comma-separated GitHub user ids")?,
         })
     }
 }
@@ -284,6 +293,21 @@ mod tests {
         .unwrap();
         assert_eq!(config.bind.to_string(), "[::1]:4000");
         assert_eq!(config.log_level, LevelFilter::DEBUG);
+    }
+
+    #[test]
+    fn operator_ids_are_optional_numbers() {
+        let ids = |v: &'static str| {
+            Config::from_lookup(move |key| match key {
+                "UNFOLDING_OPERATOR_GITHUB_IDS" => Ok(v.into()),
+                _ => Err(VarError::NotPresent),
+            })
+            .map(|c| c.operator_github_ids)
+        };
+        assert!(ids("").unwrap().is_empty());
+        assert_eq!(ids("12, 34").unwrap(), [12, 34]);
+        assert!(ids("octocat").is_err());
+        assert!(ids("-1").is_err());
     }
 
     #[test]

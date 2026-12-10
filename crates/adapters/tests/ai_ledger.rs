@@ -15,6 +15,7 @@ const OPEN: Limits = Limits {
     daily_micro_credits: 1_000_000_000,
     concurrent_calls: 10,
     margin_percent: 0,
+    user_daily_micro_credits: None,
 };
 
 /// call_id, state, prompt_tokens, micro_credits, error_kind, latency_ms
@@ -270,6 +271,7 @@ fn limits(daily_micro_credits: u64, concurrent_calls: u32) -> Limits {
         daily_micro_credits,
         concurrent_calls,
         margin_percent: 0,
+        user_daily_micro_credits: None,
     }
 }
 
@@ -404,4 +406,54 @@ async fn an_abandoned_reservation_expires_without_a_refund(pool: PgPool) {
         ledger.settle(outcome(dead, Charge::None, Some(0))).await,
         Err(LedgerError)
     );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_user_cap_refuses_only_that_user_until_the_reset(pool: PgPool) {
+    let ledger = PgLedger(pool.clone());
+    let sql = "INSERT INTO users DEFAULT VALUES RETURNING id::text";
+    let user: String = sqlx::query_scalar(sql).fetch_one(&pool).await.unwrap();
+    let other: String = sqlx::query_scalar(sql).fetch_one(&pool).await.unwrap();
+    let capped = Limits {
+        user_daily_micro_credits: Some(250),
+        ..OPEN
+    };
+    let by = |id: &str, user: &str| CallStart {
+        user_id: Some(user.into()),
+        ..call(id, id)
+    };
+    // 상한 250: 예약 100짜리는 둘까지이고, 계정의 다른 서비스에서 쓴 것도 합친다.
+    let (first, second) = (by("c1", &user), by("c2", &user));
+    ledger.begin(&first, capped).await.unwrap();
+    ledger.begin(&second, capped).await.unwrap();
+    let mut third = by("c3", &user);
+    third.service = "vision".into();
+    assert!(matches!(
+        ledger.begin(&third, capped).await,
+        Err(BeginError::Refused(Refusal::UserCapReached { .. }))
+    ));
+    // 다른 사용자, 사용자를 모르는 호출, 다른 계정은 막지 않는다.
+    ledger.begin(&by("c4", &other), capped).await.unwrap();
+    ledger.begin(&call("c5", "c5"), capped).await.unwrap();
+    let mut away = by("c6", &user);
+    away.account = "acct-2".into();
+    ledger.begin(&away, capped).await.unwrap();
+    // 마감한 사용액도 오늘은 계속 차감하고, 지난 일자가 되면 빠진다.
+    for done in [first, second] {
+        ledger
+            .settle(outcome(done, Charge::None, Some(100)))
+            .await
+            .unwrap();
+    }
+    assert!(matches!(
+        ledger.begin(&third, capped).await,
+        Err(BeginError::Refused(Refusal::UserCapReached { .. }))
+    ));
+    sqlx::query(
+        "UPDATE ai_usage SET settled_at = settled_at - interval '1 day' WHERE state <> 'reserved'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    ledger.begin(&third, capped).await.unwrap();
 }

@@ -16,6 +16,9 @@ pub struct Limits {
     pub daily_micro_credits: u64,
     pub concurrent_calls: u32,
     pub margin_percent: u32,
+    /// 사용자 한 명이 이 계정에서 하루에 쓸 수 있는 금액(#69). 플랫폼 체험 계정의 설정에만
+    /// 넣고 사용자 위임 계정은 `None`이다. `None`이면 사용자별 상한이 없다.
+    pub user_daily_micro_credits: Option<u64>,
 }
 
 /// 호출 전에 예약할 금액. 캐시 할인은 없다고 보고 출력은 `max_tokens`를 다 쓴다고 본다.
@@ -78,6 +81,8 @@ pub enum Refusal {
     Wait { until: SystemTime },
     /// 공급자가 한도 소진을 알렸다. `until` 이후에 다시 시도한다.
     QuotaExhausted { until: SystemTime },
+    /// 이 사용자의 오늘 사용자별 상한이 찼다(#69). `until`에 초기화된다.
+    UserCapReached { until: SystemTime },
     /// 하루 상한보다 커서 기다려도 시작할 수 없다.
     ExceedsDailyLimit,
 }
@@ -94,4 +99,19 @@ pub fn admit(daily_limit: u64, used: u64, estimate: u64, now: SystemTime) -> Res
     } else {
         Ok(())
     }
+}
+
+/// 사용자별 일일 상한(#69) 판정. `used`는 그 사용자가 이 계정에서 오늘 쓴 금액이다.
+/// 계정 예산과 같은 KST 자정에 초기화되고, 상한이 없으면(`None`) 항상 통과한다.
+pub fn admit_user(
+    cap: Option<u64>,
+    used: u64,
+    estimate: u64,
+    now: SystemTime,
+) -> Result<(), Refusal> {
+    let Some(cap) = cap else { return Ok(()) };
+    admit(cap, used, estimate, now).map_err(|refusal| match refusal {
+        Refusal::Wait { until } => Refusal::UserCapReached { until },
+        other => other,
+    })
 }

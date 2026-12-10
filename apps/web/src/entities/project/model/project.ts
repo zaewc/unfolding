@@ -4,13 +4,13 @@ const TIMEOUT_MS = 5000;
 
 /** not-found also covers other users' and deleted Projects: the API answers them alike. */
 export type ProjectAccess =
-  | { readonly kind: "active" }
+  | { readonly kind: "active"; readonly branch: string }
   | { readonly kind: "signed-out" | "not-found" | "revoked" | "deleting" | "unavailable" };
 
 const isCount = (v: unknown) => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 
 /** projectId is already a UUID (read.ts), so matching it validates the body's id. */
-export function isActiveProject(body: unknown, projectId: string): boolean {
+export function isActiveProject(body: unknown, projectId: string): body is { branch: string } {
   if (typeof body !== "object" || body === null) {
     return false;
   }
@@ -42,8 +42,12 @@ export async function fetchProject(url: string, cookie: string, projectId: strin
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     switch (response.status) {
-      case 200:
-        return isActiveProject(await response.json(), projectId) ? { kind: "active" } : { kind: "unavailable" };
+      case 200: {
+        const body: unknown = await response.json();
+        return isActiveProject(body, projectId)
+          ? { kind: "active", branch: body.branch }
+          : { kind: "unavailable" };
+      }
       case 400:
       case 404:
         return { kind: "not-found" };

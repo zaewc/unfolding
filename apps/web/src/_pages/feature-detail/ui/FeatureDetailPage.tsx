@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { readSession, SESSION_COOKIE } from "@/shared/api";
 import { FeatureDetailState } from "@/widgets/feature-detail-state";
 import { featureReturn, readFeatureDetail } from "../model/feature";
+import { isStep } from "../model/flow";
 import { FlowTrace } from "./FlowTrace";
 
 // Static on purpose: route params and project data are untrusted and stay out of the title.
@@ -25,7 +26,7 @@ export async function FeatureDetailPage({ params, searchParams }: {
   }
   const result = await readFeatureDetail();
   if (result.kind !== "ready") {return <FeatureDetailState state={result.kind} back={back} />;}
-  if (!result.flow.steps.length) {return <FeatureDetailState state="empty" back={back} />;}
+  if (!result.flow.steps.some(isStep)) {return <FeatureDetailState state="empty" back={back} />;}
   const base = `/projects/${encodeURIComponent(projectId)}/features/${encodeURIComponent(featureId)}`;
   return <FlowTrace flow={result.flow} base={base} query={raw} back={back} lessonBase={`/projects/${encodeURIComponent(projectId)}/lesson/`} />;
 }

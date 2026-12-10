@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type FeatureFlow, type FlowStep, flowHref, flowSelection, stepEvidence, tracePath, usableRefs } from "./flow.ts";
+import { type FeatureFlow, type FlowGap, type FlowStep, flowHref, flowSelection, neighbor, stepEvidence, tracePath, usableRefs } from "./flow.ts";
 
-const ref = { commitSha: "a1", path: "src/a.ts", blobSha: "b1", symbol: "f", startLine: 1, endLine: 4 };
+const ref = { commitSha: "a1", path: "src/a.ts", blobSha: "b1", symbol: "f", startLine: 1, endLine: 4, excerpt: null };
 const step = (id: string, extra: Partial<FlowStep> = {}): FlowStep => ({
-  id, role: "processing", title: id, does: "", inputs: [], outputs: [], evidence: "confirmed", refs: [ref], targetId: id, ...extra,
+  kind: "step", id, role: "processing", title: id, does: "", inputs: [], outputs: [], evidence: "confirmed", refs: [ref], targetId: id,
+  module: null, edgeIn: null, branches: [], asyncBefore: null, loop: null, stopAfter: null, ...extra,
 });
 const steps = [
   step("a"),
@@ -29,6 +30,22 @@ test("trace stops at a step whose references are not verified, and at a missing 
   const noEdge = { ...flow, steps: [steps[0], step("b")] };
   assert.deepEqual(tracePath(noEdge, "a", "forward"), { path: [noEdge.steps[0]], boundary: true });
   assert.deepEqual(tracePath(noEdge, "b", "backward"), { path: [noEdge.steps[1]], boundary: true });
+});
+
+test("a gap step ends the trace in both directions and is never selected", () => {
+  const gap: FlowGap = { kind: "gap", id: "g" };
+  const gapped = { ...flow, steps: [gap, steps[0], gap, step("b", { edgeIn: steps[1].edgeIn, role: null, does: null, refs: [{ ...ref, symbol: null }] })] };
+  assert.deepEqual(tracePath(gapped, "a", "forward"), { path: [steps[0]], boundary: true });
+  assert.deepEqual(tracePath(gapped, "b", "backward"), { path: [gapped.steps[3]], boundary: true });
+  assert.deepEqual(tracePath(gapped, "a", "backward"), { path: [steps[0]], boundary: true });
+  assert.equal(tracePath(gapped, "g", "forward"), null);
+  assert.equal(flowSelection(gapped, { sel: "g" }).selected.id, "a");
+  assert.equal(flowSelection(gapped, { sel: "b" }).index, 1);
+  assert.equal(stepEvidence(gapped, gapped.steps[3] as FlowStep), "confirmed");
+  assert.equal(neighbor(gapped, steps[0], 1), null);
+  assert.equal(neighbor(gapped, steps[0], -1), null);
+  assert.equal(neighbor(flow, steps[1], -1), steps[0]);
+  assert.equal(neighbor(flow, steps[3], 1), null);
 });
 
 test("mixed-SHA and broken references are rejected and leave the step unresolved", () => {

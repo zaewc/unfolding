@@ -233,7 +233,7 @@ fn is_budget(e: &lopdf::Error) -> bool {
 
 /// Drops control characters, trims line ends and surrounding blank lines. Never
 /// reorders or merges lines.
-fn normalize(raw: &str) -> String {
+pub(crate) fn normalize(raw: &str) -> String {
     let cleaned: String = raw
         .replace("\r\n", "\n")
         .chars()
@@ -245,7 +245,7 @@ fn normalize(raw: &str) -> String {
 }
 
 /// One span per non-empty line. Offsets count characters of `text`.
-fn spans_of(page_index: u32, text: &str) -> Vec<DocumentSpan> {
+pub(crate) fn spans_of(page_index: u32, text: &str) -> Vec<DocumentSpan> {
     let mut spans = Vec::new();
     let mut offset = 0usize;
     for line in text.split('\n') {

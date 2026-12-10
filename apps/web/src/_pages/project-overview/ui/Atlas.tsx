@@ -134,7 +134,7 @@ export function Atlas({ view }: { view: ProjectOverviewView }) {
       <div className="min-w-0">
         <h2 id="atlas-title" className="px-4">지식 지도</h2>
         <p className="m-0 px-4 text-sm">초점: 전체 기능{[...trail, ...(focus ? [focus] : [])].map((id) => ` › ${name(id)}`).join("")} · 표시 {count}개{filtered ? " · 필터 적용 중" : ""}</p>
-        {notice && <p role="status" className="m-0 px-4 text-sm">{notice}</p>}
+        <p role="status" className={notice ? "m-0 px-4 text-sm" : "sr-only"}>{notice}</p>
         <p role="status" className="m-0 px-4 text-sm">{said}</p>
         {exp.length > 0 && (
           <div role="group" aria-label="펼친 연결" className="flex flex-wrap items-center gap-2 px-4 pt-2 text-sm">

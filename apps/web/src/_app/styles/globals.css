@@ -155,9 +155,9 @@
 .brand {
   display: inline-flex;
   align-items: center;
-  /* 44px touch target (#70 R2); the negative margin keeps the bar height unchanged. */
-  min-block-size: 2.75rem;
-  margin-block: -0.4375rem;
+  /* 44px touch target (#70 R2), in px like the fixed-size logo; the negative margin keeps the bar height unchanged. */
+  min-block-size: 44px;
+  margin-block: -7px;
 }
 
 .brand img {

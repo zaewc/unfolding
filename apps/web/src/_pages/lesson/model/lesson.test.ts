@@ -30,7 +30,7 @@ test("a lesson opened from a feature detail returns to that feature with its tra
 const section = (step: LessonStep, references: string[] = []) => ({ step, body: `${step} 본문`, references });
 const lesson = (sections: LessonView["sections"]): LessonView => ({
   title: "주문 상태 전이", version: "lv-1", snapshotSha: "0123456789abcdef", minutes: 6, sections,
-  progress: { stage: "learning", needsReverification: false },
+  freshness: { state: "current", changed: [], needsReview: false }, progress: { stage: "learning", needsReverification: false },
 });
 
 test("code references follow the domain path:start-end rule and are never repaired", () => {
@@ -47,4 +47,9 @@ test("lesson steps render only the five published steps in order", () => {
   assert.equal(lessonSteps(lesson([full[1], full[0], ...full.slice(2)])), null);
   assert.equal(lessonSteps(lesson([{ ...full[0], body: "  " }, ...full.slice(1)])), null);
   assert.equal(lessonSteps(lesson([full[0], section("understand", ["src/order.ts"]), ...full.slice(2)])), null);
+});
+
+test("a stale lesson keeps its published steps so the page shows them with the stale mark", () => {
+  const stale = { ...lesson(STEP_ORDER.map((step) => section(step))), freshness: { state: "stale", changed: ["src/order.ts"], needsReview: true } } satisfies LessonView;
+  assert.equal(lessonSteps(stale)?.length, 5);
 });

@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use sqlx::types::{Json, Uuid};
 use sqlx::{PgPool, Postgres, Transaction};
-use unfolding_domain::learning::mastery::{LessonProgress, Stage};
+use unfolding_domain::learning::mastery::{LessonProgress, Stage, TransitionError};
 use unfolding_domain::learning::path::{FeaturePath, TechnologyPath};
 
 use crate::projects::guard_project;
@@ -27,6 +27,18 @@ pub struct Learning {
     pub technologies: Vec<TechnologyPath>,
     /// 개념 키별 진척.
     pub progress: BTreeMap<String, LessonProgress>,
+}
+
+/// 진척 기록 결과.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Recorded {
+    Saved(LessonProgress),
+    /// 도메인 전이가 거부했다. 아무것도 쓰지 않았다.
+    Rejected(TransitionError),
+    /// 현재 게시 경로에 없는 개념이다. 아무것도 쓰지 않았다.
+    UnknownConcept,
+    /// 프로젝트가 차단되었거나 generation이 바뀌었거나 소유자가 아니다.
+    Fenced,
 }
 
 async fn guarded(
@@ -87,6 +99,15 @@ pub async fn save_paths(
     }
     tx.commit().await?;
     Ok(true)
+}
+
+fn stage_text(stage: Stage) -> &'static str {
+    match stage {
+        Stage::NotStarted => "not_started",
+        Stage::Learning => "learning",
+        Stage::Practiced => "practiced",
+        Stage::Verified => "verified",
+    }
 }
 
 fn restore(
@@ -159,6 +180,73 @@ pub async fn read(
         technologies,
         progress,
     }))
+}
+
+/// 세션 사용자의 개념 하나의 진척을 `change`로 바꿔 저장한다. 행을 잠그고 읽어 같은
+/// 개념의 동시 기록이 서로 덮지 않는다. 개념은 현재 게시 경로 중 하나에 있어야 한다.
+/// 검증 기록(`last_verified`)은 도메인 전이가 지우지 않으므로 새 레슨 버전에서도 남는다.
+pub async fn record(
+    pool: &PgPool,
+    owner_id: Uuid,
+    project_id: Uuid,
+    generation: i64,
+    concept: &str,
+    change: impl FnOnce(&mut LessonProgress) -> Result<(), TransitionError>,
+) -> Result<Recorded, sqlx::Error> {
+    let Some(mut tx) = guarded(pool, owner_id, project_id, generation).await? else {
+        return Ok(Recorded::Fenced);
+    };
+    let known: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM learning_paths p
+         JOIN analysis_publications a ON a.snapshot_id = p.snapshot_id
+         WHERE a.project_id = $1
+           AND p.path->'modules' @> jsonb_build_array(jsonb_build_object('concept', $2::text)))",
+    )
+    .bind(project_id)
+    .bind(concept)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !known {
+        return Ok(Recorded::UnknownConcept);
+    }
+    // 첫 기록끼리도 덮지 않도록 빈 행을 먼저 만들고 잠근다. 전이가 거부되면 롤백된다.
+    sqlx::query(
+        "INSERT INTO lesson_progress (project_id, user_id, concept, stage)
+         VALUES ($1, $2, $3, 'not_started') ON CONFLICT DO NOTHING",
+    )
+    .bind(project_id)
+    .bind(owner_id)
+    .bind(concept)
+    .execute(&mut *tx)
+    .await?;
+    let row: (String, Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT stage, version, last_verified FROM lesson_progress
+         WHERE project_id = $1 AND user_id = $2 AND concept = $3 FOR UPDATE",
+    )
+    .bind(project_id)
+    .bind(owner_id)
+    .bind(concept)
+    .fetch_one(&mut *tx)
+    .await?;
+    let mut progress = restore(row)?;
+    if let Err(error) = change(&mut progress) {
+        return Ok(Recorded::Rejected(error));
+    }
+    sqlx::query(
+        "UPDATE lesson_progress SET stage = $4, version = $5, last_verified = $6,
+             updated_at = now()
+         WHERE project_id = $1 AND user_id = $2 AND concept = $3",
+    )
+    .bind(project_id)
+    .bind(owner_id)
+    .bind(concept)
+    .bind(stage_text(progress.stage()))
+    .bind(progress.version())
+    .bind(progress.last_verified())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Recorded::Saved(progress))
 }
 
 /// 차단된(활성이 아닌) 프로젝트의 진척을 지운다. 기한은 게시 snapshot과 같은 차단 시계

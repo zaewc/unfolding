@@ -21,7 +21,8 @@
 //! For a granted Project the owner's access is rechecked live (repository still selectable
 //! in the installation, user access snapshot fresh): 403 when no longer proven, 503
 //! `provider_unavailable` (`Retry-After` only for a rate limit) while GitHub cannot answer.
-//! `GET /projects/{project_id}/learning-paths` (#434) passes the same checks first.
+//! `GET /projects/{project_id}/learning-paths` and `POST /projects/{project_id}/progress`
+//! (#434) pass the same checks first.
 use std::sync::Arc;
 
 use axum::{
@@ -62,6 +63,10 @@ where
         .route(
             "/projects/{project_id}/learning-paths",
             get(crate::learning_paths::read::<P>),
+        )
+        .route(
+            "/projects/{project_id}/progress",
+            post(crate::lesson_progress::post::<P>),
         )
         .layer(DefaultBodyLimit::max(4096))
         .with_state(Arc::new(state))

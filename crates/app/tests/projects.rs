@@ -940,3 +940,117 @@ async fn learning_paths_follow_the_contract_for_the_owner_only(pool: PgPool) {
     let down = read_status(&app(&pool, "down").await, &a, &uri).await;
     assert_eq!(down, (StatusCode::SERVICE_UNAVAILABLE, None));
 }
+
+/// POST /projects/{id}/progress; (status, Cache-Control, body).
+async fn record_progress(
+    app: &axum::Router,
+    cookie: &str,
+    origin: Option<&str>,
+    uri: &str,
+    body: Value,
+) -> (StatusCode, String, Value) {
+    let mut request = Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header(header::COOKIE, cookie)
+        .header(header::CONTENT_TYPE, "application/json");
+    if let Some(origin) = origin {
+        request = request.header(header::ORIGIN, origin);
+    }
+    let response = app
+        .clone()
+        .oneshot(request.body(Body::from(body.to_string())).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let cache = response.headers()[header::CACHE_CONTROL]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    (status, cache, serde_json::from_slice(&bytes).unwrap())
+}
+
+fn event(concept: &str, version: &str, event: &str) -> Value {
+    json!({"concept": concept, "lesson_version": version, "event": event})
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn progress_records_keep_verified_concepts_complete_for_the_owner_only(pool: PgPool) {
+    let ok = app(&pool, "one").await;
+    let [(a, a_id), (b, _)] = fixture(&pool, [&[1], &[1]]).await;
+    let (_, created) = create(&ok, &a, a_id, 1, "main").await;
+    let project = created["project_id"].as_str().unwrap().to_owned();
+    seed_learning(&pool, &project).await;
+    let uri = format!("/projects/{project}/progress");
+    let paths_uri = format!("/projects/{project}/learning-paths");
+
+    // react.effects was verified in v1; opening v2 keeps it complete and asks to re-verify.
+    let (status, cache, body) = record_progress(
+        &ok,
+        &a,
+        Some(ORIGIN),
+        &uri,
+        event("react.effects", "v2", "start"),
+    )
+    .await;
+    assert_eq!((status, cache.as_str()), (StatusCode::OK, "no-store"));
+    let expected = json!({"concept": "react.effects", "stage": "learning", "version": "v2",
+                          "last_verified": "v1", "needs_reverification": true});
+    assert_eq!(body, expected);
+    let (_, paths) = get(&ok, Some(&a), &paths_uri).await;
+    let both = json!(["react.effects", "react.state"]);
+    assert_eq!(paths["progress"]["completed_concepts"], both);
+    assert_eq!(paths["progress"]["needs_reverification"], both);
+    let practiced = event("react.effects", "v2", "practice");
+    let (status, _, body) = record_progress(&ok, &a, Some(ORIGIN), &uri, practiced).await;
+    assert_eq!(
+        (status, &body["stage"]),
+        (StatusCode::OK, &json!("practiced"))
+    );
+
+    // Refused without writing: other version, unknown concept, client verify, extra field.
+    for refused in [
+        event("react.state", "v1", "practice"),
+        event("vue.refs", "v1", "start"),
+        event("react.state", "v2", "verify"),
+        json!({"concept": "react.state", "lesson_version": "v2", "event": "start", "x": 1}),
+    ] {
+        let (status, cache, body) = record_progress(&ok, &a, Some(ORIGIN), &uri, refused).await;
+        assert_eq!(
+            (status, cache.as_str()),
+            (StatusCode::BAD_REQUEST, "no-store")
+        );
+        assert!(body.get("stage").is_none());
+    }
+    let start = event("react.state", "v3", "start");
+    let wrong_origin = record_progress(&ok, &a, None, &uri, start.clone()).await;
+    assert_eq!(wrong_origin.0, StatusCode::FORBIDDEN);
+    let foreign = record_progress(&ok, &b, Some(ORIGIN), &uri, start).await;
+    assert_eq!(foreign.0, StatusCode::NOT_FOUND);
+    let state: (String, String) =
+        sqlx::query_as("SELECT stage, version FROM lesson_progress WHERE concept = 'react.state'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(state, ("learning".to_owned(), "v2".to_owned()));
+
+    // Same errors as the paths read for a revoked or cleaning Project.
+    for (lifecycle, expected) in [
+        ("suspended", StatusCode::FORBIDDEN),
+        ("deleting", StatusCode::SERVICE_UNAVAILABLE),
+    ] {
+        sqlx::query("UPDATE projects SET connection_state = $1, generation = generation + 1")
+            .bind(lifecycle)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let start = event("react.state", "v3", "start");
+        let (status, _, body) = record_progress(&ok, &a, Some(ORIGIN), &uri, start).await;
+        let (paths_status, read_body) = get(&ok, Some(&a), &paths_uri).await;
+        assert_eq!((status, paths_status), (expected, expected), "{lifecycle}");
+        assert_eq!(body["error"]["code"], read_body["error"]["code"]);
+    }
+}

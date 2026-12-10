@@ -1,7 +1,7 @@
 # 학습 경로 읽기 계약
 
 > **[확인]** 2026-12-10 #436 프로젝트 하나의 기능 경로·기술 경로, 모듈 순서, 개념 키 기준 진척, 모듈 양방향 링크를 읽는 `GET /projects/{project_id}/learning-paths` 계약이며 v1로 승인됐다([#54 소유자 승인](https://github.com/zaewc/unfolding/issues/54#issuecomment-7575697999)). 본문의 [확인] 규칙은 이 승인이 근거다.
-> **[추론]** 2026-12-10 서버 구현은 #434의 `crates/app/src/learning_paths.rs`(route)와 `crates/adapters/src/learning_paths.rs`(저장, #479)다. CI `rust` job 통과 전까지 추론으로 둔다.
+> **[확인]** 2026-12-10 서버 구현은 #434의 `crates/app/src/learning_paths.rs`(route, [#481](https://github.com/zaewc/unfolding/pull/481))와 `crates/adapters/src/learning_paths.rs`(저장, [#479](https://github.com/zaewc/unfolding/pull/479))이며 두 PR은 CI `rust` job 통과 뒤 병합됐다. 진척 기록은 [레슨 진척 기록 계약](lesson-progress.md)이다.
 > **[확인]** 2026-12-10 모양의 근거는 도메인 `crates/domain/src/learning/path.rs`(#328), `progress.rs`(#328 `path_progress`·`module_links`, #427 `completed_concepts`), `mastery.rs`(`LessonProgress`)와 웹 소비자 `apps/web/src/_pages/project-overview/model/view.ts`·`overview.ts`다.
 > **[확인]** 2026-12-10 오류 의미는 [GitHub 연결 계약](github-projects.md)의 #287 `GET /projects/{project_id}` 절과 웹 #404(403 revoked, 503 deletion_pending)를 그대로 따른다.
 > **[확인]** 2026-12-10 저장은 #434가 맡고, 서버 route는 cfcromn이 #434와 함께 구현한다. 웹 타입 정렬도 cfcromn이며 route 병합 뒤에만 실제 호출로 바꾼다([#54 소유자 승인](https://github.com/zaewc/unfolding/issues/54#issuecomment-7575697999)). 실데이터 사용은 #287 후속과 #99/#101 게이트 전까지 막는다.

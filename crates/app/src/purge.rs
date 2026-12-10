@@ -1,6 +1,7 @@
 //! Periodic cleanup of rows that can never be valid again (#412): expired or revoked
-//! sessions, expired or spent GitHub connection states, and analysis snapshots of
-//! projects blocked for longer than the #101 retention. Runs in worker mode.
+//! sessions, expired or spent GitHub connection states, and analysis snapshots and lesson
+//! progress (#434) of projects blocked for longer than the #101 retention. Runs in worker
+//! mode.
 //!
 //! Each purge is one idempotent `DELETE`, so several replicas running it at once is
 //! harmless. A failed run is logged and retried at the next tick. Logs carry the purge
@@ -10,7 +11,7 @@ use std::time::Duration;
 
 use tokio::sync::watch;
 use unfolding_adapters::db::PgPool;
-use unfolding_adapters::{analysis_snapshots, connection_states, sessions};
+use unfolding_adapters::{analysis_snapshots, connection_states, learning_paths, sessions};
 
 /// #101: derived data of a blocked project is deleted within 7 days of the block. The
 /// purge interval is at most one day (`config`), so deleting after 6 days keeps the
@@ -37,6 +38,15 @@ pub async fn purge_once(pool: &PgPool) {
         Ok(removed) => tracing::info!(purge = "analysis_snapshots", removed, "purge_done"),
         Err(_) => tracing::warn!(
             purge = "analysis_snapshots",
+            code = "purge_failed",
+            "purge_failed"
+        ),
+    }
+    // After the snapshots: progress whose publication is already gone is removed too.
+    match learning_paths::purge_blocked(pool, BLOCKED_RETENTION).await {
+        Ok(removed) => tracing::info!(purge = "learning_paths", removed, "purge_done"),
+        Err(_) => tracing::warn!(
+            purge = "learning_paths",
             code = "purge_failed",
             "purge_failed"
         ),

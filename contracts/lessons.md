@@ -64,7 +64,7 @@
 
 | 필드 | 뜻 | 근거·표기 |
 | --- | --- | --- |
-| `title` | 레슨 제목 | **[확인]** 2026-12-10 개념 이름(`LessonDraft.concept`)에서 만든다. 생성 출력에는 별도 제목이 없다([#54 소유자 승인](https://github.com/zaewc/unfolding/issues/54#issuecomment-7575697999)). |
+| `title` | 레슨 제목 | **[확인]** 2026-12-10 개념 이름에서 만든다: `LessonDraft.concept`(개념 ID)로 카탈로그 `Concept.title`을 찾는다. 생성 출력에는 별도 제목이 없다([#54 소유자 승인](https://github.com/zaewc/unfolding/issues/54#issuecomment-7575697999)). |
 | `version.lesson` | 게시된 레슨 버전 ID. 연습 문항 버전쌍의 `lesson`과 같다. | [확인] 저장 모델이 정한다. |
 | `version.generator` | 생성 지시문 버전 | [확인] `LESSON_VERSION` = `project-lesson-v1` |
 | `version.content_sha256` | `lesson` JSON의 SHA-256(hex) | [확인] `LessonDraft.content_sha256` |
@@ -131,7 +131,7 @@
 
 | 응답 | `LessonView` | 차이 |
 | --- | --- | --- |
-| `title` | `title` | 같음(출처는 `LessonDraft.concept`) |
+| `title` | `title` | 같음(출처는 `LessonDraft.concept`의 `Concept.title`) |
 | `version.lesson` | `version` | 웹 주석이 "per-lesson id는 추측"이라 한 값이다. 버전 ID로 확정한다. |
 | `snapshot_sha` | `snapshotSha` | 이름만 camelCase |
 | `minutes` | `minutes` | 같음 |
@@ -150,7 +150,7 @@
 **[확인]** 2026-12-10 아래 항목은 모두 [#54 소유자 승인](https://github.com/zaewc/unfolding/issues/54#issuecomment-7575697999)으로 정해졌다.
 
 - `lesson_id`는 레슨 단위, 응답은 현재 게시 버전.
-- `title`은 `LessonDraft.concept`에서 만든다.
+- `title`은 `LessonDraft.concept`의 개념 이름(`Concept.title`)에서 만든다.
 - stale 레슨은 내용과 stale 표시를 함께 보인다.
 - 생성 전·한도 대기 레슨은 v1에서 404.
 - 구현 담당: 서버 route wook10, 웹 cfcromn.

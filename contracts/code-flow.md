@@ -79,7 +79,7 @@
 | 400 | invalid_request | ID·query 형식 오류, 알 수 없는 query | 404와 같음 |
 | 401 | unauthorized | 세션 없음·무효 | `/`로 redirect |
 | 403 | forbidden | Project `suspended`·`disconnected`, 설치·저장소 차단, Integration 비활성, 15분 지난 사용자 검증, 현재 접근에서 저장소 빠짐(내용 없음) | `revoked` |
-| 404 | not_found | 없는·다른 사용자의·`deleted` Project, 그 Project에 없는 기능·snapshot, `insufficient` 기능, 분석이 한 번도 끝나지 않은 기능(같은 본문) | `error` **[미결정]** not-found 상태 추가 전까지(아래 대조 절) |
+| 404 | not_found | 없는·다른 사용자의·`deleted` Project, 그 Project에 없는 기능·snapshot, `insufficient` 기능, 분석이 한 번도 끝나지 않은 기능(한도 대기는 429)(같은 본문) | `error` **[미결정]** not-found 상태 추가 전까지(아래 대조 절) |
 | 429 | budget_exceeded | 이 기능의 흐름 분석이 한도로 대기 중이고 게시된 결과가 없음 | `limit` |
 | 503 | deletion_pending | Project `deleting` | `deleting` |
 | 503 | provider_unavailable | GitHub·토큰 provider 응답 없음. rate limit만 `Retry-After: 60` | `error`(재시도) |

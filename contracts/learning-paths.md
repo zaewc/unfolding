@@ -47,7 +47,7 @@
           "concept": "react.effects",
           "role": "evidenced",
           "prerequisites": ["react.state"],
-          "links": { "features": ["login", "signup"], "technologies": ["react"] }
+          "links": { "features": ["login"], "technologies": ["react"] }
         }
       ]
     },

@@ -59,10 +59,14 @@ test("an unknown focus returns to the nearest remaining parent and the notice na
   assert.doesNotMatch(r.notice ?? "", /전체 기능/);
 });
 
-test("an unknown focus with no remaining ancestor falls back to all features with a matching notice", () => {
+test("an unknown focus with no remaining ancestor falls back to all features and keeps a valid selection (#441)", () => {
   const r = resolveContext(view, new URLSearchParams("focus=missing&sel=f-a&trail=gone"));
-  assert.deepEqual([r.focus, r.sel, r.trail], [null, null, []]);
+  assert.deepEqual([r.focus, r.sel, r.trail], [null, "f-a", []]);
   assert.match(r.notice ?? "", /전체 기능/);
+  assert.doesNotMatch(r.notice ?? "", /선택을 해제/);
+  const gone = resolveContext(view, new URLSearchParams("focus=missing&sel=missing"));
+  assert.equal(gone.sel, null);
+  assert.match(gone.notice ?? "", /선택을 해제/);
   assert.equal(resolveContext(view, new URLSearchParams("focus=t&sel=m")).notice, null);
 });
 

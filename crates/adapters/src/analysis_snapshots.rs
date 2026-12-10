@@ -64,6 +64,51 @@ pub struct Published {
     pub results: Vec<StageResult>,
 }
 
+/// 프로젝트 guard와 job lease를 한 트랜잭션에서 확인한다. 막히면 `Fenced` 또는 `StaleJob`,
+/// 통과하면 `None`이다. 게시와 소스 가져오기 전 펜스가 같은 판단을 쓴다(#377).
+async fn denial(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    owner_id: Uuid,
+    project_id: Uuid,
+    generation: i64,
+    job: Option<JobRef>,
+) -> Result<Option<Publish>, sqlx::Error> {
+    if guard_project(tx, owner_id, project_id, generation)
+        .await?
+        .is_none()
+    {
+        return Ok(Some(Publish::Fenced));
+    }
+    if let Some(job) = job {
+        let live: Option<i32> = sqlx::query_scalar(
+            "SELECT 1 FROM jobs
+             WHERE id = $1 AND fence = $2 AND state = 'running' AND NOT cancel_requested
+             FOR UPDATE",
+        )
+        .bind(job.id)
+        .bind(job.fence)
+        .fetch_optional(&mut **tx)
+        .await?;
+        if live.is_none() {
+            return Ok(Some(Publish::StaleJob));
+        }
+    }
+    Ok(None)
+}
+
+/// 소스 가져오기 전에 호출하는 펜스. 프로젝트가 차단되었거나 generation이 바뀌었거나 job이
+/// lease를 잃었으면 `Fenced`/`StaleJob`을, 통과하면 `None`을 돌려준다. 아무것도 쓰지 않는다.
+pub async fn fence(
+    pool: &PgPool,
+    owner_id: Uuid,
+    project_id: Uuid,
+    generation: i64,
+    job: JobRef,
+) -> Result<Option<Publish>, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    denial(&mut tx, owner_id, project_id, generation, Some(job)).await
+}
+
 /// snapshot을 저장하고 현재 게시로 바꾼다. 같은 식별(프로젝트, SHA, 분석기 버전, 설정
 /// hash)의 snapshot이 이미 있으면 불변이므로 결과를 다시 쓰지 않고 그것을 게시한다.
 /// 어느 단계에서 실패해도 롤백되어 이전 게시가 유지된다.
@@ -73,25 +118,16 @@ pub async fn publish(
     snapshot: &NewSnapshot,
 ) -> Result<Publish, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    if guard_project(&mut tx, owner_id, snapshot.project_id, snapshot.generation)
-        .await?
-        .is_none()
+    if let Some(denied) = denial(
+        &mut tx,
+        owner_id,
+        snapshot.project_id,
+        snapshot.generation,
+        snapshot.job,
+    )
+    .await?
     {
-        return Ok(Publish::Fenced);
-    }
-    if let Some(job) = snapshot.job {
-        let live: Option<i32> = sqlx::query_scalar(
-            "SELECT 1 FROM jobs
-             WHERE id = $1 AND fence = $2 AND state = 'running' AND NOT cancel_requested
-             FOR UPDATE",
-        )
-        .bind(job.id)
-        .bind(job.fence)
-        .fetch_optional(&mut *tx)
-        .await?;
-        if live.is_none() {
-            return Ok(Publish::StaleJob);
-        }
+        return Ok(denied);
     }
     let inserted: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO analysis_snapshots

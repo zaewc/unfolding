@@ -3,6 +3,8 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use flate2::{Compression, write::GzEncoder};
@@ -214,4 +216,101 @@ async fn a_cancelled_job_publishes_nothing(pool: PgPool) {
     assert_eq!((error.code, error.retryable), ("stale_job", false));
     assert_eq!(current(&pool, owner, id).await.unwrap(), None);
     assert_eq!(entries(&base), 0);
+}
+
+/// fetch가 불리면 센다. `fence_during_fetch`면 가져오는 도중 프로젝트 generation을 올려
+/// fetch와 게시 사이에 차단이 끼어드는 경쟁을 흉내 낸다.
+struct CountingSource {
+    pool: PgPool,
+    project_id: Uuid,
+    fetches: Arc<AtomicUsize>,
+    fence_during_fetch: bool,
+}
+
+impl CommitArchiveSource for CountingSource {
+    async fn fetch(
+        &self,
+        _commit: &CommitRef,
+        _token: &InstallationToken,
+        _max_bytes: u64,
+    ) -> Result<Vec<u8>, FetchError> {
+        self.fetches.fetch_add(1, Ordering::SeqCst);
+        if self.fence_during_fetch {
+            sqlx::query("UPDATE projects SET generation = generation + 1 WHERE id = $1")
+                .bind(self.project_id)
+                .execute(&self.pool)
+                .await
+                .unwrap();
+        }
+        Ok(archive())
+    }
+}
+
+fn counting_job(
+    pool: &PgPool,
+    base: &Path,
+    project_id: Uuid,
+    fence_during_fetch: bool,
+) -> (
+    InitialAnalysis<FixtureLocator, CountingSource>,
+    Arc<AtomicUsize>,
+) {
+    let fetches = Arc::new(AtomicUsize::new(0));
+    let job = InitialAnalysis {
+        pool: pool.clone(),
+        locator: FixtureLocator,
+        source: CountingSource {
+            pool: pool.clone(),
+            project_id,
+            fetches: fetches.clone(),
+            fence_during_fetch,
+        },
+        limits: SourceLimits::default(),
+        workspace_base: base.to_path_buf(),
+    };
+    (job, fetches)
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn a_fenced_project_never_reaches_the_source(pool: PgPool) {
+    let base = workspace_base();
+    let (owner, id) = project(&pool).await;
+    // job은 generation 1로 만들었는데 프로젝트는 이미 2다.
+    let claimed = enqueue_and_claim(&pool, owner, id, 1, SHA_A).await;
+    sqlx::query("UPDATE projects SET generation = 2 WHERE id = $1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (job, fetches) = counting_job(&pool, &base, id, false);
+    let error = job.run(claimed).await.unwrap_err();
+    assert_eq!((error.code, error.retryable), ("project_fenced", false));
+    assert_eq!(fetches.load(Ordering::SeqCst), 0, "fetch must not run");
+    assert_eq!(current(&pool, owner, id).await.unwrap(), None);
+    assert_eq!(entries(&base), 0);
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn a_cancelled_job_never_reaches_the_source(pool: PgPool) {
+    let base = workspace_base();
+    let (owner, id) = project(&pool).await;
+    let claimed = enqueue_and_claim(&pool, owner, id, 1, SHA_A).await;
+    assert!(jobs::cancel(&pool, claimed.id).await.unwrap());
+    let (job, fetches) = counting_job(&pool, &base, id, false);
+    let error = job.run(claimed).await.unwrap_err();
+    assert_eq!((error.code, error.retryable), ("stale_job", false));
+    assert_eq!(fetches.load(Ordering::SeqCst), 0, "fetch must not run");
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn a_fence_between_fetch_and_publish_prevents_the_publish(pool: PgPool) {
+    let base = workspace_base();
+    let (owner, id) = project(&pool).await;
+    let claimed = enqueue_and_claim(&pool, owner, id, 1, SHA_A).await;
+    let (job, fetches) = counting_job(&pool, &base, id, true);
+    let error = job.run(claimed).await.unwrap_err();
+    assert_eq!((error.code, error.retryable), ("project_fenced", false));
+    assert_eq!(fetches.load(Ordering::SeqCst), 1);
+    assert_eq!(current(&pool, owner, id).await.unwrap(), None);
+    assert_eq!(entries(&base), 0, "workspace must be removed");
 }

@@ -3,6 +3,7 @@
 > **[확인]** [#240 owner comment](https://github.com/zaewc/unfolding/issues/240), 2026-12-01: 게이트 2 판정은 **구조·접근성 검증 통과, 학습 효과 미검증**이며 D6(사용자 과제)은 cfcromn이 맡는다.
 > **[제안]** 합성 fixture 프로토타입에서 참가자 4명이 같은 과제를 지도와 목록으로 나눠 수행하고, 게이트 3("공간이 이해를 돕는가")의 근거를 만든다.
 > **NOT RUN**: 파일럿, 세션 4회, 결과 기록, 소유자 판정 모두 아직 하지 않았다. 이 문서는 계획이며 결과가 아니다. 확인일 2026-12-04.
+> **[확인]** 2026-12-13 소유자 결정([#240 댓글](https://github.com/zaewc/unfolding/issues/240), [#187 댓글](https://github.com/zaewc/unfolding/issues/187)): 사용자 과제 세션은 진행하지 않는다. 이 계획은 실행하지 않는 보류 상태이고, 해당 게이트 항목은 NOT RUN으로 남는다. 이를 근거로 한 판정은 하지 않는다.
 > 기준: [공간 디자인 시스템 게이트](spatial-design-system.md#검토-게이트), [수락표](responsive-exploration.md#프로토타입-수락표), [상호작용 계약](spatial-interactions.md).
 
 ## 목적과 가설

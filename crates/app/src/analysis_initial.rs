@@ -159,6 +159,7 @@ impl<L: Locator, S: CommitArchiveSource + Send + Sync> InitialAnalysis<L, S> {
             config_hash: EMPTY_CONFIG_HASH.into(),
             job: Some(job),
             results: Vec::new(),
+            candidates: Vec::new(),
         };
         let published = analysis_snapshots::publish(&self.pool, owner_id, &snapshot).await;
         drop(workspace);

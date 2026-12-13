@@ -13,6 +13,9 @@ use serde_json::Value;
 use sqlx::types::{Json, Uuid};
 use sqlx::{PgPool, Postgres, Transaction};
 
+use unfolding_domain::analysis::review::{CandidateKind, EvidenceLevel};
+
+use crate::analysis_review::{evidence_text, kind_text};
 use crate::projects::guard_project;
 
 /// 한 단계의 결과와 그 계약 버전(예: `manifest`, `manifest-v1`).
@@ -35,6 +38,19 @@ pub struct NewSnapshot {
     /// 취소 요청이 없는지 확인한다.
     pub job: Option<JobRef>,
     pub results: Vec<StageResult>,
+    /// 기능·기술 후보(#301). snapshot과 함께 저장하고 바꾸지 않는다.
+    pub candidates: Vec<NewCandidate>,
+}
+
+/// 후보 하나. `detail`은 근거 참조만 담는다(코드 원문 없음).
+#[derive(Debug, Clone)]
+pub struct NewCandidate {
+    pub id: String,
+    pub kind: CandidateKind,
+    pub name: String,
+    pub evidence: EvidenceLevel,
+    pub references: u32,
+    pub detail: Value,
 }
 
 /// 실행 중인 job과 그 fence.
@@ -147,6 +163,7 @@ pub async fn publish(
     let id = match inserted {
         Some(id) => {
             insert_results(&mut tx, id, &snapshot.results).await?;
+            insert_candidates(&mut tx, id, &snapshot.candidates).await?;
             id
         }
         None => {
@@ -189,6 +206,33 @@ async fn insert_results(
         .bind(&result.stage)
         .bind(&result.schema_version)
         .bind(Json(&result.result))
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(())
+}
+
+async fn insert_candidates(
+    tx: &mut Transaction<'_, Postgres>,
+    snapshot_id: Uuid,
+    candidates: &[NewCandidate],
+) -> Result<(), sqlx::Error> {
+    for c in candidates {
+        sqlx::query(
+            "INSERT INTO analysis_candidates
+                 (snapshot_id, candidate_id, kind, name, evidence, \"references\", detail)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        )
+        .bind(snapshot_id)
+        .bind(&c.id)
+        .bind(kind_text(c.kind))
+        .bind(&c.name)
+        .bind(evidence_text(c.evidence))
+        .bind(
+            i32::try_from(c.references)
+                .map_err(|_| sqlx::Error::Protocol("candidate references out of range".into()))?,
+        )
+        .bind(Json(&c.detail))
         .execute(&mut **tx)
         .await?;
     }

@@ -59,6 +59,7 @@ fn snapshot(project_id: Uuid, generation: i64, sha: char) -> NewSnapshot {
             schema_version: "manifest-v1".into(),
             result: json!({ "sha": sha.to_string() }),
         }],
+        candidates: vec![],
     }
 }
 

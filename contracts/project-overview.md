@@ -3,7 +3,7 @@
 > **[확인]** 2026-12-10 소유자는 프로젝트 표시 이름, 분석 범위, Atlas 노드·관계를 승인된 [학습 경로 v1](learning-paths.md)과 별도 계약으로 정하도록 했다([#54 결정](https://github.com/zaewc/unfolding/issues/54#issuecomment-7575697999), [#476](https://github.com/zaewc/unfolding/issues/476)).
 > **[확인]** 2026-12-12 화면은 프로젝트의 현재 게시본을 한 번에 읽고 같은 게시본의 학습 경로와 결합한다. 이 문서의 HTTP 규칙은 v1로 승인됐다([#476 소유자 결정](https://github.com/zaewc/unfolding/issues/476#issuecomment-7656643800)). 본문의 [확인] 규칙은 이 승인이 근거다.
 > **[확인]** 2026-12-12 표시 이름은 GitHub 저장소 `owner/name`이다. 사용자가 저장소를 선택해 프로젝트를 만들 때 저장하고 요청마다 provider에서 읽지 않으며, 저장소 재동기화 때 갱신한다. 사용자가 정하는 이름은 지금은 없다([#476 소유자 결정](https://github.com/zaewc/unfolding/issues/476#issuecomment-7656643800)).
-> **[확인]** 2026-12-12 구현 담당: 서버 route와 이름 저장(프로젝트 생성 경로 #287)은 koreahghg. 웹은 서버 route가 병합된 뒤에만 `display_name`의 `null` 처리를 실제 값으로 바꾼다([#476 소유자 결정](https://github.com/zaewc/unfolding/issues/476#issuecomment-7656643800)).
+> **[확인]** 2026-12-12 구현 담당: 서버 route와 이름 저장(프로젝트 생성 `POST /projects`, [#286 절](github-projects.md). 결정 원문은 #287로 적었다)은 koreahghg. 웹은 서버 route가 병합된 뒤에만 `display_name`의 `null` 처리를 실제 값으로 바꾼다([#476 소유자 결정](https://github.com/zaewc/unfolding/issues/476#issuecomment-7656643800)).
 
 ## 요청과 접근 검사
 
@@ -11,7 +11,7 @@
 
 **[확인]** 2026-12-10 [#287 프로젝트 조회](github-projects.md)는 접근 확인에 필요한 식별자·branch·상태·generation을 반환한다. 저장소 목록 조회의 이름은 그 응답에서만 사용하며 저장하거나 로그에 쓰지 않는다.
 
-**[확인]** 2026-12-12 표시 이름 `display_name`은 프로젝트 생성 때 사용자가 선택한 저장소의 `owner/name`을 Project에 저장한 값이다. 이 저장은 #287 생성 경로에 추가한다(구현 koreahghg). 요청마다 provider에서 읽지 않는다. 응답마다 외부 호출이 생기고 연결이 끊기면 이름도 사라지기 때문이다. 저장소 이름이 바뀌면 저장소 재동기화 때 갱신한다. 프로젝트 삭제와 차단 시 다른 파생 데이터처럼 함께 지운다(#101의 7일 기준). 사용자가 정하는 이름은 넣지 않는다([#476 소유자 결정](https://github.com/zaewc/unfolding/issues/476#issuecomment-7656643800)).
+**[확인]** 2026-12-12 표시 이름 `display_name`은 프로젝트 생성 때 사용자가 선택한 저장소의 `owner/name`을 Project에 저장한 값이다. 이 저장은 #286 `POST /projects` 생성 경로에 추가한다(구현 koreahghg). 요청마다 provider에서 읽지 않는다. 응답마다 외부 호출이 생기고 연결이 끊기면 이름도 사라지기 때문이다. 저장소 이름이 바뀌면 저장소 재동기화 때 갱신한다. 프로젝트 삭제와 차단 시 다른 파생 데이터처럼 함께 지운다(#101의 7일 기준). 사용자가 정하는 이름은 넣지 않는다([#476 소유자 결정](https://github.com/zaewc/unfolding/issues/476#issuecomment-7656643800)).
 
 **[확인]** 세션 사용자의 소유권과 owner 멤버십으로 Project를 찾고 상태를 판정한다. active이면 읽은 generation으로 같은 트랜잭션에서 `guard_project` 공유 잠금을 잡는다. `verify_repository`로 활성 Integration, 차단 여부, 15분 이내 사용자 접근 목록과 현재 설치 저장소 목록 양쪽의 저장소 ID를 확인한다. 이 검사가 모두 끝난 뒤에만 표시 이름과 해당 Project의 게시 포인터·단계 결과를 읽는다. 읽기를 마칠 때까지 잠금을 유지한다.
 

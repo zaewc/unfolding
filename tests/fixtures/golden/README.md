@@ -113,6 +113,21 @@ API 테스트 근거로 `BACKEND_INSTRUCTIONS.md`를 인용했다. 기술은 Git
 golang-gin-realworld 결과의 `technologies`는 비어 있다. 그래프 간선이 0이라 외부 import 근거를 못 얻어 Gin·GORM 등이 Insufficient로 걸러졌을 가능성이 있으나
 걸러진 항목을 출력하지 않아 확인하지 못했다. #444에서 다룬다.
 
+**[확인]** 2026-12-13 `flash-next` 재측정(#42 파일 요약을 Feature Mapper에 넘긴 뒤, 같은 고정 commit, 1회): 저장소 3종 모두 `missing_references`·`forbidden_*`·`forbidden_evidence` 0, 누적 1,824.8크레딧
+(files-to-prompt 138.4, golang-gin-realworld 670.0, react-redux-realworld 1,016.3). 첫 실행은 files-to-prompt 뒤 두 번째 저장소에서 제공자 전송 오류(`Transport`, 비용 미상)로 멈춰 한 번 다시 실행했고, 위 값은 다시 실행한 결과다. 첫 실행의 files-to-prompt 비용은 196.8크레딧이었고 멈춘 호출의 비용은 알 수 없다.
+
+| 저장소 | 기능 recall / precision | 기술 recall / precision | `evidence_accuracy` | `forbidden_evidence` | `omitted_files` | `unsummarized` |
+| --- | --- | --- | --- | --- | --- | --- |
+| files-to-prompt | 0.83 / 0.77 | 0.75 / 1.00 | 0.37 | 0 | 0 | 0 |
+| react-redux-realworld | 0.56 / 0.50 | 0.67 / 0.67 | 0.28 | 0 | 0 | 0 |
+| golang-gin-realworld | 0.92 / 0.50 | 0.10 / 0.20 | 0.22 | 0 | 6 | 4 |
+
+2026-12-09 재측정 대비 기능 recall은 0.50→0.83, 0.06→0.56, 0.38→0.92로, precision은 0.60→0.77, 0.11→0.50, 0.29→0.50으로 올랐다(저장소 순서는 표와 같다).
+`evidence_accuracy`는 0.40→0.37, 0.19→0.28, 0.11→0.22다. golang-gin-realworld 기술은 0건에서 8건이 나왔으나 기대 10개 중 1개만 맞았다(recall 0.10, precision 0.20).
+채점기가 최소 기준(`thresholds.json`)에 못 미친다고 보고한 지표는 files-to-prompt가 기능 precision·기술 recall·`evidence_accuracy`, react-redux-realworld가 기능 recall·기능 precision·기술 recall·기술 precision·`evidence_accuracy`, golang-gin-realworld가 기능 precision·기술 recall·기술 precision·`evidence_accuracy`다.
+**[추론]** 1회 실행이라 지표 변화의 편차를 알 수 없고, 요약 전달이 기능 지표를 올렸다고 단정하지 않는다. golang-gin-realworld의 `omitted_files` 6은 전과 같다(문서·테스트로 보이나 이번에는 파일 목록을 확인하지 않았다).
+기술 recall 낮음은 Go import가 모듈 그래프에 없는 점(#444)과 겹쳐 보이나 확인하지 않았다.
+
 ```sh
 # UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED=true, UNFOLDING_JEB_EVAL_TOKEN을 환경 변수로 둔다.
 UNFOLDING_GOLDEN_SOURCE=<dir> UNFOLDING_GOLDEN_RESULTS=<out> cargo test -p unfolding-adapters --test golden_feature_map -- --ignored --nocapture

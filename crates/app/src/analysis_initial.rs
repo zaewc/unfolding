@@ -124,6 +124,20 @@ impl<L: Locator, S: CommitArchiveSource + Send + Sync> InitialAnalysis<L, S> {
         if !valid_sha(&payload.sha) {
             return Err(fail("bad_payload", false));
         }
+        // 토큰 발급·소스 요청 전에 차단·generation·lease를 확인한다(#377).
+        let job = JobRef {
+            id: claimed.id,
+            fence: claimed.fence,
+        };
+        let before =
+            analysis_snapshots::fence(&self.pool, owner_id, project_id, payload.generation, job)
+                .await
+                .map_err(|_| fail("publish_unavailable", true))?;
+        match before {
+            Some(Publish::StaleJob) => return Err(fail("stale_job", false)),
+            Some(_) => return Err(fail("project_fenced", false)),
+            None => {}
+        }
         let (commit, token) = self.locator.locate(project_id, &payload.sha).await?;
         if commit.sha() != payload.sha {
             return Err(fail("bad_payload", false));
@@ -143,10 +157,7 @@ impl<L: Locator, S: CommitArchiveSource + Send + Sync> InitialAnalysis<L, S> {
             target_sha: payload.sha,
             analyzer_version: ANALYZER_VERSION.into(),
             config_hash: EMPTY_CONFIG_HASH.into(),
-            job: Some(JobRef {
-                id: claimed.id,
-                fence: claimed.fence,
-            }),
+            job: Some(job),
             results: Vec::new(),
         };
         let published = analysis_snapshots::publish(&self.pool, owner_id, &snapshot).await;

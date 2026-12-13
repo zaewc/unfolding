@@ -87,7 +87,7 @@ queued job은 `cancelled`, running job은 `cancel_requested`가 된다. 다른 �
 `transition_connection`의 active 복귀는 차단 없음에 더해 Integration·설치가 active이고 verified이며 읽기 권한을 가질 때만 된다.
 `guard_project`는 호출자 트랜잭션에서 Project 행에 공유 잠금을 잡고 소유자·멤버십·generation·active 상태·저장된 접근 상태를 확인한다.
 저장된 메타데이터는 현재 GitHub 권한이 아니다. 독립적인 사용자 접근 검증, 공개 route, 정리 엔진은 #287 후속이다.
-**[미결정]** `guard_project`는 아직 worker의 쓰기 경로에 연결되지 않았다. 연결 전에는 실행 중 job이 `cancel_requested`를 보기 전까지 결과를 게시할 수 있다. 연결은 소스 가져오기·게시 후속 이슈에서 한다.
+**[추론]** 2026-12-10 #377: `analysis_initial` job은 토큰 발급·소스 가져오기 전과 게시 트랜잭션 안에서 `guard_project`와 job lease(fence·`cancel_requested`)를 같은 판단으로 확인한다(`analysis_snapshots::fence`·`publish`). 차단되었거나 generation이 바뀌었으면 `project_fenced`, lease를 잃었거나 취소되었으면 `stale_job`으로 멈추고 게시하지 않으며 오류에는 프로젝트 내용을 넣지 않는다. 근거: `crates/app/tests/analysis_initial.rs`(fetch 전 차단·취소, fetch 도중 차단 경쟁). 로컬 실행은 못 했고 CI가 검증한다. **[제안]** 다른 job 종류의 쓰기 경로는 해당 job을 추가하는 PR에서 같은 함수를 쓴다.
 
 ## 설치 webhook 수신 — #280 part A
 

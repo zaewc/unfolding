@@ -3,6 +3,7 @@
 > **[확인]** [#442](https://github.com/zaewc/unfolding/issues/442) 본문(Scope·Acceptance Criteria), 2026-12-09 확인: Experience Timeline의 G4(프로토타입 구조·접근성)와 G5(사용자 과제)를 이 이슈에서 다룬다(아틀라스 게이트 표의 "별도 승인 이슈"가 #442다). G5 세션은 소유자가 날짜와 참가자를 정한 뒤에만 진행한다.
 > **[제안]** 합성 fixture 프로토타입에서 참가자 4명이 같은 과제를 시간축과 목록으로 나눠 수행한다. 이 계획으로 [G5](developer-knowledge-atlas.md#검토-게이트와-not-run) "시간축 대 목록 이해도, 날짜 순서를 실력 순서로 오해하는지 관찰"의 근거를 만든다.
 > **NOT RUN**: 파일럿, 세션 4회, 결과 기록, 소유자 판정 모두 하지 않았다. 이 문서는 계획일 뿐 결과가 아니다. 확인일 2026-12-09.
+> **[확인]** 2026-12-13 소유자 결정([#240 댓글](https://github.com/zaewc/unfolding/issues/240), [#187 댓글](https://github.com/zaewc/unfolding/issues/187)): 사용자 과제 세션은 진행하지 않는다. 이 계획은 실행하지 않는 보류 상태이고, 해당 게이트 항목은 NOT RUN으로 남는다. 이를 근거로 한 판정은 하지 않는다.
 > **[확인]** 2026-12-09 `gh pr list --search timeline` 결과 없음: Timeline 프로토타입(G4) PR은 아직 없거나 병합되지 않았다.
 > 기준: [Experience Timeline 계약](developer-knowledge-atlas.md#experience-timeline-계약-187), [Timeline 세부 계약](developer-knowledge-atlas.md#timeline-세부-계약-초안-187), 방법은 [공간 사용자 과제 계획(#240)](spatial-user-task-plan.md)을 따른다.
 

@@ -1,6 +1,5 @@
 //! 최초 분석 job `analysis_initial` (#428). 고정 SHA의 소스를 작업 공간에 가져와 게시
-//! snapshot을 저장한다. 지금은 분석 단계 없이 빈 결과로 게시 경로만 연다(#401·#405가 단계를
-//! 붙인다).
+//! snapshot을 저장한다. 지금 단계는 manifest(#401)뿐이고 #405 등이 단계를 붙인다.
 //!
 //! job은 자동으로 넣지 않는다(zaewc 2026-12-10, #114): 실제 코드 분석은 #99·#101 게이트가
 //! 열려 있어 동의 지점이 필요하다. 사용자용 "분석 시작" API와 저장소 이름·설치 token을 찾는
@@ -14,6 +13,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
+use unfolding_adapters::analysis::manifest_stage::{StageError, manifest_stage};
 use unfolding_adapters::analysis_snapshots::{self, JobRef, NewSnapshot, Publish};
 use unfolding_adapters::commit_source::collect_commit_source;
 use unfolding_adapters::db::PgPool;
@@ -27,7 +27,7 @@ use crate::worker::{JobError, Registry};
 
 pub const JOB_KIND: &str = "analysis_initial";
 /// 분석 단계가 바뀌면 올린다. snapshot 식별의 일부다.
-pub const ANALYZER_VERSION: &str = "analysis-v0";
+pub const ANALYZER_VERSION: &str = "analysis-v1";
 /// 아직 분석 설정이 없어 빈 설정의 SHA-256을 쓴다.
 pub const EMPTY_CONFIG_HASH: &str =
     "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
@@ -151,6 +151,15 @@ impl<L: Locator, S: CommitArchiveSource + Send + Sync> InitialAnalysis<L, S> {
         )
         .await
         .map_err(source_failure)?;
+        // 파일 읽기는 동기라 blocking 스레드에서 한다. 내용은 데이터로만 읽는다.
+        let root = workspace.path().to_path_buf();
+        let stage = tokio::task::spawn_blocking(move || manifest_stage(&root))
+            .await
+            .map_err(|_| fail("manifest_stage_failed", true))?
+            .map_err(|e| match e {
+                StageError::Io => fail("manifest_stage_failed", true),
+                StageError::TooLarge => fail("manifest_result_too_large", false),
+            })?;
         let snapshot = NewSnapshot {
             project_id,
             generation: payload.generation,
@@ -158,7 +167,7 @@ impl<L: Locator, S: CommitArchiveSource + Send + Sync> InitialAnalysis<L, S> {
             analyzer_version: ANALYZER_VERSION.into(),
             config_hash: EMPTY_CONFIG_HASH.into(),
             job: Some(job),
-            results: Vec::new(),
+            results: vec![stage],
         };
         let published = analysis_snapshots::publish(&self.pool, owner_id, &snapshot).await;
         drop(workspace);

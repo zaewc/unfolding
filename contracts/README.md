@@ -16,7 +16,7 @@
 
 **[확인]** 2026-12-10 [코드 흐름 읽기 계약](code-flow.md)은 #437의 기능 흐름·코드 참조 읽기 API를 정의한다(v1 승인, 구현 없음).
 
-**[제안]** [프로젝트 개요·Atlas 읽기 계약](project-overview.md)은 #476의 표시 이름, 분석 범위, 노드·관계와 경로 제목 연결을 정의한다.
+**[확인]** 2026-12-12 [프로젝트 개요·Atlas 읽기 계약](project-overview.md)은 #476의 표시 이름, 분석 범위, 노드·관계와 경로 제목 연결을 정의한다(v1 승인, 서버 구현 koreahghg, [#476 소유자 결정](https://github.com/zaewc/unfolding/issues/476#issuecomment-7656643800)).
 
 **[제안]** 2026-12-13 [Analysis Review 계약](analysis-review.md)은 #301의 후보·override 읽기 API를 정의한다(쓰기 API와 웹 연결은 후속).
 

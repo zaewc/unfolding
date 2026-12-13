@@ -3,8 +3,8 @@
 //!
 //! 파일 내용은 데이터로만 읽는다. 아무것도 실행하지 않고 symlink를 따라가지 않는다.
 //! inventory가 가리는 secret 구간은 `masked_content`로 넘기므로 원문 secret은 결과에 없다.
-//! 마스킹은 AWS·GitHub·OpenAI 형식 token과 개인 키 머리글만 가려 lockfile의 integrity·checksum과
-//! `resolved` 버전은 그대로 남는다(테스트로 고정).
+//! 마스킹은 AWS·GitHub·OpenAI 형식 token과 개인 키 머리글만 가리므로 lockfile의 `resolved`
+//! 버전은 그대로 남는다(통합 테스트로 고정).
 
 use std::fs;
 use std::io;

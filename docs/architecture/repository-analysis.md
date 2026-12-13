@@ -1,7 +1,7 @@
 # 저장소 분석과 증분 갱신
 
 > **[제안]** 결정적 추출 → 근거 기반 AI 해석 → 검증 → 사용자 확인 → 학습 갱신 파이프라인.
-> 범위: 최초/증분 분석 계약·게시 snapshot 저장·캐시·예외 처리. 지원 언어·성능·정확도는 실험 전이며, 파일 요약 캐시 적중률만 골든 이력으로 쟀다.
+> 범위: 최초/증분 분석 계약·게시 snapshot 저장(최초 job은 manifest 단계 결과 포함)·캐시·예외 처리. 지원 언어·성능·정확도는 실험 전이며, 파일 요약 캐시 적중률만 골든 이력으로 쟀다.
 > 기준: PRD R03–R06·R10·R14, [도메인 모델](domain-model.md).
 
 ## 최초 분석 계약
@@ -32,8 +32,8 @@ analyzer/config 버전이다. 저장소 내용은 전부 데이터이며 지시�
 세 테이블 모두 `projects` 삭제와 함께 지워진다(#67). 차단 시작 시각은 상태 전이와 같은 트랜잭션에서 DB trigger가 기록하고 재활성화 때 지운다. `purge_blocked`는 활성이 아닌 상태(삭제됨 포함)로 기한이 지난 프로젝트의 snapshot을 지운다.
 이 정리는 worker의 주기 정리에서 6일 기한으로 돈다. 정리 주기가 최대 하루이므로 삭제는 차단 후 7일 안에 끝난다.
 **[제안]** [`analysis_initial` job](../../crates/app/src/analysis_initial.rs)은 고정 SHA 소스를 작업 공간에 가져와 `manifest` 단계 결과를 담아 게시한다. 게시 트랜잭션에서 job fence도 함께 확인하고, 작업 공간은 handler가 끝나면 지운다.
-**[제안]** `manifest` 단계(#401, 2026-12-13): [`manifest_stage`](../../crates/adapters/src/analysis/manifest_stage.rs)가 작업 공간의 manifest·lockfile을 inventory(#35)에 통과시킨 뒤 `manifest::extract`(#36)에 넘기고, `analysis_snapshot_results`에 단계 `manifest`·`schema_version` `manifest-v1`로 `{manifests, dependencies, unsupported}`를 저장한다. 새 migration은 없다. `unsupported`와 inventory가 제외한 파일(크기 초과·secret 파일 이름 등)은 결과에 남겨 조용히 버리지 않는다. 파일은 데이터로만 읽고 symlink는 따라가지 않으며 아무것도 실행하지 않는다. 결과가 1 MB를 넘으면 자르지 않고 job을 실패시킨다. 단계가 늘었으므로 `ANALYZER_VERSION`을 `analysis-v1`로 올렸다.
-**[확인]** 2026-12-13 코드 확인: inventory 마스킹은 AWS·GitHub·OpenAI 형식 token과 개인 키 머리글만 가려 lockfile의 integrity·checksum·`resolved`를 바꾸지 않는다(통합 테스트로 고정). 버전 붙이기(#402)와 route 단계(#405)는 범위 밖이다.
+**[확인]** `manifest` 단계(#401, 2026-12-13 코드 확인): [`manifest_stage`](../../crates/adapters/src/analysis/manifest_stage.rs)가 작업 공간의 manifest·lockfile을 inventory(#35)에 통과시킨 뒤 `manifest::extract`(#36)에 넘기고, `analysis_snapshot_results`에 단계 `manifest`·`schema_version` `manifest-v1`로 `{manifests, dependencies, unsupported}`를 저장한다. 새 migration은 없다. `unsupported`와 inventory가 제외한 파일(크기 초과·secret 파일 이름 등)은 결과에 남겨 조용히 버리지 않는다. 파일은 데이터로만 읽고 symlink는 따라가지 않으며 아무것도 실행하지 않는다. 결과가 1 MB를 넘으면 자르지 않고 job을 실패시킨다. 단계가 늘었으므로 `ANALYZER_VERSION`을 `analysis-v1`로 올렸다.
+**[확인]** 2026-12-13 [통합 테스트](../../crates/app/tests/analysis_initial.rs): 마스킹된 입력(AWS 키 모양 값)에서도 lockfile의 `resolved` 버전이 유지되고 secret은 결과에 남지 않는다. **[추론]** inventory 마스킹은 AWS·GitHub·OpenAI 형식 token과 개인 키 머리글만 가리므로(코드 확인) integrity·checksum 값은 바뀌지 않지만, manifest-v1은 그 값을 추출하지 않는다. 버전 붙이기(#402)와 route 단계(#405)는 범위 밖이다.
 **[확인]** 2026-12-10 zaewc(#114): job은 프로젝트 생성 때 자동으로 넣지 않는다. 사용자용 시작 API와 운영 `Locator`(저장소 이름·설치 token 조회)는 계약 이슈 뒤에 두므로, 아직 `main`에 등록하지 않는다. 코드 발췌 원문은 저장하지 않으며, 후보 테이블은 저장 형식·안정 ID(#113)가 합의된 뒤에 둔다.
 
 ## 근거 모델과 불확실성

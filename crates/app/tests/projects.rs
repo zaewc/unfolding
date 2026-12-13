@@ -779,6 +779,7 @@ async fn seed_learning(pool: &PgPool, project: &str) {
         config_hash: "0".repeat(64),
         job: None,
         results: vec![],
+        candidates: vec![],
     };
     let Publish::Published(snapshot_id) = publish(pool, owner, &snapshot).await.unwrap() else {
         panic!("publish fenced");
@@ -1053,4 +1054,69 @@ async fn progress_records_keep_verified_concepts_complete_for_the_owner_only(poo
         assert_eq!((status, paths_status), (expected, expected), "{lifecycle}");
         assert_eq!(body["error"]["code"], read_body["error"]["code"]);
     }
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn analysis_review_reads_for_the_owner_only(pool: PgPool) {
+    use unfolding_adapters::analysis_snapshots::{NewCandidate, NewSnapshot, publish};
+    use unfolding_domain::analysis::review::{CandidateKind, EvidenceLevel};
+    let ok = app(&pool, "one").await;
+    let [(a, a_id), (b, _)] = fixture(&pool, [&[1], &[1]]).await;
+    let (_, created) = create(&ok, &a, a_id, 1, "main").await;
+    let project = created["project_id"].as_str().unwrap().to_owned();
+    let uri = format!("/projects/{project}/analysis-review");
+
+    // No published snapshot yet: empty read, no write target.
+    let (status, empty) = get(&ok, Some(&a), &uri).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(empty["snapshot_id"], Value::Null);
+    assert_eq!(empty["candidates"], json!([]));
+
+    let id = Uuid::parse_str(&project).unwrap();
+    let owner: Uuid = sqlx::query_scalar("SELECT owner_id FROM projects WHERE id = $1")
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let snapshot = NewSnapshot {
+        project_id: id,
+        generation: 1,
+        target_sha: "a".repeat(40),
+        analyzer_version: "analysis-v1".into(),
+        config_hash: "0".repeat(64),
+        job: None,
+        results: vec![],
+        candidates: vec![NewCandidate {
+            id: "f-login".into(),
+            kind: CandidateKind::Feature,
+            name: "Login".into(),
+            evidence: EvidenceLevel::Partial,
+            references: 3,
+            detail: json!({}),
+        }],
+    };
+    publish(&pool, owner, &snapshot).await.unwrap();
+
+    let hide = unfolding_domain::analysis::review::Override {
+        target: "f-login".into(),
+        seen_name: "Login".into(),
+        decision: unfolding_domain::analysis::review::Decision::Hide,
+    };
+    assert!(
+        unfolding_adapters::review_overrides::append(&pool, owner, id, &hide)
+            .await
+            .unwrap()
+    );
+
+    let (status, body) = get(&ok, Some(&a), &uri).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["candidates"][0]["id"], "f-login");
+    assert_eq!(body["candidates"][0]["evidence"], "partial");
+    let saved = json!([{"targetId": "f-login", "seenName": "Login", "decision": {"kind": "hide"}}]);
+    assert_eq!(body["overrides"], saved);
+    assert_eq!(body["orphaned"], json!([]));
+
+    // Another user: uniform not found. Nobody signed in: 401.
+    assert_eq!(get(&ok, Some(&b), &uri).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(get(&ok, None, &uri).await.0, StatusCode::UNAUTHORIZED);
 }

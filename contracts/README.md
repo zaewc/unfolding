@@ -18,6 +18,8 @@
 
 **[제안]** [프로젝트 개요·Atlas 읽기 계약](project-overview.md)은 #476의 표시 이름, 분석 범위, 노드·관계와 경로 제목 연결을 정의한다.
 
+**[제안]** 2026-12-13 [Analysis Review 계약](analysis-review.md)은 #301의 후보·override 읽기 API를 정의한다(쓰기 API와 웹 연결은 후속).
+
 ## 공통 오류 응답
 
 **[확인]** 2026-11-28 `ApiError`는 `error` 안의 code·message·action·retryable·request_id를

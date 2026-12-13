@@ -41,7 +41,7 @@ pub enum Recorded {
     Fenced,
 }
 
-async fn guarded(
+pub(crate) async fn guarded(
     pool: &PgPool,
     owner_id: Uuid,
     project_id: Uuid,

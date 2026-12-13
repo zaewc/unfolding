@@ -1,9 +1,14 @@
 //! Analysis Review override 저장(#301): 기록 순서 유지, 프로젝트·멤버 경계.
 
+use serde_json::json;
 use sqlx::{PgPool, types::Uuid};
+use unfolding_adapters::analysis_review::read;
+use unfolding_adapters::analysis_snapshots::{NewCandidate, NewSnapshot, Publish, publish};
 use unfolding_adapters::projects::{NewProject, create_project};
 use unfolding_adapters::review_overrides::{append, list};
-use unfolding_domain::analysis::review::{Decision, Override};
+use unfolding_domain::analysis::review::{
+    CandidateKind, Decision, EvidenceLevel, Override, Status, apply,
+};
 
 async fn user(pool: &PgPool) -> Uuid {
     sqlx::query_scalar("INSERT INTO users DEFAULT VALUES RETURNING id")
@@ -102,4 +107,83 @@ async fn non_members_can_neither_read_nor_write(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(rows, 1);
+}
+
+fn candidate(id: &str, kind: CandidateKind, name: &str) -> NewCandidate {
+    NewCandidate {
+        id: id.into(),
+        kind,
+        name: name.into(),
+        evidence: EvidenceLevel::Direct,
+        references: 2,
+        detail: json!({}),
+    }
+}
+
+async fn publish_with(pool: &PgPool, owner: Uuid, project: Uuid, sha: char, c: Vec<NewCandidate>) {
+    let snapshot = NewSnapshot {
+        project_id: project,
+        generation: 1,
+        target_sha: sha.to_string().repeat(40),
+        analyzer_version: "analysis-v1".into(),
+        config_hash: "0".repeat(64),
+        job: None,
+        results: vec![],
+        candidates: c,
+    };
+    assert!(matches!(
+        publish(pool, owner, &snapshot).await.unwrap(),
+        Publish::Published(_)
+    ));
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn decisions_follow_stable_ids_across_snapshots_and_orphans_are_kept(pool: PgPool) {
+    let owner = user(&pool).await;
+    let id = project(&pool, owner, 50).await;
+    let feature = CandidateKind::Feature;
+    let first = vec![
+        candidate("f-login", feature, "로그인"),
+        candidate("f-signin", feature, "로그인 화면"),
+    ];
+    publish_with(&pool, owner, id, 'a', first).await;
+    let accept = decide("f-login", Decision::Accept);
+    assert!(append(&pool, owner, id, &accept).await.unwrap());
+    let hide = decide("f-signin", Decision::Hide);
+    assert!(append(&pool, owner, id, &hide).await.unwrap());
+
+    // New snapshot: another name and order, and `f-signin` is gone.
+    let second = vec![candidate("f-login", feature, "계정 로그인")];
+    publish_with(&pool, owner, id, 'b', second).await;
+    let data = read(&pool, owner, id, 1).await.unwrap().unwrap();
+    assert_eq!(data.snapshot.unwrap().1, "b".repeat(40));
+    assert_eq!(data.candidates.len(), 1);
+    assert_eq!(data.candidates[0].name, "계정 로그인");
+    // Both records stay, in order; the seen name is the analysis name at decision time.
+    let targets: Vec<_> = data.overrides.iter().map(|o| o.target.as_str()).collect();
+    assert_eq!(targets, ["f-login", "f-signin"]);
+    assert_eq!(data.overrides[0].seen_name, "로그인");
+    let reviewed = apply(&data.candidates, &data.overrides);
+    assert_eq!(reviewed.items[0].status, Status::Accepted);
+    assert_eq!(reviewed.orphaned.len(), 1);
+    assert_eq!(reviewed.orphaned[0].target, "f-signin");
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn other_users_and_stale_generations_cannot_read(pool: PgPool) {
+    let owner = user(&pool).await;
+    let stranger = user(&pool).await;
+    let id = project(&pool, owner, 50).await;
+    let c = vec![candidate("f-a", CandidateKind::Feature, "A")];
+    publish_with(&pool, owner, id, 'a', c).await;
+    assert_eq!(read(&pool, stranger, id, 1).await.unwrap(), None);
+    assert_eq!(read(&pool, owner, id, 9).await.unwrap(), None);
+    assert!(
+        read(&pool, owner, id, 1)
+            .await
+            .unwrap()
+            .unwrap()
+            .overrides
+            .is_empty()
+    );
 }

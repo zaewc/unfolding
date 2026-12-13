@@ -68,6 +68,10 @@ where
             "/projects/{project_id}/progress",
             post(crate::lesson_progress::post::<P>),
         )
+        .route(
+            "/projects/{project_id}/analysis-review",
+            get(crate::analysis_review::get::<P>),
+        )
         .layer(DefaultBodyLimit::max(4096))
         .with_state(Arc::new(state))
 }

@@ -58,11 +58,24 @@ impl CommitArchiveSource for FixtureSource {
     }
 }
 
+/// `description`의 AWS 키 모양 값은 마스킹되고, lockfile의 integrity·version은 남아야 한다.
+const PACKAGE_JSON: &str = r#"{"name":"fixture","description":"@KEY@",
+"scripts":{"postinstall":"touch /tmp/must-not-run"},"dependencies":{"left-pad":"^1.3.0"}}"#;
+const PACKAGE_LOCK: &str = r#"{"name":"fixture","lockfileVersion":3,"packages":{
+"":{"name":"fixture","dependencies":{"left-pad":"^1.3.0"}},
+"node_modules/left-pad":{"version":"1.3.0","resolved":"https://registry.npmjs.org/left-pad/-/left-pad-1.3.0.tgz",
+"integrity":"sha512-XI5MPzVNApjAyhQzphX8BkmKsKUxD4LdyK24iZeQGinBN9yTQT3bFlCBy/aVx2HrNcqQGsdot8ghrjyrvMCoEA=="}}}"#;
+
 fn archive() -> Vec<u8> {
+    // AWS 키 모양 값은 소스에 적지 않고 실행 때 만든다.
+    let package_json = PACKAGE_JSON.replace("@KEY@", &format!("AKI{}", "AABCDEFGHIJKLMNOP"));
     let mut tar = tar::Builder::new(Vec::new());
     for (path, data) in [
         ("repo-sha/README.md", &b"# fixture"[..]),
         ("repo-sha/src/main.rs", &b"fn main() {}"[..]),
+        ("repo-sha/package.json", package_json.as_bytes()),
+        ("repo-sha/package-lock.json", PACKAGE_LOCK.as_bytes()),
+        ("repo-sha/poetry.lock", &b"[[package]]\nname = \"x\"\n"[..]),
     ] {
         let mut header = tar::Header::new_gnu();
         header.set_mode(0o644);
@@ -155,7 +168,27 @@ async fn one_run_on_a_fixture_sha_publishes_a_snapshot(pool: PgPool) {
     let published = current(&pool, owner, id).await.unwrap().unwrap();
     assert_eq!(published.target_sha, SHA_A);
     assert_eq!(published.analyzer_version, ANALYZER_VERSION);
-    assert!(published.results.is_empty());
+    let manifest = &published.results[0];
+    assert_eq!(
+        (manifest.stage.as_str(), manifest.schema_version.as_str()),
+        ("manifest", "manifest-v1")
+    );
+    let result = &manifest.result;
+    assert_eq!(result["manifests"][0]["path"], "package.json");
+    let dep = &result["dependencies"][0];
+    assert_eq!(
+        (dep["name"].as_str(), dep["declared"].as_str()),
+        (Some("left-pad"), Some("^1.3.0"))
+    );
+    // 마스킹된 입력에서도 lockfile의 resolved 값이 유지된다.
+    assert_eq!(dep["resolved"], "1.3.0");
+    // 지원하지 않는 lockfile은 조용히 버리지 않고 결과에 남는다.
+    assert_eq!(result["unsupported"][0]["path"], "poetry.lock");
+    assert_eq!(result["unsupported"][0]["reason"], "lockfile_not_supported");
+    assert!(
+        !result.to_string().contains("AKIA"),
+        "secret must not be stored"
+    );
     assert_eq!(entries(&base), 0, "workspace must be removed");
 
     // 같은 프로젝트·SHA는 다시 넣지 않는다.

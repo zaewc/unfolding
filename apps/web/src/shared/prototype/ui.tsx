@@ -65,7 +65,7 @@ export function StateSwitcher({ base, states, current }: { base: string; states:
         {[{ slug: "", label: "기본" }, ...states].map(({ slug, label }) => (
           <li key={slug}>
             <Link
-              className="inline-flex min-h-11 items-center rounded px-2 text-primary underline"
+              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded px-2 text-primary underline"
               href={slug ? `${base}${join}state=${slug}` : base}
               replace
               aria-current={(current ?? "") === slug ? "page" : undefined}

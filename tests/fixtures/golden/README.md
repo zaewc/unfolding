@@ -123,8 +123,8 @@ golang-gin-realworld 결과의 `technologies`는 비어 있다. 그래프 간선
 | golang-gin-realworld | 0.92 / 0.50 | 0.10 / 0.20 | 0.22 | 0 | 6 | 4 |
 
 2026-12-09 재측정 대비 기능 recall은 0.50→0.83, 0.06→0.56, 0.38→0.92로, precision은 0.60→0.77, 0.11→0.50, 0.29→0.50으로 올랐다(저장소 순서는 표와 같다).
-`evidence_accuracy`는 0.40→0.37, 0.19→0.28, 0.11→0.22다. golang-gin-realworld 기술은 0건에서 8건이 나왔으나 기대 9개 중 1개만 맞았다(recall 0.10, precision 0.20).
-채점기는 세 저장소 모두에서 기능 precision·기술 recall·`evidence_accuracy`(react-redux는 기능 recall, golang은 기술 precision도)를 FAIL로 보고한다.
+`evidence_accuracy`는 0.40→0.37, 0.19→0.28, 0.11→0.22다. golang-gin-realworld 기술은 0건에서 8건이 나왔으나 기대 10개 중 1개만 맞았다(recall 0.10, precision 0.20).
+채점기가 최소 기준(`thresholds.json`)에 못 미친다고 보고한 지표는 files-to-prompt가 기능 precision·기술 recall·`evidence_accuracy`, react-redux-realworld가 기능 recall·기능 precision·기술 recall·기술 precision·`evidence_accuracy`, golang-gin-realworld가 기능 precision·기술 recall·기술 precision·`evidence_accuracy`다.
 **[추론]** 1회 실행이라 지표 변화의 편차를 알 수 없고, 요약 전달이 기능 지표를 올렸다고 단정하지 않는다. golang-gin-realworld의 `omitted_files` 6은 전과 같다(문서·테스트로 보이나 이번에는 파일 목록을 확인하지 않았다).
 기술 recall 낮음은 Go import가 모듈 그래프에 없는 점(#444)과 겹쳐 보이나 확인하지 않았다.
 

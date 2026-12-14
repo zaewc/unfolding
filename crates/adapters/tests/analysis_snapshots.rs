@@ -8,6 +8,7 @@ use unfolding_adapters::analysis_snapshots::*;
 use unfolding_adapters::projects::{
     ConnectionState, ConnectionTransition, NewProject, create_project, transition_connection,
 };
+use unfolding_domain::analysis::review::{CandidateKind, EvidenceLevel};
 
 async fn user(pool: &PgPool) -> Uuid {
     sqlx::query_scalar("INSERT INTO users DEFAULT VALUES RETURNING id")
@@ -68,6 +69,7 @@ async fn count(pool: &PgPool, table: &str) -> i64 {
         "analysis_snapshots" => "SELECT count(*) FROM analysis_snapshots",
         "analysis_snapshot_results" => "SELECT count(*) FROM analysis_snapshot_results",
         "analysis_publications" => "SELECT count(*) FROM analysis_publications",
+        "analysis_candidates" => "SELECT count(*) FROM analysis_candidates",
         other => panic!("unexpected table {other}"),
     };
     sqlx::query_scalar(sql).fetch_one(pool).await.unwrap()
@@ -274,8 +276,20 @@ async fn blocked_snapshots_are_purged_after_the_retention_only(pool: PgPool) {
 
 #[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
 async fn deleting_the_project_cascades_to_every_snapshot_row(pool: PgPool) {
-    let (_, id) = published(&pool).await;
-    // 프로젝트 행이 지워지면(#67) snapshot·결과·게시도 함께 지워진다.
+    let owner = user(&pool).await;
+    let id = project(&pool, owner).await;
+    let mut with_candidate = snapshot(id, 1, 'a');
+    with_candidate.candidates = vec![NewCandidate {
+        id: "feature:1".into(),
+        kind: CandidateKind::Feature,
+        name: "Login".into(),
+        evidence: EvidenceLevel::Direct,
+        references: 1,
+        detail: json!({}),
+    }];
+    publish(&pool, owner, &with_candidate).await.unwrap();
+    assert_eq!(count(&pool, "analysis_candidates").await, 1);
+    // 프로젝트 행이 지워지면(#67) snapshot·결과·게시·후보도 함께 지워진다.
     sqlx::query("DELETE FROM projects WHERE id = $1")
         .bind(id)
         .execute(&pool)
@@ -285,6 +299,7 @@ async fn deleting_the_project_cascades_to_every_snapshot_row(pool: PgPool) {
         "analysis_snapshots",
         "analysis_snapshot_results",
         "analysis_publications",
+        "analysis_candidates",
     ] {
         assert_eq!(count(&pool, table).await, 0, "{table}");
     }

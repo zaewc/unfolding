@@ -128,6 +128,23 @@ golang-gin-realworld 결과의 `technologies`는 비어 있다. 그래프 간선
 **[추론]** 1회 실행이라 지표 변화의 편차를 알 수 없고, 요약 전달이 기능 지표를 올렸다고 단정하지 않는다. golang-gin-realworld의 `omitted_files` 6은 전과 같다(문서·테스트로 보이나 이번에는 파일 목록을 확인하지 않았다).
 기술 recall 낮음은 Go import가 모듈 그래프에 없는 점(#444)과 겹쳐 보이나 확인하지 않았다.
 
+**[확인]** 2026-12-13 `flash-next` 재측정(#444 Go import 그래프 연결 뒤, 같은 고정 commit, 1회): 저장소 3종 모두 `missing_references`·`forbidden_*`·`forbidden_evidence` 0, 누적 1,713.1크레딧
+(files-to-prompt 162.9, golang-gin-realworld 588.9, react-redux-realworld 961.3).
+
+| 저장소 | 기능 recall / precision | 기술 recall / precision | `evidence_accuracy` | `omitted_files` | `unsummarized` |
+| --- | --- | --- | --- | --- | --- |
+| files-to-prompt | 0.92 / 0.92 | 1.00 / 0.80 | 0.44 | 0 | 0 |
+| react-redux-realworld | 0.56 / 0.33 | 0.50 / 0.55 | 0.19 | 0 | 0 |
+| golang-gin-realworld | 0.85 / 0.52 | 0.10 / 0.10 | 0.22 | 6 | 12 |
+
+직전 측정(위 2026-12-13 블록) 대비 golang-gin-realworld 기술 recall은 0.10 그대로이고 precision은 0.20→0.10이다. react-redux-realworld는 기능 precision 0.50→0.33, 기술 recall·precision 0.67·0.67→0.50·0.55, `evidence_accuracy` 0.28→0.19로 내려갔다.
+채점기가 최소 기준(`thresholds.json`)에 못 미친다고 보고한 지표는 files-to-prompt가 `evidence_accuracy`, react-redux-realworld가 기능 recall·기능 precision·기술 recall·기술 precision·`evidence_accuracy`, golang-gin-realworld가 기능 precision·기술 recall·기술 precision·`evidence_accuracy`다.
+golang-gin-realworld의 `unsummarized`는 4에서 12로 늘었다. 원인은 확인하지 않았다.
+
+**[확인]** 이번 측정부터 걸러진(Insufficient) 기술을 출력한다. golang-gin-realworld에서 걸러진 것은 8개다: `Gin (gin-gonic/gin)`(근거 4곳, 모두 import 줄), `GORM v2 (gorm.io/gorm)`(3곳), `SQLite (via gorm.io/driver/sqlite)`, Hurl, Bruno CLI, golangci-lint, gosec, Coveralls.
+**[추론]** Go import가 그래프에 들어갔는데도 Gin·GORM이 걸러졌다. 기술 판정은 영숫자만 남긴 이름이 import 모듈 이름에 들어 있는지로 하는데(`technology.rs` `imports_named`), 모델이 쓴 이름 `Gin (gin-gonic/gin)`은 영숫자로 줄이면 `gingingonicgin`이라 모듈 `github.com/gin-gonic/gin`(`githubcomgingonicgin`)에 들어 있지 않다. 괄호 안 패키지 경로가 이름에 섞여서 일치하지 않는 것으로 보이나, 이름을 바꿔 다시 돌려 보지는 않았다.
+Go import 그래프(간선·외부 import)는 더 이상 한계가 아니라고 보지만 1회 실행이라 단정하지 않는다. 걸러진 CI 도구(Hurl, gosec 등)는 import 근거 자체가 없어 같은 방식으로 판정되지 않는다.
+
 ```sh
 # UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED=true, UNFOLDING_JEB_EVAL_TOKEN을 환경 변수로 둔다.
 UNFOLDING_GOLDEN_SOURCE=<dir> UNFOLDING_GOLDEN_RESULTS=<out> cargo test -p unfolding-adapters --test golden_feature_map -- --ignored --nocapture

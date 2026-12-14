@@ -35,7 +35,9 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use unfolding_adapters::db::PgPool;
-use unfolding_adapters::github_repositories::{Error, Lister, valid_branch};
+use unfolding_adapters::github_repositories::{
+    ACCESS_FRESH_SECS, DERIVED_ACCESS_FRESH_SECS, Error, Lister, valid_branch,
+};
 use unfolding_adapters::projects::{
     Access, ConnectionState, Ensured, NewProject, Project, access_project, ensure_project,
 };
@@ -187,6 +189,27 @@ pub(crate) async fn owned_project<P: InstallationTokenProvider + Send + Sync + '
     headers: &HeaderMap,
     project: &str,
 ) -> Result<Project, Box<Response>> {
+    owned_project_within(state, id, headers, project, ACCESS_FRESH_SECS).await
+}
+
+/// `owned_project` for routes that return excerpts or derived data: the user access
+/// snapshot must be at most `DERIVED_ACCESS_FRESH_SECS` old (#498 decision D).
+pub(crate) async fn owned_derived_project<P: InstallationTokenProvider + Send + Sync + 'static>(
+    state: &ProjectState<P>,
+    id: &RequestId,
+    headers: &HeaderMap,
+    project: &str,
+) -> Result<Project, Box<Response>> {
+    owned_project_within(state, id, headers, project, DERIVED_ACCESS_FRESH_SECS).await
+}
+
+async fn owned_project_within<P: InstallationTokenProvider + Send + Sync + 'static>(
+    state: &ProjectState<P>,
+    id: &RequestId,
+    headers: &HeaderMap,
+    project: &str,
+    max_age_secs: f64,
+) -> Result<Project, Box<Response>> {
     let api = |kind| ApiError::new(kind, id.clone());
     let fail = |kind| Box::new(api(kind).into_response());
     let project = Uuid::parse_str(project).map_err(|_| fail(ErrorKind::InvalidRequest))?;
@@ -206,7 +229,12 @@ pub(crate) async fn owned_project<P: InstallationTokenProvider + Send + Sync + '
     // Provider trouble holds the read (503) and never changes stored state.
     if let Err(error) = state
         .lister
-        .verify_repository(user, project.integration_id, project.repository_id)
+        .verify_repository_within(
+            user,
+            project.integration_id,
+            project.repository_id,
+            max_age_secs,
+        )
         .await
     {
         return Err(match error {

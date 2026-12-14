@@ -1,6 +1,6 @@
 //! `GET /projects/{project_id}/learning-paths` (#434, contracts/learning-paths.md v1).
 //!
-//! The owner check of `GET /projects/{project_id}` runs first (`projects::owned_project`),
+//! The owner check of `GET /projects/{project_id}` runs first (`projects::owned_derived_project`, 5-minute user access window, #498),
 //! then paths and progress are read under `guard_project` with the generation it pinned;
 //! a change in between is answered from the Project's new state (403, 404 or 503).
 //! 200 body: the current published snapshot's paths (feature first, then by subject),
@@ -23,7 +23,7 @@ use unfolding_domain::learning::path::{ModuleRole, PathModule};
 use unfolding_domain::learning::progress::{ModuleLinks, completed_concepts, module_links};
 
 use crate::error::{ApiError, ErrorKind, RequestId};
-use crate::projects::{ProjectState, no_store, owned_project};
+use crate::projects::{ProjectState, no_store, owned_derived_project};
 
 const CONTRACT_VERSION: u32 = 1;
 
@@ -86,7 +86,7 @@ async fn respond<P: InstallationTokenProvider + Send + Sync + 'static>(
     headers: &HeaderMap,
     project: &str,
 ) -> Response {
-    let mut project = match owned_project(state, id, headers, project).await {
+    let mut project = match owned_derived_project(state, id, headers, project).await {
         Ok(project) => project,
         Err(error) => return *error,
     };

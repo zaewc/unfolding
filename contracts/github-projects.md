@@ -340,7 +340,7 @@ guard를 통과한 active Project는 응답 전에 `verify_repository`로 현재
 스냅샷에서 빠졌거나 스냅샷이 15분을 넘었거나 Integration이 사용 불가면 forbidden/403(재인증 필요, 내용 없음)이다. GitHub·토큰 provider를 응답받지 못하면
 provider_unavailable/503이고 rate limit만 `Retry-After: 60`을 붙인다. 저장된 판정은 provider 호출 전에 내려진다: 스냅샷 만료·스냅샷에 없는 저장소는 GitHub 장애 중에도 403이다(503이 재인증 안내를 가리지 않는다). 이 보류는 읽기 응답일 뿐 저장 상태·generation을 바꾸지 않으며 영구 삭제의 증거로 쓰지 않는다.
 **[추론]** 사용자 토큰을 저장하지 않으므로(#34 전) 사용자 단위 접근은 마지막 #281 재인증 시점의 스냅샷까지만 증명한다. 그래서 15분 뒤에는 조회도 403이며 웹은 재인증을 안내해야 한다.
-**[확인]** 2026-12-14 #498 결정: 상태·메타데이터 조회는 이 15분을 유지하고, 코드 발췌·파생 데이터를 돌려주는 route는 5분 이내 스냅샷만 받는다(더 오래되면 forbidden/403). 사용자 단위 회수는 이 창만큼 늦게 반영되며 "즉시 차단"이 아니다. 근거와 한계는 [developer-data-privacy.md](../docs/security/developer-data-privacy.md#사용자-단위-접근-회수의-반영-시점-498)에 있고, 해당 route(학습 경로·Analysis Review·lesson progress·overview)는 이미 있고 아직 15분을 쓰므로, 5분 창은 후속 구현 PR이 코드와 각 route 계약을 함께 바꿔 적용한다([미결정] 구현 전).
+**[확인]** 2026-12-14 #498 결정: 상태·메타데이터 조회는 이 15분을 유지하고, 코드 발췌·파생 데이터를 돌려주는 route는 5분 이내 스냅샷만 받는다(더 오래되면 forbidden/403). 사용자 단위 회수는 이 창만큼 늦게 반영되며 "즉시 차단"이 아니다. 근거와 한계는 [developer-data-privacy.md](../docs/security/developer-data-privacy.md#사용자-단위-접근-회수의-반영-시점-498)에 있고, 해당 route(학습 경로·Analysis Review·lesson progress)는 2026-12-15 #504에서 5분 창을 적용했다.
 
 **[미결정]** 이 PR은 #287을 닫지 않는다. 남은 후속:
 (1) worker·source fetch·publish 경로의 `guard_project` 연결과 stale job 거부, ~~(2) 정지 해제·저장소 재추가 후 재활성화 흐름과 non-active Project의 재생성 규칙~~(#378 절에서 구현),

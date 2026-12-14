@@ -22,7 +22,7 @@
 
 1. 세션 확인. 없음·무효는 unauthorized/401.
 2. 한 트랜잭션에서 소유자·owner 멤버십으로 Project를 읽고 `generation`을 고정해 `guard_project`를 통과한다.
-3. guard를 통과한 active Project는 `verify_repository`로 현재 접근(15분 이내 사용자 스냅샷, 현재 설치 저장소 목록)을 다시 확인한다.
+3. guard를 통과한 active Project는 `owned_derived_project`(`verify_repository_within`과 `DERIVED_ACCESS_FRESH_SECS`)로 현재 접근(5분 이내 사용자 스냅샷, 현재 설치 저장소 목록)을 다시 확인한다. `verify_repository`는 15분이라 쓰지 않는다.
 4. 레슨이 그 Project에 속하고 게시 상태인지 확인한다. 다른 Project의 `lesson_id`는 없는 레슨과 같다.
 
 **[확인]** 2026-12-10 1~3의 동작과 오류는 [GitHub 연결 계약](github-projects.md) #287 절에 있다. 그 절의 [미결정] 후속이 끝나기 전에는 실제 사용자 데이터로 켜지 않는다.
@@ -96,7 +96,7 @@
 | --- | --- | --- | --- |
 | 400 | invalid_request | `project_id`·`lesson_id` 형식 오류 | `not-found`([확인] 2026-12-10 `apps/web/src/_pages/project-overview/model/project.ts` `fetchProject`도 400·404를 not-found로 본다) |
 | 401 | unauthorized | 세션 없음·무효 | `/`로 이동([확인] 2026-12-10 `LessonPage.tsx`가 signed-out을 `redirect("/")`로 이미 처리) |
-| 403 | forbidden | 권한 회수: Project `suspended`·`disconnected`, 설치·저장소 차단, Integration 비활성, 15분이 지난 사용자 스냅샷, 현재 설치 목록에 저장소 없음 | `revoked` |
+| 403 | forbidden | 권한 회수: Project `suspended`·`disconnected`, 설치·저장소 차단, Integration 비활성, 5분이 지난 사용자 스냅샷, 현재 설치 목록에 저장소 없음 | `revoked` |
 | 404 | not_found | 없는·다른 사용자의·`deleted` Project, 없는·다른 Project의·미게시 레슨. 모두 같은 본문 | `not-found`(없는 레슨·남의 레슨·생성 전 레슨을 구분하지 않는 문구) |
 | 503 | deletion_pending | Project `deleting`(삭제 진행 중) | `deleting` |
 | 503 | provider_unavailable | 현재 접근을 GitHub에서 확인하지 못함. rate limit만 `Retry-After: 60` | `error`(재시도) |

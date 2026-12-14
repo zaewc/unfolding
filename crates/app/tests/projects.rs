@@ -758,6 +758,90 @@ async fn a_read_rechecks_current_access_and_holds_when_the_provider_cannot_answe
     );
 }
 
+/// #498: derived-data reads accept a user access snapshot of at most 5 minutes, the
+/// status read keeps 15 minutes.
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn derived_data_reads_need_a_fresher_user_access_snapshot_than_the_status_read(pool: PgPool) {
+    let ok = app(&pool, "one").await;
+    let [(a, a_id), _] = fixture(&pool, [&[1], &[1]]).await;
+    let (_, created) = create(&ok, &a, a_id, 1, "main").await;
+    let project = created["project_id"].as_str().unwrap().to_owned();
+    let status = format!("/projects/{project}");
+    let derived = [
+        format!("/projects/{project}/learning-paths"),
+        format!("/projects/{project}/analysis-review"),
+    ];
+    for minutes in [4_i32, 6] {
+        sqlx::query(
+            "UPDATE github_integrations SET verified_at = now() - make_interval(mins => $2) WHERE id = $1",
+        )
+        .bind(a_id)
+        .bind(minutes)
+        .execute(&pool)
+        .await
+        .unwrap();
+        // The status read is unchanged: still allowed inside 15 minutes.
+        assert_eq!(read_status(&ok, &a, &status).await.0, StatusCode::OK);
+        let want = if minutes == 4 {
+            StatusCode::OK
+        } else {
+            StatusCode::FORBIDDEN
+        };
+        for uri in &derived {
+            assert_eq!(
+                read_status(&ok, &a, uri).await.0,
+                want,
+                "{minutes} min {uri}"
+            );
+        }
+    }
+}
+
+/// #498/#504: the user lost the repository but the App installation stays active. The
+/// status read and every derived read answer 403 with no content, and a user who still
+/// has access is unaffected.
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn a_user_who_lost_the_repository_is_blocked_on_derived_reads_while_the_installation_stays(
+    pool: PgPool,
+) {
+    let ok = app(&pool, "one").await;
+    let [(a, a_id), (b, _)] = fixture(&pool, [&[1], &[1]]).await;
+    let (_, created) = create(&ok, &a, a_id, 1, "main").await;
+    let project = created["project_id"].as_str().unwrap().to_owned();
+    seed_learning(&pool, &project).await;
+    let uris = [
+        format!("/projects/{project}"),
+        format!("/projects/{project}/learning-paths"),
+        format!("/projects/{project}/analysis-review"),
+    ];
+    for uri in &uris {
+        assert_eq!(get(&ok, Some(&a), uri).await.0, StatusCode::OK, "{uri}");
+    }
+    // The user's fresh snapshot no longer lists the repository; the installation is untouched.
+    sqlx::query("UPDATE github_integrations SET accessible_repository_ids = '{2}' WHERE id = $1")
+        .bind(a_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for uri in &uris {
+        let (status, body) = get(&ok, Some(&a), uri).await;
+        assert_eq!(
+            (status, &body["error"]["code"]),
+            (StatusCode::FORBIDDEN, &json!("forbidden")),
+            "{uri}"
+        );
+        assert!(body.get("paths").is_none() && body.get("candidates").is_none());
+    }
+    // Another user is a uniform not found and is not affected by the revocation.
+    for uri in &uris {
+        assert_eq!(
+            get(&ok, Some(&b), uri).await.0,
+            StatusCode::NOT_FOUND,
+            "{uri}"
+        );
+    }
+}
+
 /// Publishes a snapshot with one feature path and one technology path and records
 /// `react.state` as verified in v1 and restarted in v2, `react.effects` as verified
 /// (#434). Synthetic data only.

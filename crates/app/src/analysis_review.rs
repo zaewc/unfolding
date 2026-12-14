@@ -7,7 +7,7 @@
 //! under a per-project lock, and answers 200 with the same view as the GET. 400 for a
 //! bad body or a rejected override; other statuses as the GET.
 //!
-//! The owner check of `GET /projects/{project_id}` runs first (`projects::owned_project`),
+//! The owner check of `GET /projects/{project_id}` runs first (`projects::owned_derived_project`, 5-minute user access window, #498),
 //! then the read runs under `guard_project` with the generation it pinned; a
 //! change in between is answered from the Project's new state (as the learning paths
 //! read). Candidate names and override text are user-visible data: they are never logged
@@ -31,7 +31,7 @@ use unfolding_domain::installation_token::InstallationTokenProvider;
 
 use crate::auth::require_web_origin;
 use crate::error::{ApiError, ErrorKind, RequestId};
-use crate::projects::{ProjectState, no_store, owned_project};
+use crate::projects::{ProjectState, no_store, owned_derived_project};
 
 const CONTRACT_VERSION: u32 = 1;
 
@@ -106,7 +106,7 @@ async fn respond_get<P: InstallationTokenProvider + Send + Sync + 'static>(
     headers: &HeaderMap,
     project: &str,
 ) -> Response {
-    let mut project = match owned_project(state, id, headers, project).await {
+    let mut project = match owned_derived_project(state, id, headers, project).await {
         Ok(project) => project,
         Err(error) => return *error,
     };
@@ -169,7 +169,7 @@ async fn respond_post<P: InstallationTokenProvider + Send + Sync + 'static>(
     if let Err(error) = require_web_origin(headers, &state.web_origin, id) {
         return error.into_response();
     }
-    let mut project = match owned_project(state, id, headers, project).await {
+    let mut project = match owned_derived_project(state, id, headers, project).await {
         Ok(project) => project,
         Err(error) => return *error,
     };

@@ -17,6 +17,8 @@ pub const MAX_PAGE: u32 = 10;
 /// The user access snapshot is trusted this long after the last #281 re-authorization
 /// (no stored user token); after it the user must re-authorize (design value).
 pub const ACCESS_FRESH_SECS: f64 = 15.0 * 60.0;
+/// Reads of code excerpts or derived data accept a younger snapshot (#498 decision D).
+pub const DERIVED_ACCESS_FRESH_SECS: f64 = 5.0 * 60.0;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
@@ -67,7 +69,9 @@ impl<P: InstallationTokenProvider + Sync> Lister<P> {
         integration_id: Uuid,
         page: u32,
     ) -> Result<Page, Error> {
-        let access = self.authorize(user_id, integration_id, None).await?;
+        let access = self
+            .authorize(user_id, integration_id, None, ACCESS_FRESH_SECS)
+            .await?;
         self.page(&access, page).await
     }
 
@@ -85,7 +89,12 @@ impl<P: InstallationTokenProvider + Sync> Lister<P> {
             return Err(Error::NotFound);
         }
         let access = self
-            .authorize(user_id, integration_id, Some(repository_id))
+            .authorize(
+                user_id,
+                integration_id,
+                Some(repository_id),
+                ACCESS_FRESH_SECS,
+            )
             .await?;
         self.find_repository(&access, repository_id).await?;
         self.branch_exists(&access, repository_id, branch).await
@@ -100,8 +109,21 @@ impl<P: InstallationTokenProvider + Sync> Lister<P> {
         integration_id: Uuid,
         repository_id: i64,
     ) -> Result<(), Error> {
+        self.verify_repository_within(user_id, integration_id, repository_id, ACCESS_FRESH_SECS)
+            .await
+    }
+
+    /// `verify_repository` with a caller-chosen snapshot age limit. Reads of excerpts or
+    /// derived data pass `DERIVED_ACCESS_FRESH_SECS` (#498).
+    pub async fn verify_repository_within(
+        &self,
+        user_id: Uuid,
+        integration_id: Uuid,
+        repository_id: i64,
+        max_age_secs: f64,
+    ) -> Result<(), Error> {
         let access = self
-            .authorize(user_id, integration_id, Some(repository_id))
+            .authorize(user_id, integration_id, Some(repository_id), max_age_secs)
             .await?;
         self.find_repository(&access, repository_id).await
     }
@@ -124,6 +146,7 @@ impl<P: InstallationTokenProvider + Sync> Lister<P> {
         user_id: Uuid,
         integration_id: Uuid,
         repository: Option<i64>,
+        max_age_secs: f64,
     ) -> Result<Access, Error> {
         let store = |_| Error::Store;
         // (usable, installation id, app id, environment, access snapshot, snapshot age in seconds)
@@ -147,7 +170,7 @@ impl<P: InstallationTokenProvider + Sync> Lister<P> {
         .map_err(store)?
         .ok_or(Error::NotFound)?;
         // Fail closed before any provider call: no snapshot, or one past the window.
-        if !usable || access.is_none() || age > ACCESS_FRESH_SECS {
+        if !usable || access.is_none() || age > max_age_secs {
             return Err(Error::Forbidden);
         }
         let allowed = access.unwrap_or_default();

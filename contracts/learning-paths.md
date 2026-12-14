@@ -16,7 +16,7 @@
 **[확인]** 응답 전에 #287 조회와 같은 확인을 모두 통과해야 한다. 확인 없이 경로·진척 일부라도 내보내는 경로는 없다.
 
 1. 세션 사용자의 owner 멤버십으로 Project를 읽고, active면 읽은 `generation`으로 `guard_project`(공유 잠금)를 통과한다.
-2. `verify_repository`로 현재 접근(15분 이내 사용자 접근 스냅샷, 설치 저장소 목록, 차단 없음)을 다시 확인한다.
+2. `owned_derived_project`(`verify_repository_within`과 `DERIVED_ACCESS_FRESH_SECS`)로 현재 접근(5분 이내 사용자 접근 스냅샷, 설치 저장소 목록, 차단 없음)을 다시 확인한다.
 3. 경로·진척은 같은 트랜잭션에서 그 Project와 세션 사용자 것만 읽는다. **[확인]** 2026-12-10 도메인 진척은 프로젝트 하나의 완료 집합만 받고 다른 프로젝트의 진척을 섞지 않는다(`crates/domain/src/learning/progress.rs` 모듈 주석, `docs/architecture/domain-model.md` 불변 조건 4).
 
 **[확인]** 응답 헤더는 `Cache-Control: no-store`다. 서버 캐시를 두면 #379 무효화 목록에 추가한다.
@@ -99,7 +99,7 @@
 | 400 `invalid_request` | `project_id`가 UUID가 아님 |
 | 401 `unauthorized` | 세션 없음·무효 |
 | 404 `not_found` | 없는 Project, 다른 사용자의 Project, `deleted` Project. 세 경우 같은 본문이라 존재 여부를 구분할 수 없다 |
-| 403 `forbidden` | 소유자의 Project가 `suspended`·`disconnected`, 저장된 설치·저장소 차단, Integration 비활성, 15분이 지난 사용자 접근 스냅샷, 현재 설치 목록에 저장소 없음. 내용 없는 응답, 웹은 재인증을 안내한다 |
+| 403 `forbidden` | 소유자의 Project가 `suspended`·`disconnected`, 저장된 설치·저장소 차단, Integration 비활성, 5분이 지난 사용자 접근 스냅샷, 현재 설치 목록에 저장소 없음. 내용 없는 응답, 웹은 재인증을 안내한다 |
 | 503 `deletion_pending` | Project가 `deleting`. retryable |
 | 503 `provider_unavailable` | GitHub·토큰 provider가 응답하지 않음. rate limit만 `Retry-After: 60`. 저장된 판정(스냅샷 만료 등)은 provider 호출 전이라 장애 중에도 403이다 |
 | 500 `internal_error` | DB 실패 |

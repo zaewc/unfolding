@@ -1,7 +1,9 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-use unfolding_domain::analysis::extraction::graph::{CONTRACT_VERSION, build_graph};
+use unfolding_domain::analysis::extraction::graph::{
+    CONTRACT_VERSION, build_graph, build_graph_with_go_module, go_module_path,
+};
 use unfolding_domain::analysis::extraction::routes::{EvidenceStatus, RuleSet, detect_routes};
 
 use super::*;
@@ -1020,5 +1022,56 @@ fn go_imports_split_into_local_edges_and_external_modules() {
             ("hello.go", "net/http"),
             ("users/routers.go", "github.com/gin-gonic/gin"),
         ]
+    );
+}
+
+#[test]
+fn go_mod_module_path_splits_internal_from_external() {
+    assert_eq!(
+        go_module_path("// c\nmodule realworld // x\n\ngo 1.21\n").as_deref(),
+        Some("realworld")
+    );
+    assert_eq!(
+        go_module_path("module \"example.com/app\"\n").as_deref(),
+        Some("example.com/app")
+    );
+    assert_eq!(go_module_path("modulex a\n"), None);
+
+    // 점 없는 module 이름(realworld)도 내부다. module 이름과 같은 구간의 외부 경로는 외부다.
+    let sources = [
+        (
+            "hello.go",
+            "package main\nimport (\n\t\"realworld\"\n\t_ \"realworld/users\"\n\tg \"github.com/gin-gonic/gin\"\n\t. \"github.com/other/realworld/users\"\n\t\"realworld/gone\"\n)\n",
+        ),
+        ("root.go", "package realworld\n"),
+        ("users/models.go", "package users\n"),
+    ];
+    let files: Vec<_> = sources
+        .iter()
+        .map(|(path, src)| extract_file(path, src).expect("go"))
+        .collect();
+    let paths: Vec<_> = sources.iter().map(|(path, _)| *path).collect();
+    let graph = build_graph_with_go_module(&files, &paths, Some("realworld"));
+    let edges: Vec<_> = graph
+        .edges
+        .iter()
+        .map(|e| (e.from.as_str(), e.to.as_str()))
+        .collect();
+    assert_eq!(
+        edges,
+        [("hello.go", "root.go"), ("hello.go", "users/models.go")]
+    );
+    let external: Vec<_> = graph.external.iter().map(|e| e.module.as_str()).collect();
+    assert_eq!(
+        external,
+        [
+            "github.com/gin-gonic/gin",
+            "github.com/other/realworld/users"
+        ]
+    );
+    assert_eq!(graph.unsupported.len(), 1);
+    assert_eq!(
+        graph.unsupported[0].reason,
+        UnsupportedReason::ModuleFileMissing
     );
 }

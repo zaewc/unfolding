@@ -60,7 +60,9 @@ impl CommitArchiveSource for FixtureSource {
 
 /// `description`의 AWS 키 모양 값은 마스킹되고, lockfile의 integrity·version은 남아야 한다.
 const PACKAGE_JSON: &str = r#"{"name":"fixture","description":"@KEY@",
-"scripts":{"postinstall":"touch /tmp/must-not-run"},"dependencies":{"left-pad":"^1.3.0"}}"#;
+"scripts":{"postinstall":"touch /tmp/must-not-run"},"dependencies":{"left-pad":"^1.3.0","express":"^5.0.0","next":"^15.0.0"}}"#;
+/// express는 선언·import·등록이 모두 있고, next는 선언만 있다.
+const SERVER_JS: &str = "const express = require(\"express\");\nconst app = express();\napp.get(\"/health\", (req, res) => res.send(\"ok\"));\n";
 const PACKAGE_LOCK: &str = r#"{"name":"fixture","lockfileVersion":3,"packages":{
 "":{"name":"fixture","dependencies":{"left-pad":"^1.3.0"}},
 "node_modules/left-pad":{"version":"1.3.0","resolved":"https://registry.npmjs.org/left-pad/-/left-pad-1.3.0.tgz",
@@ -74,6 +76,7 @@ fn archive() -> Vec<u8> {
         ("repo-sha/README.md", &b"# fixture"[..]),
         ("repo-sha/src/main.rs", &b"fn main() {}"[..]),
         ("repo-sha/package.json", package_json.as_bytes()),
+        ("repo-sha/src/server.js", SERVER_JS.as_bytes()),
         ("repo-sha/package-lock.json", PACKAGE_LOCK.as_bytes()),
         ("repo-sha/poetry.lock", &b"[[package]]\nname = \"x\"\n"[..]),
     ] {
@@ -175,7 +178,12 @@ async fn one_run_on_a_fixture_sha_publishes_a_snapshot(pool: PgPool) {
     );
     let result = &manifest.result;
     assert_eq!(result["manifests"][0]["path"], "package.json");
-    let dep = &result["dependencies"][0];
+    let dep = result["dependencies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["name"] == "left-pad")
+        .unwrap();
     assert_eq!(
         (dep["name"].as_str(), dep["declared"].as_str()),
         (Some("left-pad"), Some("^1.3.0"))
@@ -189,6 +197,26 @@ async fn one_run_on_a_fixture_sha_publishes_a_snapshot(pool: PgPool) {
         !result.to_string().contains("AKIA"),
         "secret must not be stored"
     );
+    // route 단계: 같은 SHA의 소스에서 Route를 찾고 manifest 선언만 있는 프레임워크도 남긴다.
+    let routes = &published.results[1];
+    assert_eq!(routes.stage, "routes");
+    assert_eq!(routes.schema_version, "route-rules-v3");
+    let found = &routes.result["routes"];
+    assert_eq!(
+        (found[0]["file"].as_str(), found[0]["path"].as_str()),
+        (Some("src/server.js"), Some("/health"))
+    );
+    let status = |framework: &str| {
+        routes.result["frameworks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["framework"] == framework)
+            .map(|f| f["status"].as_str().unwrap().to_owned())
+    };
+    assert_eq!(status("express").as_deref(), Some("registered"));
+    assert_eq!(status("nextjs").as_deref(), Some("manifest_only"));
+    assert_eq!(status("fastapi"), None);
     assert_eq!(entries(&base), 0, "workspace must be removed");
 
     // 같은 프로젝트·SHA는 다시 넣지 않는다.

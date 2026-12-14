@@ -42,7 +42,7 @@ pub struct Candidate {
 
 /// 사용자 판정. `Rename`은 따로 쌓이고 나머지는 서로를 대체한다(최신 우선).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Decision {
     Rename {
         name: String,
@@ -61,7 +61,7 @@ pub enum Decision {
 
 /// JSON 필드 이름은 웹 모델(`targetId`·`seenName`·`intoId`)과 같다.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Override {
     #[serde(rename = "targetId")]
     pub target: String,

@@ -1,11 +1,12 @@
 //! Analysis Review 읽기(#301): 현재 게시 snapshot의 후보와 프로젝트의 override.
-//! 호출자가 고정한 generation으로 `guard_project`를 거친다(차단되면 `None`). override 쓰기는
-//! 후속 PR이다. 이름·메모 원문은 어디에도 기록하지 않는다.
+//! 호출자가 고정한 generation으로 `guard_project`를 거친다(차단되면 `None`/`Fenced`).
+//! 쓰기(`append`)는 같은 트랜잭션에서 프로젝트별 잠금을 잡고 현재 후보로 검증한 뒤 추가한다.
+//! 이름·메모 원문은 어디에도 기록하지 않는다.
 
 use sqlx::types::{Json, Uuid};
 use sqlx::{PgPool, Postgres, Transaction};
 use unfolding_domain::analysis::review::{
-    Candidate, CandidateKind, Decision, EvidenceLevel, Override,
+    Candidate, CandidateKind, Decision, EvidenceLevel, Override, OverrideError, validate,
 };
 
 use crate::learning_paths::guarded;
@@ -119,5 +120,61 @@ pub async fn read(
         snapshot,
         candidates,
         overrides,
+    }))
+}
+
+/// `append`의 결과. `Fenced`는 가드에 막혀 아무것도 쓰지 않았다는 뜻이다.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Written {
+    Fenced,
+    Rejected(OverrideError),
+    Saved(ReviewData),
+}
+
+/// 판정 하나를 추가한다. 가드 뒤 프로젝트별 advisory 잠금으로 쓰기를 직렬화하므로, 동시에
+/// 들어온 병합이 서로를 보지 못해 순환을 만들 수 없다. 대상·병합 대상은 현재 게시 snapshot의
+/// 후보여야 한다. 거부되면 아무것도 쓰지 않는다. 저장 뒤의 읽기 결과를 돌려준다.
+pub async fn append(
+    pool: &PgPool,
+    owner_id: Uuid,
+    project_id: Uuid,
+    generation: i64,
+    value: &Override,
+) -> Result<Written, sqlx::Error> {
+    let Some(mut tx) = guarded(pool, owner_id, project_id, generation).await? else {
+        return Ok(Written::Fenced);
+    };
+    // `FOR SHARE` of the guard does not exclude other writers; this lock does. It is
+    // taken after the guard everywhere, so no lock cycle with the Project row.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 301))")
+        .bind(project_id.to_string())
+        .execute(&mut *tx)
+        .await?;
+    let head = candidates(&mut tx, project_id).await?;
+    let mut existing = overrides(&mut tx, project_id).await?;
+    let (snapshot, candidates) = match head {
+        Some((id, sha, list)) => (Some((id, sha)), list),
+        None => (None, Vec::new()),
+    };
+    if let Err(error) = validate(&candidates, &existing, value) {
+        return Ok(Written::Rejected(error));
+    }
+    sqlx::query(
+        "INSERT INTO review_overrides (project_id, author_id, target, seen_name, decision)
+         VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(project_id)
+    .bind(owner_id)
+    .bind(&value.target)
+    .bind(&value.seen_name)
+    .bind(Json(&value.decision))
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    existing.push(value.clone());
+    Ok(Written::Saved(ReviewData {
+        snapshot,
+        candidates,
+        overrides: existing,
     }))
 }

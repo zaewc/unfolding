@@ -187,3 +187,106 @@ async fn other_users_and_stale_generations_cannot_read(pool: PgPool) {
             .is_empty()
     );
 }
+
+mod write {
+    use super::*;
+    use unfolding_adapters::analysis_review::{Written, append};
+    use unfolding_domain::analysis::review::OverrideError;
+
+    async fn setup(pool: &PgPool) -> (Uuid, Uuid) {
+        let owner = user(pool).await;
+        let id = project(pool, owner, 60).await;
+        let list = vec![
+            candidate("f-a", CandidateKind::Feature, "A"),
+            candidate("f-b", CandidateKind::Feature, "B"),
+            candidate("t-x", CandidateKind::Technology, "X"),
+        ];
+        publish_with(pool, owner, id, 'a', list).await;
+        (owner, id)
+    }
+
+    async fn append_one(pool: &PgPool, owner: Uuid, id: Uuid, value: &Override) -> Written {
+        append(pool, owner, id, 1, value).await.unwrap()
+    }
+
+    #[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+    async fn concurrent_opposite_merges_cannot_form_a_cycle(pool: PgPool) {
+        let (owner, id) = setup(&pool).await;
+        let (ab, ba) = (decide("f-a", merge("f-b")), decide("f-b", merge("f-a")));
+        let (one, two) = tokio::join!(
+            append_one(&pool, owner, id, &ab),
+            append_one(&pool, owner, id, &ba)
+        );
+        let results = [one, two];
+        let saved = results
+            .iter()
+            .filter(|r| matches!(r, Written::Saved(_)))
+            .count();
+        assert_eq!(saved, 1, "{results:?}");
+        assert!(results.contains(&Written::Rejected(OverrideError::MergeCycle)));
+        assert_eq!(list(&pool, owner, id).await.unwrap().unwrap().len(), 1);
+    }
+
+    #[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+    async fn rejects_invalid_overrides_and_writes_nothing(pool: PgPool) {
+        let (owner, id) = setup(&pool).await;
+        let cases = [
+            (decide("f-a", renamed_to("  ")), OverrideError::EmptyText),
+            (decide("f-a", merge("f-a")), OverrideError::MergeSelf),
+            (decide("f-a", merge("t-x")), OverrideError::MergeKind),
+            (decide("f-a", merge("f-gone")), OverrideError::UnknownTarget),
+            (
+                decide("f-gone", Decision::Hide),
+                OverrideError::UnknownTarget,
+            ),
+        ];
+        for (value, error) in cases {
+            let written = append_one(&pool, owner, id, &value).await;
+            assert_eq!(written, Written::Rejected(error));
+        }
+        // Merging into a hidden candidate is refused.
+        let hide = decide("f-b", Decision::Hide);
+        assert!(matches!(
+            append_one(&pool, owner, id, &hide).await,
+            Written::Saved(_)
+        ));
+        let into_hidden = decide("f-a", merge("f-b"));
+        let written = append_one(&pool, owner, id, &into_hidden).await;
+        assert_eq!(written, Written::Rejected(OverrideError::MergeIntoExcluded));
+        assert_eq!(list(&pool, owner, id).await.unwrap().unwrap(), [hide]);
+    }
+
+    #[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+    async fn orphans_stay_and_new_writes_still_work(pool: PgPool) {
+        let (owner, id) = setup(&pool).await;
+        let kept = decide("f-a", Decision::Accept);
+        assert!(matches!(
+            append_one(&pool, owner, id, &kept).await,
+            Written::Saved(_)
+        ));
+        // A reanalysis drops f-a: its record is orphaned, not deleted.
+        let list_b = vec![candidate("f-b", CandidateKind::Feature, "B")];
+        publish_with(&pool, owner, id, 'b', list_b).await;
+        let later = decide("f-b", Decision::Accept);
+        let Written::Saved(data) = append_one(&pool, owner, id, &later).await else {
+            panic!("not saved");
+        };
+        assert_eq!(data.overrides, [kept.clone(), later]);
+        assert_eq!(apply(&data.candidates, &data.overrides).orphaned, [kept]);
+        // A write to the lost target is refused.
+        let gone = decide("f-a", Decision::Hide);
+        let written = append_one(&pool, owner, id, &gone).await;
+        assert_eq!(written, Written::Rejected(OverrideError::UnknownTarget));
+    }
+
+    #[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+    async fn other_owner_or_stale_generation_is_fenced(pool: PgPool) {
+        let (owner, id) = setup(&pool).await;
+        let stranger = user(&pool).await;
+        let value = decide("f-a", Decision::Accept);
+        let other = append(&pool, stranger, id, 1, &value).await.unwrap();
+        let stale = append(&pool, owner, id, 99, &value).await.unwrap();
+        assert_eq!((other, stale), (Written::Fenced, Written::Fenced));
+        assert!(list(&pool, owner, id).await.unwrap().unwrap().is_empty());
+    }
+}

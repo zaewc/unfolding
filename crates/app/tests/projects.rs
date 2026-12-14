@@ -1120,3 +1120,75 @@ async fn analysis_review_reads_for_the_owner_only(pool: PgPool) {
     assert_eq!(get(&ok, Some(&b), &uri).await.0, StatusCode::NOT_FOUND);
     assert_eq!(get(&ok, None, &uri).await.0, StatusCode::UNAUTHORIZED);
 }
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn analysis_review_writes_overrides_for_the_owner_only(pool: PgPool) {
+    use unfolding_adapters::analysis_snapshots::{NewCandidate, NewSnapshot, publish};
+    use unfolding_domain::analysis::review::{CandidateKind, EvidenceLevel};
+    let ok = app(&pool, "one").await;
+    let [(a, a_id), (b, _)] = fixture(&pool, [&[1], &[1]]).await;
+    let (_, created) = create(&ok, &a, a_id, 1, "main").await;
+    let project = created["project_id"].as_str().unwrap().to_owned();
+    let uri = format!("/projects/{project}/analysis-review/overrides");
+    let id = Uuid::parse_str(&project).unwrap();
+    let owner: Uuid = sqlx::query_scalar("SELECT owner_id FROM projects WHERE id = $1")
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let hide = json!({"targetId": "f-login", "seenName": "Login", "decision": {"kind": "hide"}});
+
+    // No published snapshot: the target does not exist.
+    let (status, cache, _) = record_progress(&ok, &a, Some(ORIGIN), &uri, hide.clone()).await;
+    assert_eq!(
+        (status, cache.as_str()),
+        (StatusCode::BAD_REQUEST, "no-store")
+    );
+
+    let candidate = |id: &str| NewCandidate {
+        id: id.into(),
+        kind: CandidateKind::Feature,
+        name: id.into(),
+        evidence: EvidenceLevel::Direct,
+        references: 1,
+        detail: json!({}),
+    };
+    let snapshot = NewSnapshot {
+        project_id: id,
+        generation: 1,
+        target_sha: "a".repeat(40),
+        analyzer_version: "analysis-v1".into(),
+        config_hash: "0".repeat(64),
+        job: None,
+        results: vec![],
+        candidates: vec![candidate("f-login"), candidate("f-signin")],
+    };
+    publish(&pool, owner, &snapshot).await.unwrap();
+
+    let (status, cache, body) = record_progress(&ok, &a, Some(ORIGIN), &uri, hide.clone()).await;
+    assert_eq!((status, cache.as_str()), (StatusCode::OK, "no-store"));
+    assert_eq!(body["overrides"], json!([hide]));
+    assert_eq!(body["candidates"].as_array().unwrap().len(), 2);
+
+    // Rejected: self merge, unknown field, empty text, hidden target of a merge.
+    let bad = [
+        json!({"targetId": "f-login", "seenName": "x", "decision": {"kind": "merge", "intoId": "f-login"}}),
+        json!({"targetId": "f-login", "seenName": "x", "decision": {"kind": "hide"}, "extra": 1}),
+        json!({"targetId": "f-login", "seenName": "x", "decision": {"kind": "rename", "name": " "}}),
+        json!({"targetId": "f-signin", "seenName": "x", "decision": {"kind": "merge", "intoId": "f-login"}}),
+    ];
+    for value in bad {
+        let (status, _, _) = record_progress(&ok, &a, Some(ORIGIN), &uri, value).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    // Origin and session are required; another user sees a uniform not found.
+    let denied = record_progress(&ok, &a, None, &uri, hide.clone()).await;
+    assert_eq!(denied.0, StatusCode::FORBIDDEN);
+    let other = record_progress(&ok, &b, Some(ORIGIN), &uri, hide).await;
+    assert_eq!(other.0, StatusCode::NOT_FOUND);
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM review_overrides")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, 1);
+}

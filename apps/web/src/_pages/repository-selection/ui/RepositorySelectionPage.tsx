@@ -55,7 +55,10 @@ export async function RepositorySelectionPage({
         <h1>학습할 저장소 고르기</h1>
         {createError === null ? null : (
           <p role="alert" className="problem">
-            <strong>프로젝트를 만들지 못했습니다</strong> {CREATE_ERRORS[createError]}
+            <strong>프로젝트를 만들지 못했습니다</strong> {CREATE_ERRORS[createError]}{" "}
+            {createError === "forbidden" || createError === "not-found" ? (
+              <Link href="/connect/github">GitHub 연결 다시 확인하기</Link>
+            ) : null}
           </p>
         )}
         {page.stale ? (

@@ -22,10 +22,16 @@ export interface Repository {
   defaultBranch: string;
 }
 
-/** forbidden covers 403 and 404 alike: the API discloses nothing across users. */
+/**
+ * forbidden is 403: access is stale or revoked and re-authorizing can fix it. not-found
+ * is 404: the API answers the same for another user's, missing or deleting resources.
+ * rate-limited is a 503 with Retry-After: the provider asked us to wait.
+ */
 export type Failure =
   | { kind: "signed-out" }
   | { kind: "forbidden" }
+  | { kind: "not-found" }
+  | { kind: "rate-limited" }
   | { kind: "invalid" }
   | { kind: "deleting" }
   | { kind: "unavailable" };
@@ -34,7 +40,14 @@ export type RepositoryPage =
   | { kind: "ok"; repositories: Repository[]; next: string | null; complete: boolean; stale: boolean }
   | Failure;
 
-export type ProjectCreation = { kind: "created"; projectId: string } | Failure;
+/**
+ * created is 201. existing is 200: the same project again. reactivated is 200 with a
+ * generation above 1: a suspended project came back and needs re-analysis (an active
+ * project reactivated earlier also reads this way, so the wording stays hedged).
+ */
+export type ProjectCreation =
+  | { kind: "created" | "existing" | "reactivated"; projectId: string }
+  | Failure;
 
 async function errorCode(response: Response): Promise<string | null> {
   try {
@@ -58,12 +71,14 @@ async function failure(response: Response): Promise<Failure> {
     case 401:
       return { kind: "signed-out" };
     case 403:
-    case 404:
       return { kind: "forbidden" };
+    case 404:
+      return { kind: "not-found" };
     case 503:
-      return (await errorCode(response)) === "deletion_pending"
-        ? { kind: "deleting" }
-        : { kind: "unavailable" };
+      if ((await errorCode(response)) === "deletion_pending") {
+        return { kind: "deleting" };
+      }
+      return response.headers.has("retry-after") ? { kind: "rate-limited" } : { kind: "unavailable" };
     default:
       return { kind: "unavailable" };
   }
@@ -153,9 +168,14 @@ export async function createProject(
       return await failure(response);
     }
     const body = (await response.json()) as Record<string, unknown> | null;
-    return isUuid(body?.project_id)
-      ? { kind: "created", projectId: body.project_id }
-      : { kind: "unavailable" };
+    if (!isUuid(body?.project_id)) {
+      return { kind: "unavailable" };
+    }
+    if (response.status === 201) {
+      return { kind: "created", projectId: body.project_id };
+    }
+    const reactivated = typeof body.generation === "number" && body.generation > 1;
+    return { kind: reactivated ? "reactivated" : "existing", projectId: body.project_id };
   } catch {
     return { kind: "unavailable" };
   }

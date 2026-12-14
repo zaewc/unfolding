@@ -35,11 +35,16 @@ test("rejects malformed selections before calling the API", () => {
   }
 });
 
-test("hands a created project to the analysis entry and failures back to selection", () => {
+test("hands a project to the confirmation step and failures back to selection", () => {
   const projectId = "11111111-2222-4333-8444-555555555555";
-  assert.equal(afterCreation(integration, { kind: "created", projectId }), `/projects/${projectId}/analysis`);
+  for (const kind of ["created", "existing", "reactivated"] as const) {
+    assert.equal(
+      afterCreation(integration, { kind, projectId }),
+      `/connect/github/${integration}/created?project=${projectId}&result=${kind}`,
+    );
+  }
   assert.equal(afterCreation(integration, { kind: "signed-out" }), "/connect/github");
-  for (const kind of ["invalid", "forbidden", "deleting", "unavailable"] as const) {
+  for (const kind of ["invalid", "forbidden", "not-found", "deleting", "rate-limited", "unavailable"] as const) {
     assert.equal(afterCreation(integration, { kind }), selectionPath(integration, kind));
   }
   assert.equal(selectionPath(integration), `/connect/github/${integration}`);

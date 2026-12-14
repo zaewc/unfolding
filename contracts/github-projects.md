@@ -271,7 +271,7 @@ GitHub 로그인과 App 자격 증명(`UNFOLDING_GITHUB_APP_ID`·`UNFOLDING_GITH
 토큰 provider의 그 밖의 오류·401·5xx·잘못된 응답은 provider_unavailable/503, GitHub rate limit(토큰 발급 또는 목록 요청의 429, `retry-after`/`x-ratelimit-remaining: 0`이 있는 403)은
 `Retry-After: 60`이 붙은 provider_unavailable/503이다. budget_exceeded로 매핑하지 않는다. DB 실패는 internal_error/500이다.
 **[확인]** 2026-12-04 `apps/web/src/shared/api/projects.ts`(#314)의 `listRepositories`가 쓰는 경로·`cursor` query·필드명(`repositories[].id/name/private/default_branch`, `next_cursor`, `complete`, `stale`)과 일치한다.
-웹은 403·404를 같은 '권한 없음'으로 보이므로 404/403 구분은 서버 계약에만 남는다.
+**[확인]** 2026-12-15 #289: 웹은 403(재인증 안내), 404(찾을 수 없음), `Retry-After`가 붙은 503(잠시 뒤 재시도)을 서로 다른 상태로 보인다(`apps/web/src/shared/api/projects.ts`, 단위 테스트로만 확인했고 브라우저 관찰은 없다).
 
 ## #286 Project 생성
 

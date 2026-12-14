@@ -15,6 +15,8 @@ test("reads only well-formed ids, cursors and error codes", () => {
     assert.equal(readCreateError(code), code);
   }
   assert.equal(readCreateError("conflict"), null);
+  assert.equal(readCreateError("toString"), null);
+  assert.equal(readCreateError(["forbidden"]), null);
 });
 
 test("list failures point to a recovery that can work", () => {
@@ -22,5 +24,7 @@ test("list failures point to a recovery that can work", () => {
   assert.equal(listProblem({ kind: "invalid" }).next, "retry");
   assert.equal(listProblem({ kind: "forbidden" }).next, "reconnect");
   assert.equal(listProblem({ kind: "deleting" }).next, "reconnect");
+  assert.equal(listProblem({ kind: "not-found" }).next, "reconnect");
+  assert.equal(listProblem({ kind: "rate-limited" }).next, "retry");
   assert.equal(listProblem({ kind: "signed-out" }).next, "sign-in");
 });

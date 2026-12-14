@@ -85,6 +85,8 @@ fn links_of(
                 l.manifest_path == dep.manifest_path
                     && l.package == dep.name
                     && l.scope == dep.scope
+                    && l.declared == dep.declared
+                    && l.resolved == dep.resolved
             });
             if !duplicate {
                 links.push(ManifestLink {
@@ -102,11 +104,20 @@ fn links_of(
         }
     }
     links.sort_by(|a, b| {
-        (&a.manifest_path, &a.package, a.scope as u8).cmp(&(
-            &b.manifest_path,
-            &b.package,
-            b.scope as u8,
-        ))
+        (
+            &a.manifest_path,
+            &a.package,
+            a.scope as u8,
+            &a.declared,
+            &a.resolved,
+        )
+            .cmp(&(
+                &b.manifest_path,
+                &b.package,
+                b.scope as u8,
+                &b.declared,
+                &b.resolved,
+            ))
     });
     links
 }
@@ -706,5 +717,48 @@ mod tests {
                 &g
             )
         );
+    }
+
+    #[test]
+    fn the_same_package_and_scope_with_different_versions_keeps_every_version() {
+        // Cargo는 같은 manifest·패키지·scope에 버전이 다른 의존성을 낼 수 있다.
+        let claims = [claim(
+            "Serde",
+            EvidenceLevel::Direct,
+            vec![reference("src/lib.rs", (1, 1))],
+        )];
+        let deps = [
+            dep(
+                Ecosystem::Cargo,
+                "Cargo.toml",
+                "serde",
+                "1",
+                Some("1.0.200"),
+                Scope::Runtime,
+            ),
+            dep(
+                Ecosystem::Cargo,
+                "Cargo.toml",
+                "serde",
+                "2",
+                Some("2.0.0"),
+                Scope::Runtime,
+            ),
+        ];
+        let g = graph(vec![external("src/lib.rs", 1, "serde")]);
+        let manifests = [manifest("Cargo.toml", Ecosystem::Cargo)];
+        let out = link(&claims, &manifests, &deps, &g);
+        let versions: Vec<_> = out[0]
+            .manifest_links
+            .iter()
+            .map(|l| (l.declared.as_deref(), l.resolved.as_deref()))
+            .collect();
+        assert_eq!(
+            versions,
+            [(Some("1"), Some("1.0.200")), (Some("2"), Some("2.0.0"))]
+        );
+        // 입력 순서가 바뀌어도 같은 결과다.
+        let reversed = [deps[1].clone(), deps[0].clone()];
+        assert_eq!(out, link(&claims, &manifests, &reversed, &g));
     }
 }

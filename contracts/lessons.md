@@ -22,7 +22,7 @@
 
 1. 세션 확인. 없음·무효는 unauthorized/401.
 2. 한 트랜잭션에서 소유자·owner 멤버십으로 Project를 읽고 `generation`을 고정해 `guard_project`를 통과한다.
-3. guard를 통과한 active Project는 `verify_repository`로 현재 접근(5분 이내 사용자 스냅샷, 현재 설치 저장소 목록)을 다시 확인한다.
+3. guard를 통과한 active Project는 `owned_derived_project`(`verify_repository_within`과 `DERIVED_ACCESS_FRESH_SECS`)로 현재 접근(5분 이내 사용자 스냅샷, 현재 설치 저장소 목록)을 다시 확인한다. `verify_repository`는 15분이라 쓰지 않는다.
 4. 레슨이 그 Project에 속하고 게시 상태인지 확인한다. 다른 Project의 `lesson_id`는 없는 레슨과 같다.
 
 **[확인]** 2026-12-10 1~3의 동작과 오류는 [GitHub 연결 계약](github-projects.md) #287 절에 있다. 그 절의 [미결정] 후속이 끝나기 전에는 실제 사용자 데이터로 켜지 않는다.

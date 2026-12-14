@@ -25,7 +25,7 @@
 
 1. 세션 확인(없으면 401).
 2. 한 트랜잭션에서 소유자·owner 멤버십으로 Project를 읽고 `generation`을 고정해 `guard_project`를 통과한다.
-3. `verify_repository`로 현재 접근을 다시 확인한다(5분 스냅샷 규칙 포함, 저장된 판정이 provider 호출보다 먼저).
+3. `owned_derived_project`(내부적으로 `verify_repository_within`과 `DERIVED_ACCESS_FRESH_SECS`, 5분)로 현재 접근을 다시 확인한다(`verify_repository`는 15분이라 쓰지 않는다, 저장된 판정이 provider 호출보다 먼저).
 4. 그 Project의 snapshot과 기능만 조회한다. 다른 Project의 `feature_id`·`snapshot`은 존재 여부를 드러내지 않고 404다.
 5. 발췌 복호화(#18 A안)는 1–4를 통과한 뒤에만 한다.
 

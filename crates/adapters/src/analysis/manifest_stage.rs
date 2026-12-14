@@ -23,7 +23,7 @@ use crate::analysis_snapshots::StageResult;
 pub const STAGE: &str = "manifest";
 /// 단계 결과를 담는 snapshot 행의 한도(1 MiB)보다 작게 둔다.
 pub const MAX_RESULT_BYTES: usize = 1_000_000;
-const MAX_FILE_BYTES: u64 = 1_048_576;
+pub(super) const MAX_FILE_BYTES: u64 = 1_048_576;
 /// 이보다 깊은 디렉터리는 내려가지 않는다.
 const MAX_DEPTH: usize = 32;
 const SKIP_DIRS: [&str; 3] = [".git", "node_modules", "target"];
@@ -53,7 +53,7 @@ fn is_candidate(name: &str) -> bool {
     ) || (name.starts_with("requirements") && name.ends_with(".txt"))
 }
 
-fn config() -> Config {
+pub(super) fn config() -> Config {
     Config {
         max_file_bytes: MAX_FILE_BYTES,
         user_exclude: vec![],
@@ -71,7 +71,14 @@ fn config() -> Config {
     }
 }
 
-fn collect(root: &Path, dir: &Path, depth: usize, out: &mut Vec<String>) -> io::Result<()> {
+/// `keep(파일 이름)`이 참인 일반 파일의 저장소 상대 경로를 모은다. route 단계도 쓴다.
+pub(super) fn collect(
+    root: &Path,
+    dir: &Path,
+    depth: usize,
+    keep: &dyn Fn(&str) -> bool,
+    out: &mut Vec<String>,
+) -> io::Result<()> {
     if depth > MAX_DEPTH {
         return Ok(());
     }
@@ -82,9 +89,9 @@ fn collect(root: &Path, dir: &Path, depth: usize, out: &mut Vec<String>) -> io::
         let Some(name) = name.to_str() else { continue };
         if kind.is_dir() {
             if !SKIP_DIRS.contains(&name) {
-                collect(root, &entry.path(), depth + 1, out)?;
+                collect(root, &entry.path(), depth + 1, keep, out)?;
             }
-        } else if kind.is_file() && is_candidate(name) {
+        } else if kind.is_file() && keep(name) {
             let path = entry.path();
             let rel = path.strip_prefix(root).ok().and_then(Path::to_str);
             if let Some(rel) = rel {
@@ -109,7 +116,7 @@ fn note(path: String, reason: UnsupportedReason, detail: String) -> Unsupported 
 /// 디렉터리는 분석 대상이 아니라 남기지 않는다.
 pub fn manifest_stage(root: &Path) -> Result<StageResult, StageError> {
     let mut paths = Vec::new();
-    collect(root, root, 0, &mut paths).map_err(|_| StageError::Io)?;
+    collect(root, root, 0, &is_candidate, &mut paths).map_err(|_| StageError::Io)?;
     paths.sort();
     let cfg = config();
     let mut contents: Vec<(String, String)> = Vec::new();

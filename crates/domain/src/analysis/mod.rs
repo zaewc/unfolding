@@ -1,3 +1,4 @@
+pub mod candidate_build;
 pub mod extraction;
 pub mod incremental;
 pub mod interpretation;

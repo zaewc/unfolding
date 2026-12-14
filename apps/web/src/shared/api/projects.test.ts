@@ -62,10 +62,17 @@ describe("listRepositories", () => {
     const cases: [Response, string][] = [
       [apiError("unauthorized", 401), "signed-out"],
       [apiError("forbidden", 403), "forbidden"],
-      [apiError("not_found", 404), "forbidden"],
+      [apiError("not_found", 404), "not-found"],
       [apiError("invalid_request", 400), "invalid"],
       [apiError("deletion_pending", 503), "deleting"],
       [apiError("provider_unavailable", 503), "unavailable"],
+      [
+        new Response(JSON.stringify({ error: { code: "provider_unavailable" } }), {
+          status: 503,
+          headers: { "retry-after": "60" },
+        }),
+        "rate-limited",
+      ],
       [new Response("oops", { status: 500 }), "unavailable"],
     ];
     for (const [response, kind] of cases) {
@@ -77,14 +84,19 @@ describe("listRepositories", () => {
 });
 
 describe("createProject", () => {
-  it("posts the selection with cookie and origin, and accepts 201 or 200", async () => {
+  it("posts the selection with cookie and origin, and tells 201, 200 and reactivation apart", async () => {
     process.env.UNFOLDING_API_ORIGIN = "http://api.test:9";
-    for (const status of [201, 200]) {
+    const cases: [number, number, string][] = [
+      [201, 1, "created"],
+      [200, 1, "existing"],
+      [200, 2, "reactivated"],
+    ];
+    for (const [status, generation, kind] of cases) {
       mock.restoreAll();
-      const calls = stub(() => json({ project_id: projectId, branch: "main" }, status));
+      const calls = stub(() => json({ project_id: projectId, branch: "main", generation }, status));
       assert.deepEqual(
         await createProject("tok", { integrationId: integration, repositoryId: 7, branch: "main" }),
-        { kind: "created", projectId },
+        { kind, projectId },
       );
       assert.equal(calls[0]?.url, "http://api.test:9/projects");
       assert.equal(calls[0]?.init?.method, "POST");
@@ -102,6 +114,9 @@ describe("createProject", () => {
     mock.restoreAll();
     stub(() => apiError("forbidden", 403));
     assert.deepEqual(await createProject("tok", input), { kind: "forbidden" });
+    mock.restoreAll();
+    stub(() => apiError("not_found", 404));
+    assert.deepEqual(await createProject("tok", input), { kind: "not-found" });
     mock.restoreAll();
     stub(() => Promise.reject(new Error("down")));
     assert.deepEqual(await createProject("tok", input), { kind: "unavailable" });

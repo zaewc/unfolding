@@ -38,19 +38,33 @@ export function parseSelection(input: {
   return BRANCH.test(branch) ? { integrationId: input.integration, repositoryId, branch } : null;
 }
 
-export type SelectionError = "invalid" | "forbidden" | "deleting" | "unavailable";
+export type SelectionError =
+  | "invalid"
+  | "forbidden"
+  | "not-found"
+  | "deleting"
+  | "rate-limited"
+  | "unavailable";
 
 export function selectionPath(integrationId: string, error: SelectionError | null = null): string {
   const base = `/connect/github/${integrationId}`;
   return error === null ? base : `${base}?error=${error}`;
 }
 
+/** The confirmation step: it reads the project back from the API before saying anything. */
+export function createdPath(integrationId: string, projectId: string, result: string): string {
+  const query = new URLSearchParams({ project: projectId, result });
+  return `/connect/github/${integrationId}/created?${query.toString()}`;
+}
+
 /** Where the browser goes after a creation attempt. */
 export function afterCreation(integrationId: string, outcome: ProjectCreation): string {
   switch (outcome.kind) {
     case "created":
-      // The #45 entry: the project starts unanalysed; nothing here claims it is ready.
-      return `/projects/${outcome.projectId}/analysis`;
+    case "existing":
+    case "reactivated":
+      // Nothing here claims the project is analysed; #45 owns the analysis entry.
+      return createdPath(integrationId, outcome.projectId, outcome.kind);
     case "signed-out":
       return "/connect/github";
     default:

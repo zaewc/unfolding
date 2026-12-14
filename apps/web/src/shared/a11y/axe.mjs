@@ -24,12 +24,28 @@ const SCENES = [
   { name: "dashboard-logout-failed", path: "/?notice=logout-failed", cookie: "good-token" },
   { name: "dashboard-logout-refused", path: "/?notice=logout-refused", cookie: "good-token" },
   { name: "api-unavailable", path: "/", cookie: "boom-token" },
+  { name: "connect-signed-out", path: "/connect/github" },
+  { name: "connect-api-unavailable", path: "/connect/github", cookie: "boom-token" },
+  { name: "connect-not-installed", path: "/connect/github", cookie: "good-token" },
+  { name: "connect-pending", path: "/connect/github?result=pending", cookie: "good-token" },
+  { name: "connect-cancelled", path: "/connect/github?result=cancelled", cookie: "good-token" },
+  { name: "connect-invalid", path: "/connect/github?result=invalid", cookie: "good-token" },
+  { name: "connect-app-unavailable", path: "/connect/github?result=app-unavailable", cookie: "good-token" },
+  { name: "connect-refused", path: "/connect/github?result=refused", cookie: "good-token" },
+  { name: "connect-connected", path: "/connect/github?result=connected", cookie: "good-token" },
+  {
+    name: "connect-connected-integration",
+    path: "/connect/github?result=connected&integration=0b6e3a52-7c1d-4a39-9b1f-1d2c3e4f5a6b",
+    cookie: "good-token",
+  },
 ];
 const MODES = ["light", "dark"];
 const VIEWPORTS = [
   { width: 1280, height: 800 },
   { width: 390, height: 800 },
 ];
+
+const INSTALL_URL = "https://github.com/apps/unfolding-fixture/installations/new?state=fixture-state";
 
 const write = (text) => process.stdout.write(`${text}\n`);
 
@@ -42,6 +58,7 @@ function cookieOf(request) {
 function startFakeApi() {
   const sessions = {
     "good-token": { user_id: "u-1", login: "zaewc" },
+    "noinstall-token": { user_id: "u-3", login: "zaewc" },
     "long-token": {
       user_id: "u-2",
       login: "a-very-long-github-user-name-that-must-wrap-or-truncate-without-breaking-the-layout",
@@ -50,7 +67,16 @@ function startFakeApi() {
   const server = createServer((request, response) => {
     const token = cookieOf(request);
     const session = token === undefined ? undefined : sessions[token];
-    if (request.url === "/auth/session" && token === "boom-token") {
+    if (request.url === "/integrations/github/install" && request.method === "POST") {
+      // Mirrors the API: a session gets a 303 to GitHub's install page.
+      if (session === undefined) {
+        response.writeHead(401).end();
+      } else if (token === "noinstall-token") {
+        response.writeHead(503).end();
+      } else {
+        response.writeHead(303, { location: INSTALL_URL }).end();
+      }
+    } else if (request.url === "/auth/session" && token === "boom-token") {
       response.writeHead(500).end();
     } else if (request.url === "/auth/session" && session !== undefined) {
       response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(session));
@@ -110,6 +136,55 @@ async function tabThrough(page) {
   return { stops, withoutOutline };
 }
 
+/** Install start and callback hygiene, with GitHub itself stubbed out. Returns the failure count. */
+async function connectionFlow(browser) {
+  let failed = 0;
+  const check = (ok, message) => {
+    if (!ok) {
+      failed += 1;
+      write(`FAIL connection flow: ${message}`);
+    }
+  };
+  const context = await browser.newContext({ viewport: { width: 390, height: 800 } });
+  await context.route("https://github.com/**", (route) =>
+    route.fulfill({ status: 200, contentType: "text/html", body: "<title>github stub</title>" }),
+  );
+  await context.addCookies([{ name: "unfolding_session", value: "good-token", url: WEB }]);
+  const page = await context.newPage();
+
+  await page.goto(`${WEB}/connect/github`);
+  const install = page.getByRole("button", { name: "GitHub App 설치" });
+  for (let press = 0; press < 8; press += 1) {
+    await page.keyboard.press("Tab");
+    if (await install.evaluate((el) => el === document.activeElement)) {
+      break;
+    }
+  }
+  check(await install.evaluate((el) => el === document.activeElement), "keyboard never reaches the install button");
+  await page.keyboard.press("Enter");
+  await page.waitForURL(INSTALL_URL).catch(() => {});
+  check(page.url() === INSTALL_URL, `install did not reach the GitHub install URL (got ${page.url()})`);
+
+  await page.goto(`${WEB}/connect/github?result=pending&installation_id=424242&state=secret-state&setup_action=request`);
+  check(page.url() === `${WEB}/connect/github?result=pending`, `callback query stayed in the URL (${page.url()})`);
+  const text = await page.locator("body").innerText();
+  check(!/424242|secret-state/.test(text), "a raw callback value is shown");
+  const stored = await page.evaluate(() => JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage)]));
+  check(stored === "[[],[]]", "browser storage is not empty");
+  check(!(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)), "page scrolls horizontally at 390px");
+
+  await context.clearCookies();
+  await context.addCookies([{ name: "unfolding_session", value: "noinstall-token", url: WEB }]);
+  await page.goto(`${WEB}/connect/github`);
+  await page.getByRole("button", { name: "GitHub App 설치" }).click();
+  await page.waitForURL(`${WEB}/connect/github?result=app-unavailable`).catch(() => {});
+  check(page.url() === `${WEB}/connect/github?result=app-unavailable`, `unavailable install went to ${page.url()}`);
+  check((await page.locator("main [role=alert]").count()) === 1, "unavailable result is not announced as an alert");
+  check((await page.getByRole("button", { name: "다시 시도" }).count()) === 1, "no retry after unavailable");
+  await context.close();
+  return failed;
+}
+
 const api = await startFakeApi();
 const web = await startWeb();
 const browser = await chromium.launch(
@@ -156,6 +231,7 @@ try {
       await context.close();
     }
   }
+  failures += await connectionFlow(browser);
 } finally {
   await browser.close();
   web.kill();

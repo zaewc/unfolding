@@ -198,7 +198,18 @@ enum Resolved {
 /// 파일별 추출 결과로 그래프를 만든다. `inventory`는 #35를 통과한 전체 파일 경로다
 /// (CSS·JSON처럼 파싱하지 않은 파일도 import 대상이 될 수 있다).
 pub fn build_graph(files: &[FileExtraction], inventory: &[&str]) -> ModuleGraph {
-    let index = PathIndex::new(files, inventory);
+    build_graph_with_go_module(files, inventory, None)
+}
+
+/// `go_module`이 있으면(루트 `go.mod`의 module 경로, [`go_module_path`]) Go import를 그 경로로
+/// 내부·외부로 가른다. 없으면 [`resolve_go`]의 휴리스틱을 쓴다.
+pub fn build_graph_with_go_module(
+    files: &[FileExtraction],
+    inventory: &[&str],
+    go_module: Option<&str>,
+) -> ModuleGraph {
+    let mut index = PathIndex::new(files, inventory);
+    index.go_module = go_module.filter(|m| !m.is_empty()).map(str::to_owned);
     let rust = RustTree::new(files, &index);
     let mut out = ModuleGraph::default();
     let mut edges: BTreeMap<(String, u32, String, EdgeKind), Vec<String>> = BTreeMap::new();
@@ -310,29 +321,63 @@ fn resolve(
     }
 }
 
-/// Go 패키지는 디렉터리다. 첫 구간에 `.`이 있는 import 경로가 저장소 안의 디렉터리로 끝나면
-/// (가장 긴 것) 그 디렉터리의 테스트 아닌 `.go` 파일마다 간선을 만든다. 아니면 외부 import다.
-// shortcut: go.mod의 module 경로를 쓰지 않아 외부 경로가 저장소 디렉터리 이름과 같은 구간으로
-// 끝나면 내부로 잘못 본다. 점 없는 module 이름과 루트 패키지는 외부로 둔다. build_graph가 manifest를 받으면 바꾼다.
+/// `go.mod`의 `module` 줄에서 module 경로를 읽는다. 따옴표·주석을 걷어낸다.
+pub fn go_module_path(go_mod: &str) -> Option<String> {
+    go_mod.lines().find_map(|line| {
+        let rest = line.trim().strip_prefix("module")?;
+        if !rest.starts_with(char::is_whitespace) {
+            return None;
+        }
+        let path = rest.split("//").next()?.trim();
+        let path = path.trim_matches(|c| c == '"' || c == '`');
+        (!path.is_empty()).then(|| path.to_owned())
+    })
+}
+
+/// Go 패키지는 디렉터리다. module 경로를 알면 그 접두사를 가진 import만 내부(저장소 안 디렉터리의
+/// 테스트 아닌 `.go` 파일마다 간선)이고 나머지는 외부다. 내부인데 디렉터리가 없으면 건너뛴다.
+// shortcut: 루트 go.mod 하나만 본다. 하위 module(go.work, 중첩 go.mod)과 replace는 외부로 둔다.
+// module 경로를 모르면 첫 구간에 `.`이 있는 경로가 저장소 디렉터리로 끝나는지로 추정한다.
 fn resolve_go(path: &str, idx: &PathIndex) -> Vec<Resolved> {
     let external = || vec![Resolved::External(path.to_owned())];
-    if !path
-        .split('/')
-        .next()
-        .is_some_and(|first| first.contains('.'))
-    {
-        return external();
-    }
-    let Some(target) = idx
-        .dirs
-        .iter()
-        .filter(|d| {
-            path.strip_suffix(d.as_str())
-                .is_some_and(|rest| rest.ends_with('/'))
-        })
-        .max_by_key(|d| d.len())
-    else {
-        return external();
+    let target = match idx.go_module.as_deref() {
+        Some(module) => {
+            let rel = if path == module {
+                ""
+            } else if let Some(rel) = path
+                .strip_prefix(module)
+                .and_then(|rest| rest.strip_prefix('/'))
+            {
+                rel
+            } else {
+                return external();
+            };
+            if !rel.is_empty() && !idx.dirs.contains(rel) {
+                return vec![Resolved::Skip(UnsupportedReason::ModuleFileMissing)];
+            }
+            rel.to_owned()
+        }
+        None => {
+            if !path
+                .split('/')
+                .next()
+                .is_some_and(|first| first.contains('.'))
+            {
+                return external();
+            }
+            let Some(target) = idx
+                .dirs
+                .iter()
+                .filter(|d| {
+                    path.strip_suffix(d.as_str())
+                        .is_some_and(|rest| rest.ends_with('/'))
+                })
+                .max_by_key(|d| d.len())
+            else {
+                return external();
+            };
+            target.clone()
+        }
     };
     let mut files: Vec<_> = idx
         .files
@@ -341,7 +386,11 @@ fn resolve_go(path: &str, idx: &PathIndex) -> Vec<Resolved> {
         .collect();
     files.sort();
     if files.is_empty() {
-        return external();
+        return if idx.go_module.is_some() {
+            vec![Resolved::Skip(UnsupportedReason::ModuleFileMissing)]
+        } else {
+            external()
+        };
     }
     files
         .into_iter()
@@ -371,6 +420,7 @@ fn describe(spec: &ImportSpec) -> String {
 struct PathIndex<'a> {
     files: HashSet<&'a str>,
     dirs: HashSet<String>,
+    go_module: Option<String>,
 }
 
 impl<'a> PathIndex<'a> {
@@ -390,7 +440,11 @@ impl<'a> PathIndex<'a> {
                 d = parent;
             }
         }
-        Self { files, dirs }
+        Self {
+            files,
+            dirs,
+            go_module: None,
+        }
     }
 
     fn file(&self, p: &str) -> Option<String> {

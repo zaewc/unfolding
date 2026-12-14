@@ -86,8 +86,8 @@ DB 복구 시 삭제 tombstone과 취소 generation을 재적용하고 오래된
 `ai_spend_snapshot`(서비스별 호출·실패·미확정 호출·micro-credit 사용액·시간당 환산)을
 JSON 로그로 낸다. 값은 kind·서비스 이름·수치뿐이며 사용자·프로젝트·계정 ID와 오류 원문은 없다(값은 코드 검토로 확인).
 `crates/app/tests/log_fields.rs`는 tracing 필드 **이름**에 토큰·세션·본문류 단어가 없는지만 검사한다.
-**[추론]** 스냅샷 쿼리는 `jobs`·`ai_usage` 창 조건에 맞는 인덱스가 없어 표가 커지면 비용이 는다.
-**[미결정]** 지표 저장소·대시보드·알림 채널·경보 임계값과 스냅샷용 인덱스는 후속 이슈에서 정한다.
+**[확인]** 스냅샷 창 조건용 부분 인덱스(`jobs_finished_at_idx`, `jobs_live_idx`, `ai_usage_window_idx`)를 추가했다(#456). 합성 20만 행 EXPLAIN에서 `jobs`·`ai_usage` 모두 Seq Scan이 인덱스 스캔으로 바뀌었다. 출처: PR #456 본문의 로컬 Postgres 18 측정, 확인일 2026-12-13.
+**[미결정]** 지표 저장소·대시보드·알림 채널·경보 임계값은 후속 이슈에서 정한다.
 
 ## M1 진입 기준
 

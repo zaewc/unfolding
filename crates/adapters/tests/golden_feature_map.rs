@@ -25,7 +25,7 @@ use unfolding_adapters::ai::{JEB_URL, Jeb};
 use unfolding_adapters::analysis::syntax::extract_file;
 use unfolding_domain::ai::budget::Limits;
 use unfolding_domain::ai::*;
-use unfolding_domain::analysis::extraction::graph::build_graph;
+use unfolding_domain::analysis::extraction::graph::{build_graph_with_go_module, go_module_path};
 use unfolding_domain::analysis::extraction::inventory::{
     Config, Entry, EntryType, Outcome, inventory,
 };
@@ -250,7 +250,14 @@ async fn map_repository(
         })
         .collect();
     let paths: Vec<_> = included.iter().map(|(path, _)| path.as_str()).collect();
-    let graph = build_graph(&extractions, &paths);
+    // 루트 go.mod의 module 경로로 Go import의 내부·외부를 가른다(#444).
+    let go_module = included.iter().find_map(|(path, outcome)| match outcome {
+        Outcome::Include { masked_content, .. } if path == "go.mod" => {
+            go_module_path(masked_content)
+        }
+        _ => None,
+    });
+    let graph = build_graph_with_go_module(&extractions, &paths, go_module.as_deref());
     // 결과 형식에 blob SHA가 없어 측정에서는 쓰지 않는다.
     let files: Vec<_> = included
         .iter()
@@ -362,6 +369,17 @@ fn golden_result(commit: &str, mapping: &Mapping, analysis: &Analysis) -> serde_
         .filter_map(|tech| claim(&tech.name, tech.level, &tech.evidence))
         .collect();
     serde_json::json!({ "commit": commit, "features": features, "technologies": technologies })
+}
+
+/// 근거 부족으로 결과에서 빠진 기술의 이름과 근거. #444의 "Go 기술이 Insufficient로 걸러진다" 추정을 확인한다.
+fn filtered_technologies(analysis: &Analysis) -> Vec<serde_json::Value> {
+    (analysis.technologies.iter())
+        .filter(|tech| tech.level == EvidenceLevel::Insufficient)
+        .map(|tech| {
+            let evidence: Vec<_> = tech.evidence.iter().map(cite).collect();
+            serde_json::json!({ "name": tech.name, "evidence": evidence })
+        })
+        .collect()
 }
 
 fn git(source: &Path, args: &[&str]) -> String {
@@ -593,6 +611,10 @@ async fn write_golden_feature_results() {
             unsummarized,
             ledger.micro_credits.load(Ordering::Relaxed),
             ledger.unknown.load(Ordering::Relaxed),
+        );
+        println!(
+            "{name}: filtered_technologies={}",
+            serde_json::Value::Array(filtered_technologies(&analysis))
         );
         std::fs::write(
             results.join(format!("{name}.json")),

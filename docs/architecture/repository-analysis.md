@@ -1,7 +1,7 @@
 # 저장소 분석과 증분 갱신
 
 > **[제안]** 결정적 추출 → 근거 기반 AI 해석 → 검증 → 사용자 확인 → 학습 갱신 파이프라인.
-> 범위: 최초/증분 분석 계약·게시 snapshot 저장(최초 job은 manifest·routes 단계 결과 포함)·캐시·예외 처리. 지원 언어·성능·정확도는 실험 전이며, 파일 요약 캐시 적중률만 골든 이력으로 쟀다.
+> 범위: 최초/증분 분석 계약·게시 snapshot 저장(최초 job은 manifest·routes 단계 결과 포함)·캐시·예외 처리. 지원 언어·성능·정확도는 실험 전이며, 파일 요약 캐시 적중률만 골든 이력으로 쟀다. Go import 그래프는 한 저장소의 간선·외부 import 개수만 로컬에서 봤고 정확도는 재지 않았다.
 > 기준: PRD R03–R06·R10·R14, [도메인 모델](domain-model.md).
 
 ## 최초 분석 계약
@@ -89,6 +89,11 @@ inventory 설정은 제품 설정이 아직 없어 골든 측정 테스트의 �
 간선은 같은 쌍을 한 번만, 남은 자리의 절반까지만 보내며 정적 import 관계라 실행을 증명하지 않는다. 근거가 없는 흐름 단계는 빈 자리로 남기며, 단계 사이의 호출 관계는 확인하지 않는다.
 존재하지 않는 참조 제거는 합성 골든 사례를 손으로 쓴 응답으로 [CI 테스트](../../crates/domain/tests/analysis_mapper.rs)가 확인한다.
 #38 Route 결과·기술 연결·정체성 match·graph hash를 포함한 결과 캐시·분석 job 연결은 아직 없다. 골든셋 측정 코드는 [측정 테스트](../../crates/adapters/tests/golden_feature_map.rs)에 있으나 실제 모델 측정 결과는 아직 없다.
+
+**[확인]** 2026-12-13 #444 Go import의 모듈 그래프 반영 ([graph.rs](../../crates/domain/src/analysis/extraction/graph.rs), [테스트](../../crates/adapters/src/analysis/syntax/tests.rs)):
+`tree-sitter-go`(`crates/adapters/Cargo.toml`의 `=0.25.0`, #445)로 단일·묶음·별칭·`_`·`.` import를 뽑고, `build_graph_with_go_module`이 루트 `go.mod`의 module 경로(`go_module_path`)로 내부·외부를 가른다. module 경로 접두사를 가진 import만 내부(패키지 디렉터리의 테스트 아닌 `.go` 파일마다 간선)이고 디렉터리가 없으면 `module_file_missing`으로 건너뛰며, 나머지는 `graph.external`이다. module 경로를 모르면 기존 휴리스틱(첫 구간에 `.`)을 쓴다. 중첩 `go.mod`·`go.work`·`replace`는 아직 외부로 둔다(코드의 shortcut 주석 참고).
+2026-12-13 golang-gin-realworld 고정 commit(de2be2a)의 `.go` 21개를 읽기만 하는 임시 테스트(`extract_file`과 `build_graph_with_go_module` 호출, 커밋하지 않음, 출력은 기록하지 않음)로 확인했다: 간선 85, 외부 import 88(gin·gorm·golang-jwt 포함), 건너뜀 0. 커밋된 명령으로는 재현되지 않는다. 측정 출력은 이제 Insufficient로 걸러진 기술의 이름과 근거도 찍는다.
+**[추론]** 이전 측정(2026-12-09)의 빈 `technologies`가 외부 import 0 때문이라는 추정은 재측정으로 확인해야 한다. 재측정(외부 전송 승인 필요)과 골든 README 기록은 아직 하지 않았다.
 
 **[확인]** 2026-12-08 #44 [Architecture/Technology Analyst](../../crates/domain/src/analysis/interpretation/technology.rs):
 Feature Mapper와 같은 순서·한도로 코드를 보내고, 보낸 파일의 외부 import(#37)와 근거 부족이 아닌 검증된 기능(#43)을 붙여 한 번 호출한다.

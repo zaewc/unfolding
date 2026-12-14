@@ -26,7 +26,7 @@ use unfolding_domain::learning::mastery::{LessonProgress, Stage};
 
 use crate::auth::require_web_origin;
 use crate::error::{ApiError, ErrorKind, RequestId};
-use crate::projects::{ProjectState, no_store, owned_project};
+use crate::projects::{ProjectState, no_store, owned_derived_project};
 
 const MAX_KEY_LEN: usize = 128;
 
@@ -84,7 +84,7 @@ async fn respond<P: InstallationTokenProvider + Send + Sync + 'static>(
     if let Err(error) = require_web_origin(headers, &state.web_origin, id) {
         return error.into_response();
     }
-    let project = match owned_project(state, id, headers, project).await {
+    let project = match owned_derived_project(state, id, headers, project).await {
         Ok(project) => project,
         Err(error) => return *error,
     };

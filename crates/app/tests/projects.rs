@@ -758,6 +758,45 @@ async fn a_read_rechecks_current_access_and_holds_when_the_provider_cannot_answe
     );
 }
 
+/// #498: derived-data reads accept a user access snapshot of at most 5 minutes, the
+/// status read keeps 15 minutes.
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn derived_data_reads_need_a_fresher_user_access_snapshot_than_the_status_read(pool: PgPool) {
+    let ok = app(&pool, "one").await;
+    let [(a, a_id), _] = fixture(&pool, [&[1], &[1]]).await;
+    let (_, created) = create(&ok, &a, a_id, 1, "main").await;
+    let project = created["project_id"].as_str().unwrap().to_owned();
+    let status = format!("/projects/{project}");
+    let derived = [
+        format!("/projects/{project}/learning-paths"),
+        format!("/projects/{project}/analysis-review"),
+    ];
+    for minutes in [4_i32, 6] {
+        sqlx::query(
+            "UPDATE github_integrations SET verified_at = now() - make_interval(mins => $2) WHERE id = $1",
+        )
+        .bind(a_id)
+        .bind(minutes)
+        .execute(&pool)
+        .await
+        .unwrap();
+        // The status read is unchanged: still allowed inside 15 minutes.
+        assert_eq!(read_status(&ok, &a, &status).await.0, StatusCode::OK);
+        let want = if minutes == 4 {
+            StatusCode::OK
+        } else {
+            StatusCode::FORBIDDEN
+        };
+        for uri in &derived {
+            assert_eq!(
+                read_status(&ok, &a, uri).await.0,
+                want,
+                "{minutes} min {uri}"
+            );
+        }
+    }
+}
+
 /// Publishes a snapshot with one feature path and one technology path and records
 /// `react.state` as verified in v1 and restarted in v2, `react.effects` as verified
 /// (#434). Synthetic data only.

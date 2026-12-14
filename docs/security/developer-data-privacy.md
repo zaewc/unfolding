@@ -269,7 +269,7 @@ repo 해제 시 해당 코드·근거·캐시·관련 파생 학습을 제거/�
 
 - **이유:** 사용자 토큰을 저장하지 않는다는 #31 소유자 답변을 지키면서(선택지 C 제외), 가장 민감한 읽기의 노출 시간만 줄인다. 상태 조회까지 줄이면 재인증이 잦아져 UX 비용이 크다.
 - **한계(명시):** 위 값은 "즉시 차단"이 아니다. 사용자 접근 회수 뒤 최대 5분(발췌·파생물)·15분(상태) 동안 읽기가 통과할 수 있다. #101의 "권한 회수 즉시 접근 차단"은 설치·저장소 단위 회수(webhook·live reconciliation)에는 그대로 적용되고, 사용자 단위 회수에는 이 창만큼의 지연이 있다. 이 지연은 사용자에게 고지해야 한다.
-- **구현:** **[확인]** 2026-12-14 코드 확인: 파생 데이터를 돌려주는 route(학습 경로 읽기, Analysis Review, lesson progress, Project overview)는 이미 등록되어 있고 모두 `owned_project`를 거쳐 15분 창(`ACCESS_FRESH_SECS`)을 쓴다. 따라서 이 결정은 아직 코드에 반영되지 않았다. 해당 route의 계약(`contracts/learning-paths.md`·`lessons.md`·`code-flow.md`·`project-overview.md`)도 현행 동작인 15분을 적고 있어, 구현 PR이 코드와 계약을 함께 5분으로 바꾼다. `GET /projects/{project_id}`(메타데이터)는 15분을 유지한다. 지금은 학습 경로를 저장하는 production 경로가 없어(`save_paths`는 테스트에서만 호출) 노출되는 데이터는 없다. 실제 데이터를 켜기 전에 반영해야 하고, "사용자 접근 회수 + 설치 유지" 상태에서 읽기가 막히는 테스트를 함께 둔다.
+- **구현:** **[확인]** 2026-12-15 #504: 파생 데이터 route(학습 경로 읽기, Analysis Review, lesson progress)는 `owned_derived_project`로 5분 창(`DERIVED_ACCESS_FRESH_SECS`)을 쓰고, `GET /projects/{project_id}`는 `owned_project`로 15분(`ACCESS_FRESH_SECS`)을 유지한다. 테스트: `derived_data_reads_need_a_fresher_user_access_snapshot_than_the_status_read`(`crates/app/tests/projects.rs`). 아직 route가 없는 lessons·code-flow 계약도 5분으로 적었다. 학습 경로를 저장하는 production 경로가 없어(`save_paths`는 테스트에서만 호출) 지금 노출되는 데이터는 없다.
 - **[미결정]** 5분이 적절한지는 운영 후 재인증 빈도로 확인한다. GitHub가 사용자 단위 회수를 알려 주는 이벤트가 있는지, 사용자 토큰 만료·갱신 규칙은 공식 문서로 확인하지 않았다. 사용자 토큰 저장(C)이 필요해지면 별도 보안 검토 이슈로 다룬다.
 
 ## 소유자 결정 (2026-12-01)

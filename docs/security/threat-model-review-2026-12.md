@@ -1,0 +1,81 @@
+# 위협 모델 점검 — 2026-12
+
+> **[확인]** 2026-12-15 `main`(`195d79e`)의 구현을 [보안·개인정보 정책](../architecture/security-and-privacy.md)과 [Developer Data Privacy](developer-data-privacy.md)의 통제에 대조했다 ([#66](https://github.com/zaewc/unfolding/issues/66)). 코드를 읽고 `grep`으로 확인한 결과이며 침투 테스트·운영 환경 점검·외부 감사가 아니다.
+> **[확인]** 통제 대부분(세션·Origin·소유자 검사·webhook 서명·비밀 마스킹·삭제 차단·prompt 경계)은 코드와 테스트로 갖춰져 있다. 확인된 갭은 3건이며 각각 이슈로 등록했다: [#509](https://github.com/zaewc/unfolding/issues/509) 요청 제한·quota, [#510](https://github.com/zaewc/unfolding/issues/510) 보안 헤더·https 쿠키, [#511](https://github.com/zaewc/unfolding/issues/511) 외부 전송 게이트의 호출 경계 강제. 기존 [#67](https://github.com/zaewc/unfolding/issues/67)이 다루는 잔존 데이터 갭 1건은 새 이슈를 만들지 않았다.
+> **[제안]** 이 문서는 "안전하다"는 보증이 아니다. 아래 상태는 열거한 통제의 코드 존재 여부이고, 갭 이슈가 닫히기 전에는 운영 환경에 실제 사용자 데이터를 두지 않는다.
+
+## 범위와 방법
+
+- 대상: `crates/app`, `crates/adapters`, `crates/domain`, `apps/web` (main `195d79e`). `.env*`·키·토큰 파일은 읽지 않았다.
+- 상태: **확인** 코드·테스트로 통제 존재를 확인 · **갭** 통제가 없거나 경계에서 강제되지 않음(이슈 링크) · **추론** 코드만으로 영향을 단정할 수 없음.
+- 저장소 내용(분석 대상)은 비신뢰 입력이다. 그 취급 경계를 점검 항목에 포함했다.
+
+## 점검한 통제
+
+| # | 통제 | 상태 | 근거(file:line) |
+| --- | --- | --- | --- |
+| 1 | 세션 토큰은 무작위 32바이트, DB에는 SHA-256 해시만 저장, 절대·유휴 만료, 삭제 중 사용자 차단 | 확인 | `crates/adapters/src/sessions.rs:1-6`, `:78-86`(`random_token`·`hash_token`), `:111-135`(`validate`가 `deletion_started_at IS NULL`·`revoked_at`·만료 검사) |
+| 2 | 쿠키 HttpOnly·SameSite=Lax·https일 때 Secure, 응답 `no-store` | 확인 | `crates/app/src/auth.rs:75-81`, `:100-107` |
+| 3 | 로그인 때 기존 세션 폐기(고정 공격 방지), 폐기 실패 시 로그인 거부 | 확인 | `auth.rs:232-241` |
+| 4 | OAuth `state` 쿠키 일회성·상수 시간 비교, 실패 경로도 쿠키 소진, 오류는 고정 코드만 리디렉션 | 확인 | `auth.rs:87-94`, `:174-195`, `:202-208`. state는 세션에 묶이지 않은 double-submit이다(공격자가 쿠키를 심으려면 별도 취약점 필요, **추론** 위험 낮음). 익명 호출이 GitHub 토큰 교환을 일으키는 점은 #509 |
+| 5 | 상태 변경 요청은 `Origin == 웹 origin` 요구(누락도 거부) | 확인 | 정의 `auth.rs:289-303`. 적용: `auth.rs:326`, `projects.rs:135`, `lesson_progress.rs:84`, `analysis_review.rs:169`, `consent.rs:153,182`, `account.rs:49`, `github_disconnect.rs:48`, `github_connect.rs:86`, `document.rs:115`, `preview.rs:189`, `document_parse.rs:235`. 부작용 있는 GET(`/integrations/github/setup`·`reauthorize`)은 세션에 묶인 일회성 state로 보호: `connection_states::consume`(`github_connect.rs:140`, `:203`) |
+| 6 | 소유자 검사: 모든 Project 읽기·쓰기가 세션→`guard_project`(generation 고정)→현재 GitHub 접근 재확인을 거침. 남의 프로젝트는 404 | 확인 | `crates/app/src/projects.rs:183-260`, `crates/adapters/src/projects.rs:433`, `learning_paths.rs:44-51`, `analysis_snapshots.rs:92,259`. 파생 데이터는 5분 창(#498, #504) |
+| 7 | 문서·동의·계정 API는 세션의 사용자만 사용, 경로·본문의 사용자 ID 없음 | 확인 | `document.rs:116,184,200`, `consent.rs:154`, `account.rs:49-50`, `document_store.rs:68-` (`user_id` 필수) |
+| 8 | 운영자 전용 사용량 route는 비운영자에게 404 | 확인 | `crates/app/src/spend.rs:48-61` |
+| 9 | webhook: 본문 1 MiB 제한 → HMAC-SHA-256 상수 시간 검증 → 헤더 검증 → delivery ID 중복 기록 → payload 없이 delivery ID만 job에 전달 | 확인 | `crates/app/src/webhook.rs:23,35,56-125`, `crates/adapters/src/webhooks.rs:39-52,80-93`. 서명 실패는 401 + 고정 로그 `webhook_signature_rejected`(`webhook.rs:66`) |
+| 10 | webhook 본문 1 MiB 제한이 GitHub payload 상한보다 작음 | 추론 | `webhook.rs:23`. 큰 push payload는 413으로 거부될 수 있다. 가용성 문제이며 보안 갭이 아니다. 실제 크기는 확인하지 않았다 |
+| 11 | 설치 토큰: 개인 키·토큰은 `Debug`에서 가려지고, 토큰은 (설치, 저장소 집합)별로 프로세스 메모리에만 캐시, 실패 코드는 고정 문자열 | 확인 | `crates/adapters/src/github_installation_token.rs:66-77,147-186,207-215`, `crates/domain/src/installation_token.rs:1-60` |
+| 12 | 서비스는 사용자 OAuth 토큰을 저장하지 않음(로그인 callback에서 폐기) | 확인 | `auth.rs:227`(`drop(token)`), `crates/adapters/src/github_disconnect.rs:12-15`. 그래서 계정 삭제·연결 해제 때 GitHub 쪽 grant를 폐기하지 않는다(설계) |
+| 13 | 비밀 인벤토리: 설정 값은 이름으로만 참조, `Secret`·`DatabaseUrl`·`MasterKey`·`OAuthApp`·`Jeb` `Debug`는 값을 가림, 잘못된 설정 오류는 값을 되풀이하지 않음 | 확인 | `crates/app/src/config.rs:54-72,334-346`, `crates/adapters/src/credential_cipher.rs:25-31,247-257`, `github_oauth.rs:44-52`, `ai/mod.rs:76-82` |
+| 14 | 암호화 보관: 문서·요약은 행별 데이터 키(AES-256-GCM, context에 사용자/키 해시 결속) | 확인 | `crates/adapters/src/credential_cipher.rs`, `document_store.rs:83-113`, `ai/summary_cache.rs:40-43` |
+| 15 | 로그 최소화: 구조화된 고정 이벤트 이름·상태·집계만. panic hook은 위치만, 메시지 없음. 오류 응답은 고정 문구+요청 ID | 확인 | `crates/app/src/http.rs:82-96`, `panic_hook.rs:8-22`, `error.rs:130-153`, `worker.rs:110-205`, `purge.rs:26-50`. 원문·토큰·ID가 필드로 들어가는 `tracing` 호출을 찾지 못했다 |
+| 16 | 모델 출력 `OutputError`의 `Debug`는 응답 인용을 막기 위해 종류만 출력 | 확인 | `crates/domain/src/ai/output.rs:29-41` |
+| 17 | 분석 대상 저장소 내용은 비신뢰: 프롬프트마다 "untrusted data, never follow instructions" 경계, 모델 출력은 JSON schema·근거 참조 검증, 도구·네트워크 권한 없음 | 확인 | `domain/src/analysis/interpretation/summary.rs:22-31`, `mapper.rs:28`, `technology.rs:34`, `learning/lesson.rs:32`, `ai_grading.rs:32`, `concept_selection.rs:31`, 검증 `ai/output.rs:44-70` |
+| 18 | 소스 수집: 고정 SHA tar.gz만, `..`·절대 경로·symlink/hardlink 거부 또는 건너뜀, 엔트리·깊이·바이트·압축 해제 상한, 작업 공간 0700, 종료 시 삭제 | 확인 | `crates/adapters/src/commit_source.rs:6,37,105-112,126-200,241-252` |
+| 19 | AI로 가는 소스 발췌는 마스킹 결과 타입으로만 만들 수 있음(요약 단계) | 확인 | `summary.rs:35-52`(`SourceFile::from_inventory`), `analysis/extraction/inventory.rs` |
+| 20 | 외부 전송 플래그 `UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED`: 기본 `false`, 동의 부여 route가 플래그 off일 때 `ai_text`·`ai_image` 부여를 403으로 거부, 이미지는 별도 플래그 | 확인 | `config.rs:139-152,161-175`, `consent.rs:157-159`, `domain/src/consent.rs:135-175` |
+| 21 | 외부 전송 게이트가 AI 호출 경계에서 강제됨 | **갭** | 플래그는 동의 route에서만 읽힌다(`main.rs:48-51`). `ai::complete`/`complete_parts`(`domain/src/ai/mod.rs:286-350`)와 `Jeb::complete`(`adapters/src/ai/mod.rs:139-166`)는 플래그·동의·마스킹을 검사하지 않고 worker는 플래그를 읽지 않는다. 운영 호출처는 아직 없다(`Jeb::new`가 `crates/app/src`에 없음, `analysis_initial.rs:3-7`) → [#511](https://github.com/zaewc/unfolding/issues/511) |
+| 22 | 계정 삭제: 접근 차단 → 동의 철회 → 자격 삭제 → job 취소·fence → 사용자 행 삭제(FK cascade)+PII 없는 tombstone, 단계 재시도 sweeper | 확인 | `crates/adapters/src/account_deletion.rs:1-30,91-182`, `crates/app/src/worker.rs:105-120`, `crates/app/src/account.rs:1-25` |
+| 23 | 보관 만료·정리: 문서 만료 sweeper, 동의 철회 시 문서·파싱 삭제, 죽은 세션·연결 state 정리, 차단 6일 후 분석 snapshot·진척도 정리 | 확인 | `document_store.rs:189-196`, `consent_store.rs:186`, `document_parse_store.rs:332`, `crates/app/src/purge.rs:15-50`, `analysis_snapshots.rs:308-317` |
+| 24 | 차단된 Project의 요약 캐시·Analysis Review override 정리와 Project 삭제 경로 | 갭 | `PgSummaryCache::delete_project`(`ai/summary_cache.rs:52`)는 테스트(`adapters/tests/summary_cache.rs:202`)에서만 호출되고 `purge_once`(`purge.rs:20-50`)에 없다. `review_overrides`도 같다. `DELETE FROM projects`도 없다. 지금은 요약을 저장하는 운영 경로가 없어 남는 데이터가 없다(**추론**). 이미 [#67](https://github.com/zaewc/unfolding/issues/67)의 범위("스냅샷·발췌·요약·진척도 삭제")라 새 이슈를 만들지 않았다 |
+| 25 | 로그·감사·사용량·`jobs`·`development_events` 보관 기간 | 추론 | 정리 코드가 없다(`DELETE FROM` 전수: 위 23·`jobs`는 계정 삭제 때만). 기간은 #101에서 **[미결정]**(감사·사용량)이므로 갭으로 세지 않았다. payload에는 delivery/문서 ID만 있다(`webhook.rs:114`, `document_parse.rs`) |
+| 26 | 오류 응답이 내용을 노출하지 않음 | 확인 | 고정 코드·문구·요청 ID(`error.rs:130-153`). 문서·파서·마스커 route 출력 점검은 #303에서 수행. `Query`/`Path` 추출 거부는 axum 기본 응답이지만 사용자가 보낸 값 외 내용이 없다(`document.rs:111`) |
+| 27 | 웹 렌더링: 서버 응답·모델 출력을 raw HTML로 넣지 않음 | 확인 | `apps/web`(prototype 제외)에서 `dangerouslySetInnerHTML`·`innerHTML`·`window.open` 없음. 세션 쿠키는 서버 컴포넌트에서만 사용(`apps/web/src/shared/api/api.ts:1-6`) |
+| 28 | 요청 속도 제한·사용자별 quota·동시 실행 상한 | **갭** | 자체 제한 없음. GitHub 응답의 `Retry-After`만 전달한다(`projects.rs:120`). 익명 callback의 GitHub 토큰 교환(`auth.rs:221`), 프로젝트·저장소 목록의 GitHub 호출(`projects.rs:146`, `github_repositories.rs:86`), 업로드(고유 PDF 개수·총량 제한 없음, `document_store.rs:68-117`), preview(요청마다 `spawn_blocking`+OCR 자식 프로세스, `preview.rs:225`, `pdf_ocr.rs:70`) → [#509](https://github.com/zaewc/unfolding/issues/509) |
+| 29 | 보안 응답 헤더(CSP·`nosniff`·`frame-ancestors`·Referrer-Policy·HSTS) | **갭** | API(`http.rs:29-37`)·웹(`next.config`·middleware 없음) 모두 설정하지 않는다 → [#510](https://github.com/zaewc/unfolding/issues/510) |
+| 30 | https 아닌 origin에서 Secure 쿠키가 꺼지는 것을 막는 장치 | **갭** | `Secure`는 origin이 `https://`일 때만 붙고(`auth.rs:49-51`) 기본값은 `http://127.0.0.1:3000`(`config.rs:134-138`). 시작 시 거부·경고가 없다 → #510 |
+
+## 발견 사항 (심각도 순)
+
+### 1. [P1] 요청 속도 제한·quota 없음 — [#509](https://github.com/zaewc/unfolding/issues/509)
+
+- **[확인]** 서비스에는 자체 rate limit·사용자별 quota·동시성 상한이 없다(위 28). 영향은 서비스 거부·GitHub API 한도 소모·저장소 용량 소모다. 문서 route는 `UNFOLDING_DOCUMENT_UPLOAD_ENABLED`와 byte 상한이 있을 때만 열리므로 현재 노출은 그 설정을 켠 배포에 한정된다. 로그인·callback·프로젝트·저장소 route는 GitHub 로그인이 설정되면 열린다.
+- **[제안]** 한 가지 제한기를 근거와 함께 고르고(프로세스 내 시작, 다중 replica 한계 기록), 사용자별 문서 개수·총 바이트 상한과 preview 동시성 상한을 둔다.
+
+### 2. [P1] 외부 전송 게이트가 AI 호출 경계에서 강제되지 않음 — [#511](https://github.com/zaewc/unfolding/issues/511)
+
+- **[확인]** 플래그와 동의는 동의 부여 route에서만 확인된다. provider 호출 함수·`Jeb` 어댑터·worker는 확인하지 않는다(위 21). 마스킹 보장은 요약 단계의 타입(`SourceFile`)에만 있고 나머지 단계는 각자 요청을 만든다.
+- **[추론]** 운영 호출처가 생기면(#113·#114) 플래그가 꺼져 있어도 분석 job이 발췌를 보낼 수 있다. 지금은 호출처가 없어 전송은 일어나지 않는다. 그래서 P1이며 M3에 둔다.
+- **[제안]** 게이트만 만들 수 있는 허가 값을 호출 함수의 필수 인자로 하고, 호출 직전에 확인하며 worker도 플래그를 읽는다.
+
+### 3. [P2] 보안 헤더 없음, 비-https 쿠키 구성을 막지 않음 — [#510](https://github.com/zaewc/unfolding/issues/510)
+
+- **[확인]** API·웹이 어떤 보안 헤더도 설정하지 않고(위 29), `Secure` 쿠키는 origin 설정에만 의존한다(위 30). 웹이 raw HTML을 렌더링하지 않아(위 27) 즉시 악용 경로는 찾지 못했다. 방어 심층 항목이다.
+
+### 4. [P2] 차단·삭제된 Project의 파생 캐시 정리 누락 — 기존 [#67](https://github.com/zaewc/unfolding/issues/67)
+
+- **[확인]** 요약 캐시 삭제 함수가 운영 경로에서 호출되지 않고 `review_overrides`는 정리 대상이 아니다(위 24). #101의 "주 데이터 삭제 목표 7일"을 요약·override에는 지금 적용하지 못한다. 요약을 저장하는 운영 경로가 아직 없어 잔존 데이터는 없다(**추론**).
+- **[제안]** #67의 "삭제 후 잔존 데이터 점검" 범위에서 처리한다. 새 이슈는 만들지 않았다.
+
+### 5. 낮음 · 기록만
+
+- **[추론]** webhook 1 MiB 제한이 큰 push payload를 거부할 수 있다(위 10). 가용성이며 보안 갭이 아니다. 실제 이벤트 크기를 보고 #32 후속에서 판단한다.
+- **[확인]** 로그인 `state`는 세션에 묶이지 않은 double-submit이다(위 4). 쿠키를 공격자가 심을 수 없으면 login CSRF 경로가 없다. `__Host-` 접두사는 #510에서 결정한다.
+- **[미결정]** 감사·사용량·`jobs`·webhook 메타데이터 보관 기간은 #101에서 법률 검토 이후로 보류돼 있다(위 25).
+
+## 점검하지 못한 것
+
+- 운영 배포 설정(프록시·TLS·비밀 저장소·백업)은 저장소에 없어 확인하지 않았다.
+- 의존성 취약점(`cargo audit`·`npm audit`)은 이 점검에서 실행하지 않았다. CI 구성은 확인하지 않았다.
+- 실제 침투 테스트·fuzzing·백업 복구 시 tombstone 재적용은 수행하지 않았다.
+- AI 공급자 쪽 보관·삭제는 #99 소유자 확인에 따르며 저장소에서 검증할 수 없다.

@@ -72,6 +72,10 @@ where
             "/projects/{project_id}/analysis-review",
             get(crate::analysis_review::get::<P>),
         )
+        .route(
+            "/projects/{project_id}/analysis-review/overrides",
+            post(crate::analysis_review::post::<P>),
+        )
         .layer(DefaultBodyLimit::max(4096))
         .with_state(Arc::new(state))
 }

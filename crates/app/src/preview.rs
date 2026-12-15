@@ -226,8 +226,8 @@ async fn preview(
         ));
     }
 
-    // Held until the response is built; dropped on every return path.
-    let Ok(_parse) = state.parses.clone().try_acquire_owned() else {
+    // Taken before the document is opened; see the parse below for its release.
+    let Ok(slot) = state.parses.clone().try_acquire_owned() else {
         return Err(ApiError::rate_limited(Duration::from_secs(1), id.clone()));
     };
     let bytes = document_store::open(&state.pool, state.cipher.as_ref(), user, doc)
@@ -235,7 +235,16 @@ async fn preview(
         .map_err(|_| internal())?
         .ok_or_else(|| api(ErrorKind::NotFound, &id))?;
 
-    let body = match state.parser.parse(bytes, state.config.0).await {
+    // The parse runs in its own task that owns the slot, so a client that hangs up
+    // cannot free the slot while the blocking work is still running.
+    let (parser, config) = (state.parser.clone(), state.config.0);
+    let parsed = tokio::spawn(async move {
+        let _slot = slot;
+        parser.parse(bytes, config).await
+    })
+    .await
+    .map_err(|_| internal())?;
+    let body = match parsed {
         Err(failure) => failure_body(failure),
         Ok(outcome) => {
             let identifiers = Identifiers::new(&request.identifiers);

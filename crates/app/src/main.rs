@@ -221,6 +221,11 @@ async fn serve_api(config: Config) -> Result<(), Box<dyn std::error::Error>> {
 
 /// Migrations are applied by the deploy step, never implicitly here.
 async fn run_worker(config: Config) -> Result<(), Box<dyn std::error::Error>> {
+    // Same switches as the API (#511): jobs mint AI transfer permits from this gate.
+    let gate = unfolding_app::consent::Gate {
+        external_ai_enabled: config.external_ai_transfer_enabled,
+        external_image_enabled: config.external_image_transfer_enabled,
+    };
     let url = config
         .database_url
         .ok_or("UNFOLDING_DATABASE_URL is required in worker mode")?;
@@ -254,7 +259,7 @@ async fn run_worker(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             unfolding_app::document_parse::ParseJob {
                 pool: pool.clone(),
                 cipher: std::sync::Arc::new(cipher),
-                gate: Default::default(),
+                gate,
                 settings,
                 parser: unfolding_adapters::pdf_ocr::OcrParser::from_env(),
             },

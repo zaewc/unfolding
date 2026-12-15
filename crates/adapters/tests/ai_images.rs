@@ -19,6 +19,7 @@ use unfolding_domain::ai::{
     BeginError, CallContext, CallStart, Charge, ErrorKind, GatewayError, LedgerError, Pricing,
     Role, UsageLedger, UsageRecord, complete_parts,
 };
+use unfolding_domain::consent::{ConsentItem, Gate, TransferPermit};
 
 const PRICING: Pricing = Pricing {
     input: 1000,
@@ -26,6 +27,7 @@ const PRICING: Pricing = Pricing {
     output: 30_000,
 };
 const CONTEXT: CallContext<'static> = CallContext {
+    permit: PERMIT,
     account: "acct-1",
     service: "llm",
     call_id: "call-1",
@@ -253,3 +255,9 @@ async fn the_ledger_reserves_and_settles_per_image_credits() {
         Some(1000 * 1000 + 20 * 30_000 + images)
     );
 }
+
+const GATE: Gate = Gate {
+    external_ai_enabled: true,
+    external_image_enabled: true,
+};
+const PERMIT: TransferPermit = GATE.permit_synthetic(ConsentItem::AiImage).unwrap();

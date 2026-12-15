@@ -17,6 +17,7 @@ use unfolding_domain::ai::{
     LedgerError, Message, Pricing, Provider, ProviderError, Role, Usage, UsageLedger, UsageRecord,
     complete,
 };
+use unfolding_domain::consent::{ConsentItem, Gate, TransferPermit};
 
 const USAGE: Usage = Usage {
     prompt_tokens: 1000,
@@ -29,6 +30,7 @@ const PRICING: Pricing = Pricing {
     output: 30_000,
 };
 const CONTEXT: CallContext<'static> = CallContext {
+    permit: PERMIT,
     account: "acct-1",
     service: "llm",
     call_id: "call-1",
@@ -388,3 +390,9 @@ async fn a_cancelled_call_stays_reserved() {
     assert_eq!(ledger.reserved.lock().unwrap().len(), 1);
     assert!(ledger.records.lock().unwrap().is_empty());
 }
+
+const GATE: Gate = Gate {
+    external_ai_enabled: true,
+    external_image_enabled: false,
+};
+const PERMIT: TransferPermit = GATE.permit_synthetic(ConsentItem::AiText).unwrap();

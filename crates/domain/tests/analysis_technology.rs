@@ -11,6 +11,7 @@ use unfolding_domain::analysis::interpretation::mapper::Settings;
 use unfolding_domain::analysis::interpretation::summary::SourceFile;
 use unfolding_domain::analysis::interpretation::technology::*;
 use unfolding_domain::analysis::review::EvidenceLevel;
+use unfolding_domain::consent::{ConsentItem, Gate, TransferPermit};
 
 /// 정해 둔 응답을 돌려주고 사용자 메시지를 남긴다.
 struct Fixed {
@@ -77,6 +78,7 @@ async fn run(
         requests: Mutex::default(),
     };
     let context = CallContext {
+        permit: PERMIT,
         account: "account",
         service: "service",
         call_id: "call",
@@ -282,3 +284,9 @@ async fn nothing_to_send_means_no_call() {
     assert!(requests.is_empty());
     assert_eq!(analysis.unwrap().omitted.len(), 4);
 }
+
+const GATE: Gate = Gate {
+    external_ai_enabled: true,
+    external_image_enabled: false,
+};
+const PERMIT: TransferPermit = GATE.permit_synthetic(ConsentItem::AiText).unwrap();

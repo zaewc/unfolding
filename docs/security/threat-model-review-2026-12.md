@@ -1,7 +1,7 @@
 # 위협 모델 점검 — 2026-12
 
 > **[확인]** 2026-12-15 `main`(`195d79e`)의 구현을 [보안·개인정보 정책](../architecture/security-and-privacy.md)과 [Developer Data Privacy](developer-data-privacy.md)의 통제에 대조했다 ([#66](https://github.com/zaewc/unfolding/issues/66)). 코드를 읽고 `grep`으로 확인한 결과이며 침투 테스트·운영 환경 점검·외부 감사가 아니다.
-> **[확인]** 통제 대부분(세션·Origin·소유자 검사·webhook 서명·비밀 마스킹·삭제 차단·prompt 경계)은 코드와 테스트로 갖춰져 있다. 확인된 갭은 3건이며 각각 이슈로 등록했다: [#509](https://github.com/zaewc/unfolding/issues/509) 요청 제한·quota, [#510](https://github.com/zaewc/unfolding/issues/510) 보안 헤더·https 쿠키, [#511](https://github.com/zaewc/unfolding/issues/511) 외부 전송 게이트의 호출 경계 강제. 기존 [#67](https://github.com/zaewc/unfolding/issues/67)이 다루는 잔존 데이터 갭 1건은 새 이슈를 만들지 않았다.
+> **[확인]** 통제 대부분(세션·Origin·소유자 검사·webhook 서명·비밀 마스킹·삭제 차단·prompt 경계)은 코드와 테스트로 갖춰져 있다. 확인된 갭은 3건이며 각각 이슈로 등록했다: [#509](https://github.com/zaewc/unfolding/issues/509) 요청 제한·quota, [#510](https://github.com/zaewc/unfolding/issues/510) 보안 헤더·https 쿠키, [#511](https://github.com/zaewc/unfolding/issues/511) 외부 전송 게이트의 호출 경계 강제(2026-12-15 provider 호출 경계 부분 반영, 동의 항목 대응과 job 연결은 남음). 기존 [#67](https://github.com/zaewc/unfolding/issues/67)이 다루는 잔존 데이터 갭 1건은 새 이슈를 만들지 않았다.
 > **[제안]** 이 문서는 "안전하다"는 보증이 아니다. 아래 상태는 열거한 통제의 코드 존재 여부이고, 갭 이슈가 닫히기 전에는 운영 환경에 실제 사용자 데이터를 두지 않는다.
 
 ## 범위와 방법
@@ -34,7 +34,7 @@
 | 18 | 소스 수집: 고정 SHA tar.gz만, `..`·절대 경로·symlink/hardlink 거부 또는 건너뜀, 엔트리·깊이·바이트·압축 해제 상한, 작업 공간 0700, 종료 시 삭제 | 확인 | `crates/adapters/src/commit_source.rs:6,37,105-112,126-200,241-252` |
 | 19 | AI로 가는 소스 발췌는 마스킹 결과 타입으로만 만들 수 있음(요약 단계) | 확인 | `summary.rs:35-52`(`SourceFile::from_inventory`), `analysis/extraction/inventory.rs` |
 | 20 | 외부 전송 플래그 `UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED`: 기본 `false`, 동의 부여 route가 플래그 off일 때 `ai_text`·`ai_image` 부여를 403으로 거부, 이미지는 별도 플래그 | 확인 | `config.rs:139-152,161-175`, `consent.rs:157-159`, `domain/src/consent.rs:135-175` |
-| 21 | 외부 전송 게이트가 AI 호출 경계에서 강제됨 | **갭** | 플래그는 동의 route에서만 읽힌다(`main.rs:48-51`). `ai::complete`/`complete_parts`(`domain/src/ai/mod.rs:286-350`)와 `Jeb::complete`(`adapters/src/ai/mod.rs:139-166`)는 플래그·동의·마스킹을 검사하지 않고 worker는 플래그를 읽지 않는다. 운영 호출처는 아직 없다(`Jeb::new`가 `crates/app/src`에 없음, `analysis_initial.rs:3-7`) → [#511](https://github.com/zaewc/unfolding/issues/511) |
+| 21 | 외부 전송 게이트가 AI 호출 경계에서 강제됨 | **부분** | 2026-12-15 점검 때는 플래그가 동의 route에서만 읽혔다. 이후 `ai::complete`/`complete_parts`가 `CallContext.permit`(`TransferPermit`, `Gate::permit`만 발급)을 필수로 받고, 이미지 파트는 C4 허가가 없으면 예약·호출 전에 `ai_transfer_not_permitted`로 거부하며, worker도 플래그를 읽는다(`domain/tests/ai_transfer.rs`, worker 연결은 `main.rs`에서 코드로 확인). 저장소 코드 전송을 어떤 동의 항목에 묶을지와 job 연결은 남았다 → [#511](https://github.com/zaewc/unfolding/issues/511) |
 | 22 | 계정 삭제: 접근 차단 → 동의 철회 → 자격 삭제 → job 취소·fence → 사용자 행 삭제(FK cascade)+PII 없는 tombstone, 단계 재시도 sweeper | 확인 | `crates/adapters/src/account_deletion.rs:1-30,91-182`, `crates/app/src/worker.rs:105-120`, `crates/app/src/account.rs:1-25` |
 | 23 | 보관 만료·정리: 문서 만료 sweeper, 동의 철회 시 문서·파싱 삭제, 죽은 세션·연결 state 정리, 차단 6일 후 분석 snapshot·진척도 정리 | 확인 | `document_store.rs:189-196`, `consent_store.rs:186`, `document_parse_store.rs:332`, `crates/app/src/purge.rs:15-50`, `analysis_snapshots.rs:308-317` |
 | 24 | 차단된 Project의 요약 캐시·Analysis Review override 정리와 Project 삭제 경로 | 갭 | `PgSummaryCache::delete_project`(`ai/summary_cache.rs:52`)는 테스트(`adapters/tests/summary_cache.rs:202`)에서만 호출되고 `purge_once`(`purge.rs:20-50`)에 없다. `review_overrides`도 같다. `DELETE FROM projects`도 없다. 지금은 요약을 저장하는 운영 경로가 없어 남는 데이터가 없다(**추론**). 이미 [#67](https://github.com/zaewc/unfolding/issues/67)의 범위("스냅샷·발췌·요약·진척도 삭제")라 새 이슈를 만들지 않았다 |
@@ -57,6 +57,8 @@
 - **[확인]** 플래그와 동의는 동의 부여 route에서만 확인된다. provider 호출 함수·`Jeb` 어댑터·worker는 확인하지 않는다(위 21). 마스킹 보장은 요약 단계의 타입(`SourceFile`)에만 있고 나머지 단계는 각자 요청을 만든다.
 - **[추론]** 운영 호출처가 생기면(#113·#114) 플래그가 꺼져 있어도 분석 job이 발췌를 보낼 수 있다. 지금은 호출처가 없어 전송은 일어나지 않는다. 그래서 P1이며 M3에 둔다.
 - **[제안]** 게이트만 만들 수 있는 허가 값을 호출 함수의 필수 인자로 하고, 호출 직전에 확인하며 worker도 플래그를 읽는다.
+- **[확인]** 2026-12-15 반영(#511 1단계): 허가 값 `TransferPermit`은 `Gate::permit`(플래그와 현재 동의)만 만들 수 있고 `CallContext`의 필수 필드라 허가 없는 호출은 컴파일되지 않는다. 이미지 파트는 C4 허가가 필요하고, 허가가 없으면 예약·provider 요청 없이 거부한다. 근거: `crates/domain/src/consent.rs`, `crates/domain/src/ai/mod.rs`, `crates/domain/tests/ai_transfer.rs`. worker(`run_worker`, `crates/app/src/main.rs`)는 API와 같은 플래그로 게이트를 만든다(코드로 확인, 테스트 없음).
+- **[미결정]** 저장소 코드 전송과 동의 항목(`ai_text`는 문서용)의 대응, job이 호출 직전에 snapshot을 읽어 허가를 만드는 연결(#500 PR B)은 #511에 남아 있다. 합성 데이터 평가용 `Gate::permit_synthetic`은 플래그만 확인하고 동의를 우회하므로, 운영 job에서 쓰지 않는 것은 규칙일 뿐 타입으로 막히지 않는다.
 
 ### 3. [P2] 보안 헤더 없음, 비-https 쿠키 구성을 막지 않음 — [#510](https://github.com/zaewc/unfolding/issues/510)
 

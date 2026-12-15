@@ -6,6 +6,7 @@ use std::time::{Duration, SystemTime};
 use unfolding_domain::ai::budget::Limits;
 use unfolding_domain::ai::output::StageError;
 use unfolding_domain::ai::*;
+use unfolding_domain::consent::{ConsentItem, Gate, TransferPermit};
 use unfolding_domain::learning::ai_grading::*;
 use unfolding_domain::learning::assessment::{AnswerError, AssessmentVersion};
 use unfolding_domain::learning::mastery::ConceptMastery;
@@ -56,6 +57,7 @@ impl UsageLedger for Ledger {
 
 fn context() -> CallContext<'static> {
     CallContext {
+        permit: PERMIT,
         account: "account",
         service: "service",
         call_id: "call",
@@ -290,3 +292,9 @@ fn debug_output_hides_quoted_evidence_and_feedback() {
     let printed = format!("{:?}", Settled::Review(grade));
     assert!(!printed.contains("답안 원문") && !printed.contains("피드백 원문"));
 }
+
+const GATE: Gate = Gate {
+    external_ai_enabled: true,
+    external_image_enabled: false,
+};
+const PERMIT: TransferPermit = GATE.permit_synthetic(ConsentItem::AiText).unwrap();

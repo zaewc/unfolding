@@ -9,6 +9,7 @@ use unfolding_domain::analysis::extraction::graph::{Edge, EdgeKind, ModuleGraph}
 use unfolding_domain::analysis::extraction::inventory::{Config, Entry, EntryType, inventory};
 use unfolding_domain::analysis::interpretation::mapper::*;
 use unfolding_domain::analysis::interpretation::summary::{FileSummary, SourceFile};
+use unfolding_domain::consent::{ConsentItem, Gate, TransferPermit};
 
 /// 정해 둔 응답을 돌려주고 사용자 메시지를 남긴다.
 struct Fixed {
@@ -96,6 +97,7 @@ async fn run_with(
     graph: &ModuleGraph,
 ) -> Result<Mapping, unfolding_domain::ai::output::StageError> {
     let context = CallContext {
+        permit: PERMIT,
         account: "account",
         service: "service",
         call_id: "call",
@@ -343,3 +345,9 @@ async fn documents_are_sent_after_source_files() {
     let mapping = run(&provider, 40, &files, &[]).await.unwrap();
     assert_eq!(mapping.omitted, ["AGENTS.md"]);
 }
+
+const GATE: Gate = Gate {
+    external_ai_enabled: true,
+    external_image_enabled: false,
+};
+const PERMIT: TransferPermit = GATE.permit_synthetic(ConsentItem::AiText).unwrap();

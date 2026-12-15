@@ -158,7 +158,7 @@ impl Gate {
     }
 
     /// Whether the switches open `item` at all, before any record is looked at.
-    pub fn allows(&self, item: ConsentItem) -> bool {
+    pub const fn allows(&self, item: ConsentItem) -> bool {
         match item {
             ConsentItem::AiText => self.external_ai_enabled,
             ConsentItem::AiImage => self.external_ai_enabled && self.external_image_enabled,
@@ -166,10 +166,50 @@ impl Gate {
         }
     }
 
+    /// The permit the AI gateway requires (#511): only for C3/C4, and only while
+    /// [`Gate::can_use`] holds. Mint it from a snapshot read just before the call,
+    /// so a withdrawal or a switch turned off stops queued work.
+    pub fn permit(&self, snapshot: &Snapshot, item: ConsentItem) -> Option<TransferPermit> {
+        let external = matches!(item, ConsentItem::AiText | ConsentItem::AiImage);
+        (external && self.can_use(snapshot, item)).then_some(TransferPermit { item })
+    }
+
+    /// A permit for synthetic, non-user data only (operator evals and tests): the
+    /// switches still decide, but no consent record is checked. This bypasses
+    /// consent, so production jobs must not call it; never use it for repository
+    /// or user content.
+    pub const fn permit_synthetic(&self, item: ConsentItem) -> Option<TransferPermit> {
+        match item {
+            ConsentItem::AiText | ConsentItem::AiImage if self.allows(item) => {
+                Some(TransferPermit { item })
+            }
+            _ => None,
+        }
+    }
+
     /// Whether a document may be stored now: storage is usable and its current
     /// record carries both attestations (#304).
     pub fn can_store(&self, snapshot: &Snapshot) -> bool {
         self.can_use(snapshot, ConsentItem::Storage) && snapshot.storage_attested()
+    }
+}
+
+/// Proof that [`Gate`] allowed an external AI transfer of `item`. Only `Gate`
+/// methods mint it. It has no expiry, so by convention jobs mint it at call time
+/// and never store or queue it.
+///
+/// ```compile_fail
+/// use unfolding_domain::consent::{ConsentItem, TransferPermit};
+/// let forged = TransferPermit { item: ConsentItem::AiText };
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TransferPermit {
+    item: ConsentItem,
+}
+
+impl TransferPermit {
+    pub fn item(self) -> ConsentItem {
+        self.item
     }
 }
 

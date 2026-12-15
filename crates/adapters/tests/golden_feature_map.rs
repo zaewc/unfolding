@@ -36,6 +36,7 @@ use unfolding_domain::analysis::interpretation::summary::{
 };
 use unfolding_domain::analysis::interpretation::technology::{Analysis, analyze, cite};
 use unfolding_domain::analysis::review::EvidenceLevel;
+use unfolding_domain::consent::{ConsentItem, Gate, TransferPermit};
 
 const GOLDEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/golden");
 // shortcut: 한 번의 호출에 담는 입력 한도를 고정했다. 모델 문맥 길이를 확인하면 맞춘다.
@@ -267,6 +268,7 @@ async fn map_repository(
         .collect();
     let repair = format!("{call_id}-repair");
     let context = CallContext {
+        permit: PERMIT,
         account: "eval",
         service: "golden-feature-map",
         call_id,
@@ -624,3 +626,9 @@ async fn write_golden_feature_results() {
         .expect("결과 쓰기");
     }
 }
+
+const GATE: Gate = Gate {
+    external_ai_enabled: true,
+    external_image_enabled: false,
+};
+const PERMIT: TransferPermit = GATE.permit_synthetic(ConsentItem::AiText).unwrap();

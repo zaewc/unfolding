@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use unfolding_domain::ai::budget::Limits;
 use unfolding_domain::ai::*;
+use unfolding_domain::consent::{ConsentItem, Gate, TransferPermit};
 use unfolding_domain::learning::catalog::{Catalog, Concept, Source, seed};
 use unfolding_domain::learning::explanation::*;
 
@@ -85,6 +86,7 @@ fn settings() -> Settings {
 /// 호출자가 가진 project 맥락. 식별자에 저장소 글자를 넣어도 요청에 실리지 않아야 한다.
 fn context(job: &str) -> CallContext<'_> {
     CallContext {
+        permit: PERMIT,
         account: "account",
         service: "service",
         call_id: job,
@@ -231,3 +233,9 @@ fn accepted_ai_proposals_never_enter_shared_input() {
     assert!(Subject::from_catalog(&catalog, "b", None).is_none());
     assert!(Subject::from_catalog(&catalog, "c", None).is_none());
 }
+
+const GATE: Gate = Gate {
+    external_ai_enabled: true,
+    external_image_enabled: false,
+};
+const PERMIT: TransferPermit = GATE.permit_synthetic(ConsentItem::AiText).unwrap();

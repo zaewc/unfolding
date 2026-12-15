@@ -19,6 +19,7 @@ use unfolding_domain::analysis::extraction::inventory::{
     Config, Entry, EntryType, Outcome, inventory,
 };
 use unfolding_domain::analysis::interpretation::summary::*;
+use unfolding_domain::consent::{ConsentItem, Gate, TransferPermit};
 
 const GOLDEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/golden");
 // 고정 commit을 포함해 측정할 first-parent commit 수.
@@ -166,6 +167,7 @@ async fn measure(source: &Path, commits: &[String]) -> Vec<(usize, usize)> {
     for commit in commits {
         let files = files_at(source, commit, &config);
         let context = CallContext {
+            permit: PERMIT,
             account: "eval",
             service: "golden-summary-cache",
             call_id: commit,
@@ -294,3 +296,9 @@ async fn report_golden_reanalysis_hit_rate() {
         );
     }
 }
+
+const GATE: Gate = Gate {
+    external_ai_enabled: true,
+    external_image_enabled: false,
+};
+const PERMIT: TransferPermit = GATE.permit_synthetic(ConsentItem::AiText).unwrap();

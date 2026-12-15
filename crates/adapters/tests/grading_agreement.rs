@@ -9,6 +9,7 @@ use std::time::Duration;
 use unfolding_adapters::ai::{JEB_URL, Jeb};
 use unfolding_domain::ai::budget::Limits;
 use unfolding_domain::ai::*;
+use unfolding_domain::consent::{ConsentItem, Gate, TransferPermit};
 use unfolding_domain::learning::ai_grading::*;
 
 struct NoLedger;
@@ -96,6 +97,7 @@ async fn measure_rubric_agreement_with_human_labels() {
     for (i, (answer, human)) in SAMPLES.iter().enumerate() {
         let call_id = format!("agreement-{i}");
         let context = CallContext {
+            permit: PERMIT,
             account: "eval",
             service: "grading-agreement",
             call_id: &call_id,
@@ -125,3 +127,9 @@ async fn measure_rubric_agreement_with_human_labels() {
     println!("version={GRADING_VERSION} {a:?} rate={:?}", a.rate());
     assert_eq!(a.false_correct, 0, "the AI marked a wrong answer correct");
 }
+
+const GATE: Gate = Gate {
+    external_ai_enabled: true,
+    external_image_enabled: false,
+};
+const PERMIT: TransferPermit = GATE.permit_synthetic(ConsentItem::AiText).unwrap();

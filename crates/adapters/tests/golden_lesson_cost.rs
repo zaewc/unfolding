@@ -24,6 +24,7 @@ use unfolding_domain::ai::budget::Limits;
 use unfolding_domain::ai::output::{OutputError, StageError};
 use unfolding_domain::ai::*;
 use unfolding_domain::analysis::extraction::inventory::{Config, Entry, EntryType};
+use unfolding_domain::consent::{ConsentItem, Gate, TransferPermit};
 use unfolding_domain::learning::catalog::seed;
 use unfolding_domain::learning::explanation::{self, Explanation, ExplanationCache, Subject};
 use unfolding_domain::learning::lesson::{self, Excerpt, LessonError, LessonInput};
@@ -220,6 +221,7 @@ async fn measure(
             );
             let call_id = format!("golden-lesson-{}-{run}", concept.id);
             let context = CallContext {
+                permit: PERMIT,
                 account: "eval",
                 service: "golden-lesson-cost",
                 call_id: &call_id,
@@ -467,3 +469,9 @@ async fn report_average_lesson_credits() {
         average(costs.iter().map(|c| c.explanation), costs.len()),
     );
 }
+
+const GATE: Gate = Gate {
+    external_ai_enabled: true,
+    external_image_enabled: false,
+};
+const PERMIT: TransferPermit = GATE.permit_synthetic(ConsentItem::AiText).unwrap();

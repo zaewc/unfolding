@@ -7,6 +7,7 @@ use unfolding_domain::ai::budget::Limits;
 use unfolding_domain::ai::output::StageError;
 use unfolding_domain::ai::*;
 use unfolding_domain::analysis::extraction::inventory::{Config, Entry, EntryType};
+use unfolding_domain::consent::{ConsentItem, Gate, TransferPermit};
 use unfolding_domain::learning::catalog::seed;
 use unfolding_domain::learning::explanation::Explanation;
 use unfolding_domain::learning::lesson::*;
@@ -70,6 +71,7 @@ impl UsageLedger for Ledger {
 
 fn context() -> CallContext<'static> {
     CallContext {
+        permit: PERMIT,
         account: "account",
         service: "service",
         call_id: "call",
@@ -320,3 +322,9 @@ async fn lessons_longer_than_the_total_cap_are_refused() {
     let error = run(&provider, &evidenced(), &excerpts()).await.unwrap_err();
     assert!(matches!(error, LessonError::Stage(StageError::Output(_))));
 }
+
+const GATE: Gate = Gate {
+    external_ai_enabled: true,
+    external_image_enabled: false,
+};
+const PERMIT: TransferPermit = GATE.permit_synthetic(ConsentItem::AiText).unwrap();

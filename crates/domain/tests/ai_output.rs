@@ -8,6 +8,7 @@ use unfolding_domain::ai::output::{
     OutputError, StageError, check_reference, complete_valid, parse,
 };
 use unfolding_domain::ai::*;
+use unfolding_domain::consent::{ConsentItem, Gate, TransferPermit};
 
 /// 단계 출력 타입을 대신하는 골든셋 결과 형식.
 #[derive(Debug, Deserialize)]
@@ -189,6 +190,7 @@ async fn run(replies: Vec<Result<&str, ErrorKind>>) -> Run {
     };
     let ledger = Calls::default();
     let context = CallContext {
+        permit: PERMIT,
         account: "account",
         service: "service",
         call_id: "first",
@@ -293,3 +295,9 @@ async fn provider_errors_are_not_repaired() {
         assert_eq!(run.requests.len(), expected);
     }
 }
+
+const GATE: Gate = Gate {
+    external_ai_enabled: true,
+    external_image_enabled: false,
+};
+const PERMIT: TransferPermit = GATE.permit_synthetic(ConsentItem::AiText).unwrap();

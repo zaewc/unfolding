@@ -77,7 +77,8 @@ export function AnalysisReview({ screen, retry, onCommand }: {
       return;
     }
     startTransition(async () => {
-      const result = await onCommand(next);
+      // A network failure rejects the action call; show it like any other failure.
+      const result = await onCommand(next).catch((): CommandResult => "error");
       setFailed(result === "saved" ? null : FAILED[result]);
       if (result === "saved") {
         router.refresh();

@@ -134,6 +134,14 @@ async fn login_and_callback_are_limited_per_client_ip(pool: PgPool) {
         .unwrap()
     };
     limited_then_recovers(&app, &clock, || callback([203, 0, 113, 7])).await;
+    // A refused callback is not processed, so it leaves the state cookie alone.
+    let refused = app
+        .clone()
+        .oneshot(callback([203, 0, 113, 7]))
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(refused.headers().get(header::SET_COOKIE).is_none());
     // Another address has its own bucket; login shares the callback's.
     let other = app
         .clone()

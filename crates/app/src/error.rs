@@ -135,8 +135,9 @@ impl ApiError {
 
     /// `429 rate_limited` with `Retry-After` rounded up to whole seconds (at least 1).
     pub fn rate_limited(wait: std::time::Duration, request_id: RequestId) -> Self {
-        // Whole milliseconds first, so float noise in `wait` cannot add a second.
-        let secs = u64::try_from(wait.as_millis().div_ceil(1000)).unwrap_or(u64::MAX);
+        // Whole microseconds first: float noise (sub-µs) in `wait` cannot add a
+        // second, while any real remainder still rounds up.
+        let secs = u64::try_from(wait.as_micros().div_ceil(1_000_000)).unwrap_or(u64::MAX);
         Self {
             retry_after: Some(secs.max(1)),
             ..Self::new(ErrorKind::RateLimited, request_id)

@@ -384,7 +384,7 @@ GUI 도구(VS Code의 커밋 버튼 등)에서 `pnpm`·`cargo`를 못 찾으면 
 
 | 설정(`<burst>/<초>`, 각 1~86400) | 기본 | 대상과 키 |
 | --- | --- | --- |
-| `UNFOLDING_RATE_LIMIT_AUTH` | `20/60` | `GET /auth/github/login`·`/callback`, 클라이언트 IP별(두 라우트가 버킷 공유) |
+| `UNFOLDING_RATE_LIMIT_AUTH` | `20/60` | `GET /auth/github/login`·`/callback`, 클라이언트 IP별(두 라우트가 버킷 공유, burst 2 이상만 허용). 거절된 callback은 처리하지 않으므로 state 쿠키를 지우지 않는다 |
 | `UNFOLDING_RATE_LIMIT_GITHUB` | `30/60` | `POST /projects`·저장소 목록, 사용자별(버킷 공유, GitHub 쿼터 보호) |
 | `UNFOLDING_RATE_LIMIT_DOCUMENTS` | `10/60` | `POST /documents`·`POST /documents/{id}/preview`, 사용자별(버킷 공유) |
 | `UNFOLDING_RATE_LIMIT_WEBHOOK_FAILURES` | `10/60` | `POST /webhooks/github` 서명 실패, 클라이언트 IP별. 한도를 넘은 실패는 401 대신 429다. HMAC은 항상 검사하므로 같은 주소의 위조 요청이 정상 전달을 막지 못한다 |

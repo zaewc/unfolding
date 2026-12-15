@@ -66,6 +66,18 @@ async fn list<P: InstallationTokenProvider + Send + Sync + 'static>(
     query: Result<Query<ListQuery>, QueryRejection>,
 ) -> Result<Response, ApiError> {
     let fail = |kind| ApiError::new(kind, id.clone());
+    let active = match cookie_value(&headers, SESSION_COOKIE) {
+        Some(token) => sessions::validate(&state.pool, token, state.policy)
+            .await
+            .map_err(|_| fail(ErrorKind::Internal))?,
+        None => None,
+    }
+    .ok_or_else(|| fail(ErrorKind::Unauthorized))?;
+    // Malformed requests spend a token too.
+    state
+        .limit
+        .check(active.user_id)
+        .map_err(|wait| ApiError::rate_limited(wait, id.clone()))?;
     let (Ok(integration), Ok(Query(query))) = (Uuid::parse_str(&integration), query) else {
         return Err(fail(ErrorKind::InvalidRequest));
     };
@@ -78,17 +90,6 @@ async fn list<P: InstallationTokenProvider + Send + Sync + 'static>(
             .filter(|p| (1..=MAX_PAGE).contains(p) && !c.starts_with('+'))
             .ok_or_else(|| fail(ErrorKind::InvalidRequest))?,
     };
-    let active = match cookie_value(&headers, SESSION_COOKIE) {
-        Some(token) => sessions::validate(&state.pool, token, state.policy)
-            .await
-            .map_err(|_| fail(ErrorKind::Internal))?,
-        None => None,
-    }
-    .ok_or_else(|| fail(ErrorKind::Unauthorized))?;
-    state
-        .limit
-        .check(active.user_id)
-        .map_err(|wait| ApiError::rate_limited(wait, id.clone()))?;
     let page = match state.lister.list(active.user_id, integration, page).await {
         Ok(page) => page,
         Err(Error::RateLimited) => {

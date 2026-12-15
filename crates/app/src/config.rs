@@ -218,7 +218,12 @@ impl Config {
                     Err(_) => Err(format!("{name} must be valid Unicode")),
                 };
                 crate::rate_limit::Limits {
-                    auth_per_ip: rule("UNFOLDING_RATE_LIMIT_AUTH", defaults.auth_per_ip)?,
+                    // A login is two requests (login, callback) that share the bucket.
+                    auth_per_ip: rule("UNFOLDING_RATE_LIMIT_AUTH", defaults.auth_per_ip)
+                        .and_then(|r| match r.burst {
+                            1 => Err("UNFOLDING_RATE_LIMIT_AUTH needs a burst of at least 2 (login and callback)".into()),
+                            _ => Ok(r),
+                        })?,
                     github_per_user: rule("UNFOLDING_RATE_LIMIT_GITHUB", defaults.github_per_user)?,
                     documents_per_user: rule(
                         "UNFOLDING_RATE_LIMIT_DOCUMENTS",
@@ -484,7 +489,7 @@ mod tests {
         let limits = Config::from_lookup(env(&set)).unwrap().rate_limits;
         assert_eq!(limits.documents_per_user, Rule::new(3, 120));
         assert_eq!(limits.auth_per_ip, Limits::default().auth_per_ip);
-        for bad in ["", "0/60", "10", "10/0", "x/y"] {
+        for bad in ["", "0/60", "1/60", "10", "10/0", "x/y"] {
             let pairs = [("UNFOLDING_RATE_LIMIT_AUTH", bad)];
             let error = Config::from_lookup(env(&pairs)).unwrap_err();
             assert!(error.contains("UNFOLDING_RATE_LIMIT_AUTH"), "{bad}");

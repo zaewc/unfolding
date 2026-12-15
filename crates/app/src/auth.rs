@@ -186,15 +186,15 @@ async fn callback(
     headers: HeaderMap,
     query: Result<Query<CallbackQuery>, QueryRejection>,
 ) -> Response {
-    // The state cookie is single-use: every outcome, success or not, spends it.
+    // A refused callback is not processed: its state stays usable after `Retry-After`.
+    if let Err(wait) = auth.limit.check(ip) {
+        return with_cookies(ApiError::rate_limited(wait, id).into_response(), Vec::new());
+    }
+    // The state cookie is single-use: every processed outcome, success or not, spends it.
     let spent = clear_cookie(STATE_COOKIE, STATE_PATH, auth.secure());
-    let result = match (auth.limit.check(ip), query) {
-        (Err(wait), _) => Ok(with_cookies(
-            ApiError::rate_limited(wait, id).into_response(),
-            Vec::new(),
-        )),
-        (Ok(()), Ok(Query(query))) => complete_login(&auth, &headers, query).await,
-        (Ok(()), Err(_)) => Err(Failure::Invalid),
+    let result = match query {
+        Ok(Query(query)) => complete_login(&auth, &headers, query).await,
+        Err(_) => Err(Failure::Invalid),
     };
     let mut response = match result {
         Ok(response) => response,

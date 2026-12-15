@@ -107,9 +107,10 @@ impl<K: Hash + Eq> Limiter<K> {
 
     /// Takes one token for `key`, or returns how long until one is available.
     pub fn check(&self, key: K) -> Result<(), Duration> {
-        let now = (self.clock)();
         let full = f64::from(self.rule.burst);
         let mut guard = self.buckets.lock().unwrap_or_else(PoisonError::into_inner);
+        // Read under the lock so stored timestamps never move backward.
+        let now = (self.clock)();
         let buckets = &mut *guard;
         let known = buckets.keys.contains_key(&key);
         let due = buckets

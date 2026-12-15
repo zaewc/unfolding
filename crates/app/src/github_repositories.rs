@@ -29,6 +29,8 @@ pub struct RepositoryState<P> {
     pub pool: PgPool,
     pub policy: sessions::Policy,
     pub lister: Lister<P>,
+    /// Listings per user (#509): each page is a GitHub request.
+    pub limit: Arc<crate::rate_limit::Limiter<Uuid>>,
 }
 
 pub fn routes<P>(state: RepositoryState<P>) -> Router
@@ -83,6 +85,10 @@ async fn list<P: InstallationTokenProvider + Send + Sync + 'static>(
         None => None,
     }
     .ok_or_else(|| fail(ErrorKind::Unauthorized))?;
+    state
+        .limit
+        .check(active.user_id)
+        .map_err(|wait| ApiError::rate_limited(wait, id.clone()))?;
     let page = match state.lister.list(active.user_id, integration, page).await {
         Ok(page) => page,
         Err(Error::RateLimited) => {

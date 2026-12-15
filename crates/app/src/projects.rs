@@ -53,6 +53,8 @@ pub struct ProjectState<P> {
     pub policy: sessions::Policy,
     pub web_origin: String,
     pub lister: Lister<P>,
+    /// `POST /projects` per user (#509): each one asks GitHub to verify the selection.
+    pub limit: Arc<crate::rate_limit::Limiter<Uuid>>,
 }
 
 pub fn routes<P>(state: ProjectState<P>) -> Router
@@ -134,6 +136,10 @@ async fn create<P: InstallationTokenProvider + Send + Sync + 'static>(
     let fail = |kind| ApiError::new(kind, id.clone());
     require_web_origin(&headers, &state.web_origin, &id)?;
     let user = signed_in_user(&state.pool, state.policy, &headers, &id).await?;
+    state
+        .limit
+        .check(user)
+        .map_err(|wait| ApiError::rate_limited(wait, id.clone()))?;
     let body: CreateBody = body
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())

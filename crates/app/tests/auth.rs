@@ -70,6 +70,7 @@ async fn harness(pool: PgPool, web_origin: &str) -> Harness {
         http: http_client().unwrap(),
         policy: Policy::default(),
         web_origin: web_origin.into(),
+        limit: unfolding_app::rate_limit::Limiter::unlimited(),
     });
     Harness { app, pool, fake }
 }

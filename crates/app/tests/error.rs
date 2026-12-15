@@ -10,6 +10,7 @@ async fn error_taxonomy_maps_status_and_retry_policy() {
         (E::Unauthorized, 401, false),
         (E::Forbidden, 403, false),
         (E::BudgetExceeded, 429, false),
+        (E::RateLimited, 429, true),
         (E::ProviderUnavailable, 503, true),
         (E::InvalidEvidence, 422, false),
         (E::DeletionPending, 503, true),

@@ -29,6 +29,8 @@ pub struct Config {
     pub document_retention_days: i32,
     /// GitHub user ids that may read `GET /ai/spend` (#461). Empty: route off.
     pub operator_github_ids: Vec<i64>,
+    /// Request limits (#509), each `UNFOLDING_RATE_LIMIT_*` as `<burst>/<seconds>`.
+    pub rate_limits: crate::rate_limit::Limits,
 }
 
 #[derive(Debug)]
@@ -207,6 +209,27 @@ impl Config {
                 .map(|id| id.parse::<i64>().ok().filter(|n| *n > 0))
                 .collect::<Option<_>>()
                 .ok_or("UNFOLDING_OPERATOR_GITHUB_IDS must be comma-separated GitHub user ids")?,
+            rate_limits: {
+                let defaults = crate::rate_limit::Limits::default();
+                let rule = |name: &str, default: crate::rate_limit::Rule| match lookup(name) {
+                    Err(VarError::NotPresent) => Ok(default),
+                    Ok(v) => crate::rate_limit::Rule::parse(&v)
+                        .ok_or(format!("{name} must be <burst>/<seconds>, each 1 to 86400")),
+                    Err(_) => Err(format!("{name} must be valid Unicode")),
+                };
+                crate::rate_limit::Limits {
+                    auth_per_ip: rule("UNFOLDING_RATE_LIMIT_AUTH", defaults.auth_per_ip)?,
+                    github_per_user: rule("UNFOLDING_RATE_LIMIT_GITHUB", defaults.github_per_user)?,
+                    documents_per_user: rule(
+                        "UNFOLDING_RATE_LIMIT_DOCUMENTS",
+                        defaults.documents_per_user,
+                    )?,
+                    webhook_failures_per_ip: rule(
+                        "UNFOLDING_RATE_LIMIT_WEBHOOK_FAILURES",
+                        defaults.webhook_failures_per_ip,
+                    )?,
+                }
+            },
         })
     }
 }
@@ -447,6 +470,24 @@ mod tests {
         for bad in ["1", "yes", "TRUE", ""] {
             let pairs = [("UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED", bad)];
             assert!(Config::from_lookup(env(&pairs)).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn rate_limits_default_and_parse_burst_per_window() {
+        use crate::rate_limit::{Limits, Rule};
+        assert_eq!(
+            Config::from_lookup(env(&[])).unwrap().rate_limits,
+            Limits::default()
+        );
+        let set = [("UNFOLDING_RATE_LIMIT_DOCUMENTS", "3/120")];
+        let limits = Config::from_lookup(env(&set)).unwrap().rate_limits;
+        assert_eq!(limits.documents_per_user, Rule::new(3, 120));
+        assert_eq!(limits.auth_per_ip, Limits::default().auth_per_ip);
+        for bad in ["", "0/60", "10", "10/0", "x/y"] {
+            let pairs = [("UNFOLDING_RATE_LIMIT_AUTH", bad)];
+            let error = Config::from_lookup(env(&pairs)).unwrap_err();
+            assert!(error.contains("UNFOLDING_RATE_LIMIT_AUTH"), "{bad}");
         }
     }
 

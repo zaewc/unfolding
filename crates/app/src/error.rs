@@ -15,6 +15,8 @@ pub enum ErrorKind {
     Unauthorized,
     Forbidden,
     BudgetExceeded,
+    /// Too many requests from this client or user (#509); see `ApiError::rate_limited`.
+    RateLimited,
     ProviderUnavailable,
     InvalidEvidence,
     DeletionPending,
@@ -61,6 +63,13 @@ impl ErrorKind {
                 "사용 한도에 도달했습니다.",
                 "사용량과 재개 가능 시점을 확인해 주세요.",
                 false,
+            ),
+            Self::RateLimited => (
+                S::TOO_MANY_REQUESTS,
+                "rate_limited",
+                "요청이 너무 많습니다.",
+                "잠시 후 다시 시도해 주세요.",
+                true,
             ),
             Self::ProviderUnavailable => (
                 S::SERVICE_UNAVAILABLE,
@@ -111,11 +120,27 @@ impl ErrorKind {
 pub struct ApiError {
     pub kind: ErrorKind,
     pub request_id: RequestId,
+    /// Whole seconds for `Retry-After`; set only by `rate_limited`.
+    retry_after: Option<u64>,
 }
 
 impl ApiError {
     pub fn new(kind: ErrorKind, request_id: RequestId) -> Self {
-        Self { kind, request_id }
+        Self {
+            kind,
+            request_id,
+            retry_after: None,
+        }
+    }
+
+    /// `429 rate_limited` with `Retry-After` rounded up to whole seconds (at least 1).
+    pub fn rate_limited(wait: std::time::Duration, request_id: RequestId) -> Self {
+        // Whole milliseconds first, so float noise in `wait` cannot add a second.
+        let secs = u64::try_from(wait.as_millis().div_ceil(1000)).unwrap_or(u64::MAX);
+        Self {
+            retry_after: Some(secs.max(1)),
+            ..Self::new(ErrorKind::RateLimited, request_id)
+        }
     }
 }
 
@@ -136,7 +161,7 @@ struct ErrorBody {
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let (status, code, message, action, retryable) = self.kind.details();
-        (
+        let mut response = (
             status,
             Json(ErrorEnvelope {
                 error: ErrorBody {
@@ -148,6 +173,12 @@ impl IntoResponse for ApiError {
                 },
             }),
         )
-            .into_response()
+            .into_response();
+        if let Some(secs) = self.retry_after {
+            response
+                .headers_mut()
+                .insert(axum::http::header::RETRY_AFTER, secs.into());
+        }
+        response
     }
 }

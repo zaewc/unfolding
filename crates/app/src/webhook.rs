@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use unfolding_adapters::{db::PgPool, jobs, webhooks};
 
 use crate::error::{ApiError, ErrorKind, RequestId};
+use crate::rate_limit::{ClientIp, Limiter};
 
 pub const JOB_KIND: &str = "development_event.process";
 const MAX_BODY: usize = 1024 * 1024;
@@ -27,6 +28,9 @@ pub struct WebhookState {
     pub pool: PgPool,
     pub secret: Vec<u8>,
     pub installation_scope: Option<(i64, &'static str)>,
+    /// Failed signatures per client IP (#509). An IP that is out is refused before
+    /// the HMAC runs; a valid delivery never takes a token.
+    pub failures: std::sync::Arc<Limiter<std::net::IpAddr>>,
 }
 
 pub fn routes(state: WebhookState) -> Router {
@@ -56,14 +60,18 @@ fn event_name(headers: &HeaderMap) -> Option<&str> {
 async fn receive(
     State(state): State<WebhookState>,
     Extension(id): Extension<RequestId>,
+    ClientIp(ip): ClientIp,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<StatusCode, ApiError> {
     let fail = |kind| ApiError::new(kind, id.clone());
+    let limited = |wait| ApiError::rate_limited(wait, id.clone());
+    state.failures.peek(&ip).map_err(limited)?;
     let signed = header(&headers, "x-hub-signature-256")
         .is_some_and(|sig| webhooks::verify_signature(&state.secret, &body, sig));
     if !signed {
         tracing::warn!("webhook_signature_rejected");
+        state.failures.check(ip).map_err(limited)?;
         return Err(fail(ErrorKind::Unauthorized));
     }
     let (Some(delivery), Some(event)) = (delivery_id(&headers), event_name(&headers)) else {

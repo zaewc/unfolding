@@ -82,6 +82,7 @@ async fn app(pool: &PgPool, tokens: Result<(), TokenError>, mode: &'static str) 
             http: unfolding_adapters::github_oauth::http_client().unwrap(),
             api_base,
         },
+        limit: unfolding_app::rate_limit::Limiter::unlimited(),
     }))
 }
 

@@ -43,6 +43,8 @@ pub struct DocumentState {
     /// Required: there is deliberately no default cap.
     pub max_bytes: u64,
     pub retention_days: i32,
+    /// Uploads per user (#509).
+    pub limit: Arc<crate::rate_limit::Limiter<uuid::Uuid>>,
 }
 
 pub fn routes(state: DocumentState) -> Router {
@@ -114,6 +116,10 @@ async fn upload(
 ) -> Result<Response, ApiError> {
     require_web_origin(&headers, &state.web_origin, &id)?;
     let user = signed_in_user(&state.pool, state.policy, &headers, &id).await?;
+    state
+        .limit
+        .check(user)
+        .map_err(|wait| ApiError::rate_limited(wait, id.clone()))?;
     let content_type = headers
         .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())

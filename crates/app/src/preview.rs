@@ -125,6 +125,8 @@ pub struct PreviewState {
     pub cipher: Arc<dyn CredentialCipher>,
     pub config: PreviewConfig,
     pub parser: OcrParser,
+    /// Previews per user (#509): each one parses, and may OCR, in this process.
+    pub limit: Arc<crate::rate_limit::Limiter<uuid::Uuid>>,
 }
 
 pub fn routes(state: PreviewState) -> Router {
@@ -188,6 +190,10 @@ async fn preview(
 ) -> Result<Response, ApiError> {
     require_web_origin(&headers, &state.web_origin, &id)?;
     let user = signed_in_user(&state.pool, state.policy, &headers, &id).await?;
+    state
+        .limit
+        .check(user)
+        .map_err(|wait| ApiError::rate_limited(wait, id.clone()))?;
     let doc = uuid::Uuid::parse_str(&doc).map_err(|_| api(ErrorKind::NotFound, &id))?;
     let request: PreviewRequest = serde_json::from_slice(&body)
         .ok()

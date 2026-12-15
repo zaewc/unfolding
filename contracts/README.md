@@ -26,6 +26,7 @@
 JSON으로 직렬화한다. 분류는 입력·인증·인가·예산·공급자·근거·삭제·404·405·내부 오류다.
 안내는 정적 문자열이며 내부 스택·공급자 원문을 받는 필드는 없다. 요청 ID는 상관관계 식별자다.
 HTTP 상태·재시도 정책의 정본은 Rust 타입이며 실제 기능의 구현을 뜻하지 않는다.
+**[확인]** 2026-12-15 #509 요청 한도를 넘으면 `429 rate_limited`(`retryable: true`)와 `Retry-After`(RFC 9110 §10.2.3 delay-seconds)로 답한다(출처: `crates/app/src/error.rs`, `crates/app/tests/rate_limit.rs`). 예산 소진 `429 budget_exceeded`(재시도 불가)와는 다른 코드다. 대상 라우트와 설정은 [개발 환경](../docs/development.md#요청-한도--509)에 있다.
 **[확인]** 2026-11-28 `/health`는 `{"status":"ok"}`를 반환한다. DB·공급자 readiness 검사는 아니다.
 모든 응답의 `X-Request-Id`는 오류 body의 request_id와 일치한다. 입력 ID는 1–64자의 영문·숫자·
 `-_.`만 허용하고, 누락·중복·그 외 값은 새 UUID로 바꾼다. 인증·인가의 근거로 사용하지 않는다.

@@ -92,6 +92,7 @@ async fn app(pool: &PgPool, mode: &'static str) -> axum::Router {
             http: unfolding_adapters::github_oauth::http_client().unwrap(),
             api_base,
         },
+        limit: unfolding_app::rate_limit::Limiter::unlimited(),
     }))
 }
 

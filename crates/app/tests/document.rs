@@ -24,6 +24,7 @@ fn app(pool: &PgPool) -> axum::Router {
         cipher: Arc::new(EnvelopeCipher::new("k1", vec![("k1".to_owned(), [3; 32])]).unwrap()),
         max_bytes: 64,
         retention_days: 14,
+        limit: unfolding_app::rate_limit::Limiter::unlimited(),
     }))
 }
 

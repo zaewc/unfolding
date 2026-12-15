@@ -378,6 +378,23 @@ GUI 도구(VS Code의 커밋 버튼 등)에서 `pnpm`·`cargo`를 못 찾으면 
 - **[제안]** 공급자 계정(`account`)은 묶음 기준이 아니어서 계정이 달라도 합쳐진다. 계정별 보기가 필요하면 후속 이슈로 추가한다.
 - 범위는 최대 366일이다. 응답에 프롬프트·저장소 내용은 없고, 로그에 사용자 id를 남기지 않는다.
 
+## 요청 한도 — #509
+
+**[확인]** 2026-12-15 #509 1단계: 아래 라우트는 프로세스 안 토큰 버킷으로 요청 수를 제한한다. 버킷이 비면 공통 오류 형식의 `429 rate_limited`(`retryable: true`)와 `Retry-After`(RFC 9110 §10.2.3의 delay-seconds 형식, 토큰 하나가 돌아올 때까지를 초 단위로 올림)로 답한다. 응답과 로그에는 요청 내용·IP·사용자 id·토큰이 없다(출처: `crates/app/src/rate_limit.rs`, `crates/app/src/error.rs`, `crates/app/tests/rate_limit.rs`의 60초·59초 뒤 `Retry-After` 검사). 새 의존성은 없다.
+
+| 설정(`<burst>/<초>`, 각 1~86400) | 기본 | 대상과 키 |
+| --- | --- | --- |
+| `UNFOLDING_RATE_LIMIT_AUTH` | `20/60` | `GET /auth/github/login`·`/callback`, 클라이언트 IP별(두 라우트가 버킷 공유, burst 2 이상만 허용). 거절된 callback은 처리하지 않으므로 state 쿠키를 지우지 않는다 |
+| `UNFOLDING_RATE_LIMIT_GITHUB` | `30/60` | `POST /projects`·저장소 목록, 사용자별(버킷 공유, GitHub 쿼터 보호) |
+| `UNFOLDING_RATE_LIMIT_DOCUMENTS` | `10/60` | `POST /documents`·`POST /documents/{id}/preview`, 사용자별(버킷 공유) |
+| `UNFOLDING_RATE_LIMIT_WEBHOOK_FAILURES` | `10/60` | `POST /webhooks/github` 서명 실패, 클라이언트 IP별. 한도를 넘은 실패는 401 대신 429다. HMAC은 항상 검사하므로 같은 주소의 위조 요청이 정상 전달을 막지 못한다 |
+
+- 사용자별 한도는 세션 확인 뒤, 입력 검사와 GitHub·저장소 호출 전에 토큰을 쓴다. 잘못된 요청도 토큰을 쓴다.
+- 클라이언트 IP는 TCP 상대 주소이고 `X-Forwarded-For`는 믿지 않는다. IPv6는 /64 단위로 묶는다.
+- 추적하는 키는 최대 10만 개다. 이 수에 이르면 새 키가 가득 찬 버킷을 지운다(초당 최대 1회). 지울 것이 없으면 새 키는 버킷 하나를 함께 쓴다. 이미 추적 중인 키의 버킷은 유지되고, 한도는 닫힌 쪽으로 실패한다.
+- **[미결정]** 기본 수치, 프록시 뒤 IP 출처(신뢰할 전달 헤더), 다중 replica 운영 여부는 소유자 결정이 필요하다(#509 이슈 코멘트로 질문). **[추론]** 버킷은 프로세스 메모리에 있어 replica가 N개면 실제 한도는 N배이고 재시작하면 초기화된다. 공유 저장소는 replica가 둘 이상이 될 때의 확장 경로다.
+- 사용자별 문서 수·총 용량 상한과 동시 미리보기 상한은 #509 2단계다.
+
 ## 문서 파싱 job — #291
 
 **[확인]** 2026-12-01 저장된 문서를 백그라운드로 파싱하고 결과를 저장한다(AI 호출·마스킹·OCR·UI 없음).

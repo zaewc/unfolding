@@ -17,6 +17,7 @@ fn app(pool: &PgPool) -> Router {
         pool: pool.clone(),
         secret: SECRET.to_vec(),
         installation_scope: Some((10, "development")),
+        failures: unfolding_app::rate_limit::Limiter::unlimited(),
     }))
 }
 

@@ -67,6 +67,7 @@ fn app(pool: &PgPool) -> axum::Router {
             cipher: cipher(),
             max_bytes: 1 << 20,
             retention_days: 14,
+            limit: unfolding_app::rate_limit::Limiter::unlimited(),
         })
         .merge(parse_routes(ParseState {
             pool: pool.clone(),
@@ -83,6 +84,7 @@ fn app(pool: &PgPool) -> axum::Router {
             cipher: cipher(),
             config: PreviewConfig(config()),
             parser: Default::default(),
+            limit: unfolding_app::rate_limit::Limiter::unlimited(),
         })),
     )
 }

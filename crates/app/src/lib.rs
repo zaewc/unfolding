@@ -18,6 +18,7 @@ pub mod panic_hook;
 pub mod preview;
 pub mod projects;
 pub mod purge;
+pub mod rate_limit;
 pub mod spend;
 pub mod webhook;
 pub mod worker;

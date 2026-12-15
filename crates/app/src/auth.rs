@@ -28,6 +28,7 @@ use unfolding_adapters::github_oauth::{
 use unfolding_adapters::{identities, sessions};
 
 use crate::error::{ApiError, ErrorKind, RequestId};
+use crate::rate_limit::{ClientIp, Limiter};
 
 pub const SESSION_COOKIE: &str = "unfolding_session";
 pub const STATE_COOKIE: &str = "unfolding_oauth_state";
@@ -43,6 +44,9 @@ pub struct AuthState {
     pub policy: sessions::Policy,
     /// Browser origin of the web app, e.g. `http://127.0.0.1:3000`.
     pub web_origin: String,
+    /// Login and callback requests per client IP (#509): the callback spends the
+    /// App's client secret at GitHub's token endpoint.
+    pub limit: std::sync::Arc<Limiter<std::net::IpAddr>>,
 }
 
 impl AuthState {
@@ -109,7 +113,11 @@ pub(crate) fn with_cookies(mut response: Response, cookies: Vec<HeaderValue>) ->
 async fn login(
     State(auth): State<AuthState>,
     Extension(id): Extension<RequestId>,
+    ClientIp(ip): ClientIp,
 ) -> Result<Response, ApiError> {
+    auth.limit
+        .check(ip)
+        .map_err(|wait| ApiError::rate_limited(wait, id.clone()))?;
     let state = sessions::random_token().map_err(|_| error(ErrorKind::Internal, &id))?;
     let url = github_oauth::authorize_url(&auth.app, &auth.endpoints, &state);
     Ok(with_cookies(
@@ -173,10 +181,16 @@ fn github_failure(failure: &GithubError) -> Failure {
 
 async fn callback(
     State(auth): State<AuthState>,
+    Extension(id): Extension<RequestId>,
+    ClientIp(ip): ClientIp,
     headers: HeaderMap,
     query: Result<Query<CallbackQuery>, QueryRejection>,
 ) -> Response {
-    // The state cookie is single-use: every outcome, success or not, spends it.
+    // A refused callback is not processed: its state stays usable after `Retry-After`.
+    if let Err(wait) = auth.limit.check(ip) {
+        return with_cookies(ApiError::rate_limited(wait, id).into_response(), Vec::new());
+    }
+    // The state cookie is single-use: every processed outcome, success or not, spends it.
     let spent = clear_cookie(STATE_COOKIE, STATE_PATH, auth.secure());
     let result = match query {
         Ok(Query(query)) => complete_login(&auth, &headers, query).await,

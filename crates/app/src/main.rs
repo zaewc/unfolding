@@ -1,5 +1,7 @@
 use tracing_subscriber::{Layer, layer::SubscriberExt, util::SubscriberInitExt};
-use unfolding_app::{auth::AuthState, config::Config, http::router_with, worker};
+use unfolding_app::{
+    auth::AuthState, config::Config, http::router_with, rate_limit::Limiter, worker,
+};
 
 const USAGE: &str = "usage: unfolding-app [api|worker]";
 
@@ -30,6 +32,10 @@ async fn serve_api(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind(config.bind).await?;
     tracing::info!(address = %listener.local_addr()?, "api_listening");
     let mut extra = axum::Router::new();
+    // One bucket set per group (#509); routes in a group share a user's tokens.
+    let limits = config.rate_limits;
+    let github_limit = std::sync::Arc::new(Limiter::new(limits.github_per_user));
+    let document_limit = std::sync::Arc::new(Limiter::new(limits.documents_per_user));
     if config.github.is_some() || config.webhook_secret.is_some() {
         let url = config.database_url.as_ref().ok_or(
             "UNFOLDING_DATABASE_URL is required when GitHub login or webhooks are configured",
@@ -72,6 +78,7 @@ async fn serve_api(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                             cipher: cipher.clone(),
                             config: parse,
                             parser: unfolding_adapters::pdf_ocr::OcrParser::from_env(),
+                            limit: document_limit.clone(),
                         },
                     ));
                 }
@@ -84,6 +91,7 @@ async fn serve_api(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                         cipher,
                         max_bytes,
                         retention_days: config.document_retention_days,
+                        limit: document_limit,
                     },
                 ));
                 if let Some(settings) = unfolding_app::document_parse::ParseSettings::from_env()? {
@@ -164,6 +172,7 @@ async fn serve_api(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                         http: unfolding_adapters::github_oauth::http_client()?,
                         api_base: "https://api.github.com".into(),
                     },
+                    limit: github_limit.clone(),
                 }));
                 // Project creation re-verifies the selection with the same credentials (#286).
                 if let Some(credentials) =
@@ -181,6 +190,7 @@ async fn serve_api(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                                 http: unfolding_adapters::github_oauth::http_client()?,
                                 api_base: "https://api.github.com".into(),
                             },
+                            limit: github_limit,
                         },
                     ));
                 }
@@ -196,6 +206,7 @@ async fn serve_api(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 http: unfolding_adapters::github_oauth::http_client()?,
                 policy: Default::default(),
                 web_origin: config.web_origin.clone(),
+                limit: std::sync::Arc::new(Limiter::new(limits.auth_per_ip)),
             }));
         }
         if let Some(secret) = &config.webhook_secret {
@@ -205,6 +216,7 @@ async fn serve_api(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                     pool,
                     secret: secret.expose().as_bytes().to_vec(),
                     installation_scope: config.webhook_installation_scope,
+                    failures: std::sync::Arc::new(Limiter::new(limits.webhook_failures_per_ip)),
                 },
             ));
         }
@@ -213,6 +225,8 @@ async fn serve_api(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         tracing::warn!("auth_routes_disabled");
     }
     let app = router_with(extra);
+    // The peer address keys the per-IP limits; forwarded headers are not trusted.
+    let app = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown())
         .await?;

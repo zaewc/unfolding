@@ -2,10 +2,10 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useTransition } from "react";
+import { useState, useTransition } from "react";
 import {
-  type CandidateKind, type ReviewItem, type ReviewScreen,
-  EVIDENCE_LABEL, applyOverrides,
+  type CandidateKind, type Override, type ReviewItem, type ReviewScreen,
+  EVIDENCE_LABEL, applyOverrides, validateOverride,
 } from "@/entities/analysis-review";
 
 const SCREEN_COPY = {
@@ -17,15 +17,23 @@ const SCREEN_COPY = {
 const SECTION: Record<CandidateKind, string> = { feature: "기능", technology: "기술" };
 const STATUS: Record<ReviewItem["status"], string> = { candidate: "확인 전", accepted: "수용함", hidden: "숨김", wrong: "잘못됨 표시" };
 
-export type ReviewCommand = "accept" | "rename" | "merge" | "hide" | "wrong" | "restore";
+/** Commands without text input; rename, merge and wrong wait for their input UI. */
+export type ReviewCommand = "accept" | "hide" | "restore";
+export type CommandResult = "saved" | "invalid" | "error";
+
+const FAILED: Record<Exclude<CommandResult, "saved">, string> = {
+  invalid: "저장하지 않았습니다. 이 항목은 현재 분석 결과에서 판정할 수 없습니다. 새로고침한 뒤 다시 확인해 주세요.",
+  error: "판정을 저장하지 못했습니다. 잠시 뒤 다시 시도해 주세요.",
+};
 
 export function AnalysisReview({ screen, retry, onCommand }: {
   screen: ReviewScreen;
   retry?: () => void;
-  onCommand?: (command: ReviewCommand, item: ReviewItem) => void;
+  onCommand?: (override: Override) => Promise<CommandResult>;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
+  const [failed, setFailed] = useState<string | null>(null);
 
   if (screen.kind !== "review") {
     const copy = SCREEN_COPY[screen.kind];
@@ -61,6 +69,22 @@ export function AnalysisReview({ screen, retry, onCommand }: {
   }
 
   const { items, orphaned } = applyOverrides(screen.snapshot, screen.overrides);
+  const run = onCommand && ((command: ReviewCommand, item: ReviewItem) => {
+    const next: Override = { targetId: item.id, seenName: item.analysisName, kind: command };
+    // Pre-check only: the API validates again against the snapshot it holds.
+    if (validateOverride(screen.snapshot, screen.overrides, next) !== null) {
+      setFailed(FAILED.invalid);
+      return;
+    }
+    startTransition(async () => {
+      // A network failure rejects the action call; show it like any other failure.
+      const result = await onCommand(next).catch((): CommandResult => "error");
+      setFailed(result === "saved" ? null : FAILED[result]);
+      if (result === "saved") {
+        router.refresh();
+      }
+    });
+  });
   return (
     <main>
       <h1>분석 결과 확인</h1>
@@ -71,6 +95,7 @@ export function AnalysisReview({ screen, retry, onCommand }: {
           <p>내 수정은 지우지 않고 보관했습니다. 같은 항목이 다시 발견되면 다시 적용합니다.</p>
         </section>
       )}
+      {failed && <p role="alert">{failed}</p>}
       {(["feature", "technology"] as const).map((kind) => {
         const list = items.filter((i) => i.kind === kind);
         return (
@@ -78,7 +103,7 @@ export function AnalysisReview({ screen, retry, onCommand }: {
             <h2 id={`review-${kind}`}>{SECTION[kind]} 후보 {list.length}개</h2>
             {list.length === 0 ? <p className="note">확인된 {SECTION[kind]} 후보가 없습니다.</p> : (
               <ul>
-                {list.map((item) => <ReviewRow key={item.id} item={item} onCommand={onCommand} />)}
+                {list.map((item) => <ReviewRow key={item.id} item={item} pending={pending} onCommand={run} />)}
               </ul>
             )}
           </section>
@@ -88,7 +113,11 @@ export function AnalysisReview({ screen, retry, onCommand }: {
   );
 }
 
-function ReviewRow({ item, onCommand }: { item: ReviewItem; onCommand?: (command: ReviewCommand, item: ReviewItem) => void }) {
+function ReviewRow({ item, pending, onCommand }: {
+  item: ReviewItem;
+  pending: boolean;
+  onCommand?: (command: ReviewCommand, item: ReviewItem) => void;
+}) {
   const status = STATUS[item.status];
   return (
     <li className="my-3 border-b border-border pb-3">
@@ -103,8 +132,8 @@ function ReviewRow({ item, onCommand }: { item: ReviewItem; onCommand?: (command
       {item.recheck.map((reason) => <p key={reason} role="note">재확인 필요: {reason}</p>)}
       {onCommand && (
         <div className="flex flex-wrap gap-2">
-          {(item.status === "candidate" || item.status === "accepted" ? ["accept", "rename", "merge", "hide", "wrong"] as const : ["rename", "restore"] as const).map((command) => (
-            <button key={command} className="button" onClick={() => { onCommand(command, item); }}>
+          {(item.status === "candidate" ? ["accept", "hide"] as const : item.status === "accepted" ? ["hide", "restore"] as const : ["restore"] as const).map((command) => (
+            <button key={command} className="button" disabled={pending} onClick={() => { onCommand(command, item); }}>
               {COMMAND_LABEL[command]}
             </button>
           ))}
@@ -115,7 +144,7 @@ function ReviewRow({ item, onCommand }: { item: ReviewItem; onCommand?: (command
 }
 
 const COMMAND_LABEL: Record<ReviewCommand, string> = {
-  accept: "수용", rename: "이름 수정", merge: "다른 항목과 병합", hide: "숨기기", wrong: "잘못됨 표시", restore: "되돌리기",
+  accept: "수용", hide: "숨기기", restore: "되돌리기",
 };
 
 export function ReviewLoading() {

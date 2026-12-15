@@ -91,3 +91,32 @@ async fn fallback_errors_keep_request_context_without_echoing_input() {
         assert!(!body.to_string().contains("private-input"));
     }
 }
+
+#[tokio::test]
+async fn every_response_carries_security_headers() {
+    for (method, uri, status) in [
+        ("GET", "/health", StatusCode::OK),
+        ("POST", "/health", StatusCode::METHOD_NOT_ALLOWED),
+        ("GET", "/missing", StatusCode::NOT_FOUND),
+    ] {
+        let response = router()
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(uri)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status);
+        let headers = response.headers();
+        assert_eq!(headers["x-content-type-options"], "nosniff");
+        assert_eq!(headers["referrer-policy"], "no-referrer");
+        assert_eq!(
+            headers["content-security-policy"],
+            "default-src 'none'; frame-ancestors 'none'"
+        );
+        assert_eq!(headers["x-frame-options"], "DENY");
+    }
+}

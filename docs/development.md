@@ -281,6 +281,7 @@ API `GET /auth/session`에 전달해 상태를 정하고, 토큰 형식이 아�
 "다시 시도해도 해결되지 않습니다"를 보인다. 실패하면 쿠키를 지우지 않아 브라우저는 로그아웃으로 보이는데 세션이 살아 있는 상태를 막는다.
 
 웹 환경 변수: `UNFOLDING_API_ORIGIN`(기본 `http://127.0.0.1:3001`), `UNFOLDING_WEB_ORIGIN`(기본 `http://127.0.0.1:3000`, API의 같은 이름과 **정확히 같아야** 로그아웃이 통과한다).
+**[확인]** 2026-12-15 API는 loopback(`localhost`·`127.0.0.0/8`·`[::1]`)이 아닌 `http://` `UNFOLDING_WEB_ORIGIN`을 시작 시 거부한다(`crates/app/src/config.rs` `web_origin`, #510). 쿠키가 `Secure`로 나가려면 운영 origin은 `https://`여야 한다.
 `src/shared/api/api.ts`가 서버에서만 쓰인다는 점은 주석으로만 지켜진다(`server-only` 패키지는 별도 검토 필요).
 
 **[확인]** 2026-11-28 자동 테스트(`pnpm test:web`, Node 내장 러너, 의존성 없음, CI의 web job에서 실행) 8개:

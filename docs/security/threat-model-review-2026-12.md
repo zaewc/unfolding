@@ -1,7 +1,7 @@
 # 위협 모델 점검 — 2026-12
 
 > **[확인]** 2026-12-15 `main`(`195d79e`)의 구현을 [보안·개인정보 정책](../architecture/security-and-privacy.md)과 [Developer Data Privacy](developer-data-privacy.md)의 통제에 대조했다 ([#66](https://github.com/zaewc/unfolding/issues/66)). 코드를 읽고 `grep`으로 확인한 결과이며 침투 테스트·운영 환경 점검·외부 감사가 아니다.
-> **[확인]** 통제 대부분(세션·Origin·소유자 검사·webhook 서명·비밀 마스킹·삭제 차단·prompt 경계)은 코드와 테스트로 갖춰져 있다. 확인된 갭은 3건이며 각각 이슈로 등록했다: [#509](https://github.com/zaewc/unfolding/issues/509) 요청 제한·quota, [#510](https://github.com/zaewc/unfolding/issues/510) 보안 헤더·https 쿠키, [#511](https://github.com/zaewc/unfolding/issues/511) 외부 전송 게이트의 호출 경계 강제(2026-12-15 provider 호출 경계 부분 반영, 동의 항목 대응과 job 연결은 남음). 기존 [#67](https://github.com/zaewc/unfolding/issues/67)이 다루는 잔존 데이터 갭 1건은 새 이슈를 만들지 않았다.
+> **[확인]** 통제 대부분(세션·Origin·소유자 검사·webhook 서명·비밀 마스킹·삭제 차단·prompt 경계)은 코드와 테스트로 갖춰져 있다. 확인된 갭은 3건이며 각각 이슈로 등록했다: [#509](https://github.com/zaewc/unfolding/issues/509) 요청 제한·quota, [#510](https://github.com/zaewc/unfolding/issues/510) 보안 헤더·https 쿠키(2026-12-15 API·웹 헤더와 origin 거부 반영, 웹 CSP 강제 전환은 owner 결정 대기), [#511](https://github.com/zaewc/unfolding/issues/511) 외부 전송 게이트의 호출 경계 강제(2026-12-15 provider 호출 경계 부분 반영, 동의 항목 대응과 job 연결은 남음). 기존 [#67](https://github.com/zaewc/unfolding/issues/67)이 다루는 잔존 데이터 갭 1건은 새 이슈를 만들지 않았다.
 > **[제안]** 이 문서는 "안전하다"는 보증이 아니다. 아래 상태는 열거한 통제의 코드 존재 여부이고, 갭 이슈가 닫히기 전에는 운영 환경에 실제 사용자 데이터를 두지 않는다.
 
 ## 범위와 방법
@@ -42,8 +42,8 @@
 | 26 | 오류 응답이 내용을 노출하지 않음 | 확인 | 고정 코드·문구·요청 ID(`error.rs:130-153`). 문서·파서·마스커 route 출력 점검은 #303에서 수행. `Query`/`Path` 추출 거부는 axum 기본 응답이지만 사용자가 보낸 값 외 내용이 없다(`document.rs:111`) |
 | 27 | 웹 렌더링: 서버 응답·모델 출력을 raw HTML로 넣지 않음 | 확인 | `apps/web`(prototype 제외)에서 `dangerouslySetInnerHTML`·`innerHTML`·`window.open` 없음. 세션 쿠키는 서버 컴포넌트에서만 사용(`apps/web/src/shared/api/api.ts:1-6`) |
 | 28 | 요청 속도 제한·사용자별 quota·동시 실행 상한 | **갭** | 자체 제한 없음. GitHub 응답의 `Retry-After`만 전달한다(`projects.rs:120`). 익명 callback의 GitHub 토큰 교환(`auth.rs:221`), 프로젝트·저장소 목록의 GitHub 호출(`projects.rs:146`, `github_repositories.rs:86`), 업로드(고유 PDF 개수·총량 제한 없음, `document_store.rs:68-117`), preview(요청마다 `spawn_blocking`+OCR 자식 프로세스, `preview.rs:225`, `pdf_ocr.rs:70`) → [#509](https://github.com/zaewc/unfolding/issues/509) |
-| 29 | 보안 응답 헤더(CSP·`nosniff`·`frame-ancestors`·Referrer-Policy·HSTS) | **갭** | API(`http.rs:29-37`)·웹(`next.config`·middleware 없음) 모두 설정하지 않는다 → [#510](https://github.com/zaewc/unfolding/issues/510) |
-| 30 | https 아닌 origin에서 Secure 쿠키가 꺼지는 것을 막는 장치 | **갭** | `Secure`는 origin이 `https://`일 때만 붙고(`auth.rs:49-51`) 기본값은 `http://127.0.0.1:3000`(`config.rs:134-138`). 시작 시 거부·경고가 없다 → #510 |
+| 29 | 보안 응답 헤더(CSP·`nosniff`·`frame-ancestors`·Referrer-Policy·HSTS) | 부분 | 2026-12-15부터 API는 모든 응답에 헤더 4종을 붙이고(`http.rs` `SECURITY_HEADERS`), 웹은 `next.config.ts`로 `frame-ancestors`·`nosniff`·Referrer-Policy·Permissions-Policy를 강제하고 전체 CSP는 report-only, HSTS는 https 요청에만 보낸다. 남은 것은 CSP 강제 전환(owner 결정) → [#510](https://github.com/zaewc/unfolding/issues/510) |
+| 30 | https 아닌 origin에서 Secure 쿠키가 꺼지는 것을 막는 장치 | 확인 | `Secure`는 origin이 `https://`일 때만 붙는다(`auth.rs:49-51`). 2026-12-15부터 loopback이 아닌 `http://` origin은 시작 시 설정 오류로 거부된다(`config.rs` `web_origin`, #510). 거부 대 경고는 owner 확인 대기 |
 
 ## 발견 사항 (심각도 순)
 
@@ -62,9 +62,12 @@
 
 ### 3. [P2] 보안 헤더 없음, 비-https 쿠키 구성을 막지 않음 — [#510](https://github.com/zaewc/unfolding/issues/510)
 
-- **[확인]** API·웹이 어떤 보안 헤더도 설정하지 않고(위 29), `Secure` 쿠키는 origin 설정에만 의존한다(위 30). 웹이 raw HTML을 렌더링하지 않아(위 27) 즉시 악용 경로는 찾지 못했다. 방어 심층 항목이다.
-- **[확인]** 2026-12-15 반영(#510 웹 단계): 웹의 모든 경로가 `Content-Security-Policy: frame-ancestors 'none'`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`(카메라·마이크·위치·결제·USB 차단)를 보내고, 전체 CSP(`default-src 'self'` 등)는 `Content-Security-Policy-Report-Only`로 보낸다. HSTS(`max-age=31536000`)는 프록시가 `x-forwarded-proto: https`를 넘길 때만 붙는다. 근거: `apps/web/src/_app/security-headers.ts`·`.test.ts`, `apps/web/next.config.ts`, `next start` 응답 헤더 확인, `pnpm a11y` 80 page checks 0 위반.
-- **[미결정]** CSP 강제 전환: SSR이 `style` 속성(`Atlas.tsx` 등)을 내고 Next.js가 인라인 스크립트를 써서 그대로 강제하면 깨진다(**[추론]**). nonce(미들웨어) 또는 스타일 `'unsafe-inline'` 허용 중 방식과 시점은 owner 결정이며, 위반 보고 수집 endpoint는 아직 없다.
+- **[확인]** 점검 시점(2026-12-15 `195d79e`)에 API·웹이 어떤 보안 헤더도 설정하지 않았고(위 29), `Secure` 쿠키는 origin 설정에만 의존한다(위 30). 웹이 raw HTML을 렌더링하지 않아(위 27) 즉시 악용 경로는 찾지 못했다. 방어 심층 항목이다.
+- **[확인]** 2026-12-15 반영(#510 API 단계): API의 모든 응답(200·4xx·404, JSON 포함)에 `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`, `X-Frame-Options: DENY`가 붙는다. 기존 요청 컨텍스트 미들웨어에 넣어 새 의존성이 없다. 근거: `crates/app/src/http.rs` `SECURITY_HEADERS`, `crates/app/tests/http.rs` `every_response_carries_security_headers`. API는 HTML을 내지 않으므로 `default-src 'none'`이 막는 응답이 없다(**[추론]**, `crates/app/src`에 HTML 응답 없음).
+- **[확인]** 2026-12-15 반영: loopback(`localhost`·`127.0.0.0/8`·`[::1]`)이 아닌 `http://` `UNFOLDING_WEB_ORIGIN`은 시작 시 거부되고 loopback http는 그대로 동작한다. 근거: `crates/app/src/config.rs` `web_origin_over_http_is_local_development_only`. 경고가 아니라 거부를 택한 것은 이슈의 **[제안]**을 따른 것이며 owner 확인이 필요하다(**[미결정]**).
+- **[제안]** `__Host-` 쿠키 이름(`unfolding_session`·`unfolding_oauth_state`, `auth.rs:32-33`): 이번 변경에서 바꾸지 않는다. `__Host-`는 `Secure`·`Path=/`·`Domain` 없음을 브라우저가 강제해 하위 도메인이 쿠키를 덮어쓰는 것을 막지만, (1) state 쿠키는 `Path=/auth/github`라 `/`로 넓혀야 하고, (2) `Secure`가 필수라 loopback http 개발에서는 쿠키가 거부되어 개발용 이름을 따로 둬야 하며, (3) 이름 변경은 기존 세션을 모두 로그아웃시키고 웹(`apps/web/src/shared/api`)도 함께 바꿔야 한다. 하위 도메인을 공유하는 배포 구성이 정해지기 전까지는 효과가 작다(**[추론]**). 권고: 배포 도메인이 정해질 때 https 전용으로 세션 쿠키에만 `__Host-`를 붙이는 별도 이슈로 처리한다(**[미결정]**, owner 결정).
+- **[확인]** 2026-12-15 반영(#510 웹 단계): 웹의 모든 경로가 `Content-Security-Policy: frame-ancestors 'none'`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`(카메라·마이크·위치·결제·USB 차단)를 보내고, 전체 CSP(`default-src 'self'` 등)는 `Content-Security-Policy-Report-Only`로 보낸다. HSTS(`max-age=31536000`)는 프록시가 `x-forwarded-proto: https`를 넘길 때만 붙는다. 근거: `apps/web/src/_app/security-headers.ts`·`.test.ts`, `apps/web/next.config.ts`, 2026-12-15 로컬 `next start` 후 `curl -sI`로 응답 헤더 확인(일반 요청에는 HSTS 없음, `x-forwarded-proto: https`일 때만 있음), `pnpm a11y` 80 page checks 0 위반.
+- **[미결정]** CSP 강제 전환: SSR이 `style` 속성(`Atlas.tsx` 등)을 내고 Next.js가 인라인 스크립트를 써서 그대로 강제하면 깨진다(**[추론]**). nonce(미들웨어) 또는 스타일 `'unsafe-inline'` 허용 중 방식과 시점은 owner 결정이며 `type:decision` 이슈는 아직 없다(#510 owner 질문으로 전달). 위반 보고 수집 endpoint는 아직 없다.
 
 ### 4. [P2] 차단·삭제된 Project의 파생 캐시 정리 누락 — 기존 [#67](https://github.com/zaewc/unfolding/issues/67)
 
@@ -74,7 +77,7 @@
 ### 5. 낮음 · 기록만
 
 - **[추론]** webhook 1 MiB 제한이 큰 push payload를 거부할 수 있다(위 10). 가용성이며 보안 갭이 아니다. 실제 이벤트 크기를 보고 #32 후속에서 판단한다.
-- **[확인]** 로그인 `state`는 세션에 묶이지 않은 double-submit이다(위 4). 쿠키를 공격자가 심을 수 없으면 login CSRF 경로가 없다. `__Host-` 접두사는 #510에서 결정한다.
+- **[확인]** 로그인 `state`는 세션에 묶이지 않은 double-submit이다(위 4). 쿠키를 공격자가 심을 수 없으면 login CSRF 경로가 없다. `__Host-` 접두사는 #510에서 검토했고 owner 결정을 기다린다(위 3).
 - **[미결정]** 감사·사용량·`jobs`·webhook 메타데이터 보관 기간은 #101에서 법률 검토 이후로 보류돼 있다(위 25).
 
 ## 점검하지 못한 것

@@ -3,7 +3,7 @@
 /**
  * Report-only for now: SSR emits `style` attributes and Next.js inline scripts,
  * so enforcing needs nonces or `'unsafe-inline'` first (owner decision, #510).
- * ponytail: no report endpoint; violations show in the browser console only.
+ * No report endpoint yet; violations appear only in the browser console.
  */
 export const CSP_REPORT_ONLY = [
   "default-src 'self'",

@@ -52,6 +52,17 @@ async fn method_not_allowed(Extension(id): Extension<RequestId>) -> ApiError {
     ApiError::new(ErrorKind::MethodNotAllowed, id)
 }
 
+/// Baseline security headers set on every API response (#510).
+const SECURITY_HEADERS: [(&str, &str); 4] = [
+    ("x-content-type-options", "nosniff"),
+    ("referrer-policy", "no-referrer"),
+    (
+        "content-security-policy",
+        "default-src 'none'; frame-ancestors 'none'",
+    ),
+    ("x-frame-options", "DENY"),
+];
+
 async fn request_context(mut request: Request, next: Next) -> Response {
     let mut supplied = request.headers().get_all("x-request-id").iter();
     let id = supplied
@@ -83,7 +94,12 @@ async fn request_context(mut request: Request, next: Next) -> Response {
     async move {
         let started = Instant::now();
         let mut response = next.run(request).await;
-        response.headers_mut().insert("x-request-id", id);
+        let headers = response.headers_mut();
+        headers.insert("x-request-id", id);
+        // Defense in depth for every response, JSON included (#510).
+        for (name, value) in SECURITY_HEADERS {
+            headers.insert(name, HeaderValue::from_static(value));
+        }
         tracing::info!(
             status = response.status().as_u16(),
             elapsed_ms = started.elapsed().as_millis() as u64,

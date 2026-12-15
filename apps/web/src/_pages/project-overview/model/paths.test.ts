@@ -7,6 +7,7 @@ const id = "11111111-2222-4333-8444-555555555555";
 const url = `http://api.test:9/projects/${id}/learning-paths`;
 const sha = "9c1e".padEnd(40, "0");
 const links = { features: ["login"], technologies: ["react"] };
+const first = { concept: "react.state", role: "prerequisite", prerequisites: [], links };
 const body = {
   contract_version: 1,
   project_id: id,
@@ -19,7 +20,7 @@ const body = {
       subject: "login",
       catalog_version: 1,
       modules: [
-        { concept: "react.state", role: "prerequisite", prerequisites: [], links },
+        first,
         { concept: "react.effects", role: "evidenced", prerequisites: ["react.state"], links },
       ],
     },
@@ -32,7 +33,7 @@ const json = (value: unknown, status = 200) =>
   new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
 const apiError = (code: string, status: number) => json({ error: { code } }, status);
 
-function stub(respond: () => Response) {
+function stub(respond: () => Response | Promise<Response>) {
   const calls: { url: string; init: RequestInit | undefined }[] = [];
   mock.method(globalThis, "fetch", async (input: string, init?: RequestInit) => {
     calls.push({ url: input, init });
@@ -96,15 +97,14 @@ describe("fetchLearningPaths", () => {
 });
 
 describe("readPaths", () => {
-  const module = body.paths[0]!.modules[0]!;
   const withModule = (m: unknown) => ({ ...body, paths: [{ ...body.paths[0], modules: [m] }] });
   const broken: [string, unknown][] = [
     ["an unknown contract_version", { ...body, contract_version: 2 }],
     ["a missing contract_version", { ...body, contract_version: undefined }],
     ["another Project", { ...body, project_id: "99999999-2222-4333-8444-555555555555" }],
     ["an unknown path kind", { ...body, paths: [{ ...body.paths[0], kind: "service" }] }],
-    ["an unknown module role", withModule({ ...module, role: "optional" })],
-    ["a module without links", withModule({ ...module, links: undefined })],
+    ["an unknown module role", withModule({ ...first, role: "optional" })],
+    ["a module without links", withModule({ ...first, links: undefined })],
     ["a short target_sha", { ...body, target_sha: "9c1e" }],
     ["paths without a snapshot", { ...body, snapshot_id: null, target_sha: null }],
     ["a missing progress", { ...body, progress: undefined }],

@@ -6,6 +6,7 @@ use unfolding_domain::ai::budget::Limits;
 use unfolding_domain::ai::*;
 use unfolding_domain::analysis::extraction::inventory::{Config, Entry, EntryType, inventory};
 use unfolding_domain::analysis::interpretation::summary::*;
+use unfolding_domain::consent::{ConsentItem, Gate, TransferPermit};
 
 /// 받은 파일마다 요약을 돌려주고 요청 본문을 남긴다.
 #[derive(Default)]
@@ -102,6 +103,7 @@ async fn try_run(
     max_batches: usize,
 ) -> Result<Report, Box<Failure>> {
     let context = CallContext {
+        permit: PERMIT,
         account: "account",
         service: "service",
         call_id: "call",
@@ -250,3 +252,9 @@ async fn secrets_are_masked_and_a_missing_path_is_repaired() {
     assert_eq!(requests.len(), 2);
     assert!(requests[0].contains("REDACTED") && !requests[0].contains(&secret));
 }
+
+const GATE: Gate = Gate {
+    external_ai_enabled: true,
+    external_image_enabled: false,
+};
+const PERMIT: TransferPermit = GATE.permit_synthetic(ConsentItem::AiText).unwrap();

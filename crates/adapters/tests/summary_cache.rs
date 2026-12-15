@@ -13,6 +13,7 @@ use unfolding_domain::ai::budget::Limits;
 use unfolding_domain::ai::*;
 use unfolding_domain::analysis::extraction::inventory::{Config, Entry, EntryType, inventory};
 use unfolding_domain::analysis::interpretation::summary::*;
+use unfolding_domain::consent::{ConsentItem, Gate, TransferPermit};
 
 const SUMMARY: &str = "synthetic-summary-marker";
 
@@ -136,6 +137,7 @@ async fn try_analyze(
     files: &[SourceFile],
 ) -> Result<Report, Box<Failure>> {
     let context = CallContext {
+        permit: PERMIT,
         account: "account",
         service: "service",
         call_id: "call",
@@ -255,3 +257,9 @@ async fn a_scope_that_is_not_a_project_is_not_stored(pool: PgPool) {
     assert!(try_analyze(&cache, &unknown, &files).await.is_err());
     assert_eq!(rows(&pool).await, 0);
 }
+
+const GATE: Gate = Gate {
+    external_ai_enabled: true,
+    external_image_enabled: false,
+};
+const PERMIT: TransferPermit = GATE.permit_synthetic(ConsentItem::AiText).unwrap();

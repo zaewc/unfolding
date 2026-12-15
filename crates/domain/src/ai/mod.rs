@@ -8,6 +8,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use budget::{Limits, Refusal};
 
+use crate::consent::{ConsentItem, TransferPermit};
+
 pub mod budget;
 pub mod content;
 pub mod output;
@@ -165,6 +167,10 @@ pub struct CallContext<'a> {
     pub project_id: Option<&'a str>,
     pub pricing: Pricing,
     pub limits: Limits,
+    /// External transfer allowed by the consent gate (#511); mint it right
+    /// before the call so a withdrawal or a closed switch stops queued work.
+    /// Text calls accept either permit; image parts need the C4 one.
+    pub permit: TransferPermit,
 }
 
 /// A call about to be made.
@@ -227,6 +233,9 @@ pub enum GatewayError {
     Provider(ProviderError),
     /// The content broke the caps, so nothing was reserved, called or charged.
     Invalid(ContentError),
+    /// The permit does not cover this content (image parts need the C4 permit),
+    /// so nothing was reserved, called or charged.
+    NotPermitted,
     /// The reservation was refused, so nothing was called or charged.
     NotStarted(BeginError),
     /// The outcome could not be recorded, so any answer is withheld. The call
@@ -268,6 +277,9 @@ impl GatewayError {
                 })
             }
             Self::NotStarted(BeginError::LaneBusy) => wait(lane_retry, "ai_lane_busy"),
+            Self::NotPermitted => Some(Blocked::GiveUp {
+                code: "ai_transfer_not_permitted",
+            }),
             Self::Provider(ProviderError { kind, .. }) => match kind {
                 ErrorKind::QuotaExhausted => {
                     wait(until_reset(budget::next_reset(now)), "ai_quota_exhausted")
@@ -315,9 +327,9 @@ impl ImagePricing {
     }
 }
 
-/// Like [`complete`] for multi-part content: validates first (nothing is reserved
-/// on failure), reserves the text estimate plus the per-image credits and
-/// settles the same way.
+/// Like [`complete`] for multi-part content: checks that image parts carry the
+/// C4 permit and validates first (nothing is reserved on failure), reserves the
+/// text estimate plus the per-image credits and settles the same way.
 pub async fn complete_parts(
     provider: &impl Provider,
     ledger: &impl UsageLedger,
@@ -326,6 +338,9 @@ pub async fn complete_parts(
     caps: &ImageCaps,
     image_pricing: ImagePricing,
 ) -> Result<Completion, GatewayError> {
+    if request.image_count() > 0 && context.permit.item() != ConsentItem::AiImage {
+        return Err(GatewayError::NotPermitted);
+    }
     request.validate(caps).map_err(GatewayError::Invalid)?;
     let images = image_pricing.micro_credits(request.image_count());
     let prompt_tokens = request.text_bytes().saturating_add(

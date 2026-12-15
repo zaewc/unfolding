@@ -11,6 +11,7 @@ use unfolding_domain::analysis::interpretation::feature::{Feature, Reference};
 use unfolding_domain::analysis::interpretation::mapper::Settings;
 use unfolding_domain::analysis::interpretation::summary::SourceFile;
 use unfolding_domain::analysis::review::EvidenceLevel;
+use unfolding_domain::consent::{ConsentItem, Gate, TransferPermit};
 use unfolding_domain::learning::catalog::seed;
 use unfolding_domain::learning::concept_selection::*;
 use unfolding_domain::learning::path::{ConceptNeed, ModuleRole, feature_path};
@@ -107,6 +108,7 @@ async fn run(
         requests: Mutex::default(),
     };
     let context = CallContext {
+        permit: PERMIT,
         account: "account",
         service: "service",
         call_id: "call",
@@ -380,3 +382,9 @@ async fn builds_paths_from_golden_feature_evidence() {
         }
     }
 }
+
+const GATE: Gate = Gate {
+    external_ai_enabled: true,
+    external_image_enabled: false,
+};
+const PERMIT: TransferPermit = GATE.permit_synthetic(ConsentItem::AiText).unwrap();

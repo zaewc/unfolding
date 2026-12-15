@@ -46,12 +46,16 @@ export function mergeTargets<T extends Pick<ReviewItem, "id" | "kind" | "status"
   return items.filter((i) => i.kind === self.kind && i.id !== self.id && i.status !== "hidden" && i.status !== "wrong");
 }
 
+// Rust str::trim (Unicode White_Space): unlike JS trim it strips U+0085 and keeps U+FEFF.
+const EDGES = /^[\t-\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[\t-\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/gu;
+export const trimLikeServer = (text: string) => text.replace(EDGES, "");
+
 /** Characters as the server counts them: Unicode scalar values after trimming (domain review.rs). */
-export const length = (text: string) => Array.from(text.trim()).length;
+export const length = (text: string) => Array.from(trimLikeServer(text)).length;
 
 /** Text check before validateOverride: the server refuses over-limit text without saying why. */
 export function textError(kind: "rename" | "wrong", text: string): InputError | null {
-  if (text.trim() === "") {
+  if (trimLikeServer(text) === "") {
     return "empty-text";
   }
   return length(text) > LIMIT[kind] ? "too-long" : null;

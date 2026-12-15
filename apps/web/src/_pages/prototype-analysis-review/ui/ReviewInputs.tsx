@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { EVIDENCE_LABEL, type Override, type ReviewItem, applyOverrides, validateOverride } from "@/entities/analysis-review";
-import { type InputError, initialOverrides, inputError, length, LIMIT, mergeTargets, snapshot, STATES, textError } from "../model/inputs";
+import { type InputError, initialOverrides, inputError, length, LIMIT, mergeTargets, snapshot, STATES, textError, trimLikeServer } from "../model/inputs";
 
 type Input = "rename" | "merge" | "wrong";
 type Open = { id: string; input: Input } | null;
@@ -101,8 +101,8 @@ function InputForm({ item, input, items, overrides, preset, focusOnOpen, onClose
 
   const submit = () => {
     const seen = { targetId: item.id, seenName: item.analysisName };
-    const next: Override = input === "rename" ? { ...seen, kind: "rename", name: text.trim() }
-      : input === "wrong" ? { ...seen, kind: "wrong", note: text.trim() }
+    const next: Override = input === "rename" ? { ...seen, kind: "rename", name: trimLikeServer(text) }
+      : input === "wrong" ? { ...seen, kind: "wrong", note: trimLikeServer(text) }
       : { ...seen, kind: "merge", intoId: into };
     const found = input === "merge" ? (into === "" ? "no-choice" : null) : textError(input, text);
     // ponytail: the refused state stands in for the server's reasonless 400; phase 2 wires the real action.
@@ -134,7 +134,7 @@ function InputForm({ item, input, items, overrides, preset, focusOnOpen, onClose
               <label key={t.id} className="choice">
                 <input
                   ref={i === 0 ? field : undefined} type="radio" name={`${base}-into`} value={t.id}
-                  checked={into === t.id} onChange={() => { setInto(t.id); }}
+                  checked={into === t.id} onChange={() => { setInto(t.id); setError(null); }}
                 />
                 <span>
                   <span className="choice-name">{t.displayName}</span>
@@ -148,11 +148,11 @@ function InputForm({ item, input, items, overrides, preset, focusOnOpen, onClose
         <div className="field max-w-xl">
           <label htmlFor={`${base}-text`}>{input === "rename" ? "새 이름" : "잘못된 이유(내 메모)"}</label>
           {input === "rename" ? (
-            <input ref={field} id={`${base}-text`} value={text} aria-invalid={error ? true : undefined} aria-describedby={describedBy} onChange={(e) => { setText(e.target.value); }} />
+            <input ref={field} id={`${base}-text`} value={text} aria-invalid={error ? true : undefined} aria-describedby={describedBy} onChange={(e) => { setText(e.target.value); setError(null); }} />
           ) : (
             <textarea
               ref={field} id={`${base}-text`} rows={4} value={text} aria-invalid={error ? true : undefined} aria-describedby={describedBy}
-              onChange={(e) => { setText(e.target.value); }}
+              onChange={(e) => { setText(e.target.value); setError(null); }}
               className="rounded border border-muted bg-elevated p-3 text-text"
             />
           )}

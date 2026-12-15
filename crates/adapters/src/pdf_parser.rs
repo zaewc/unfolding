@@ -39,8 +39,22 @@ impl DocumentParser for LopdfParser {
         bytes: Vec<u8>,
         config: ParseConfig,
     ) -> Result<ParseOutcome, ParseFailure> {
+        self.parse_holding(bytes, config, ()).await
+    }
+}
+
+impl LopdfParser {
+    /// Like `parse`, but `hold` lives inside the blocking job: it is dropped when the
+    /// thread ends, not when a timeout returns early. Use it for a concurrency permit.
+    pub async fn parse_holding<H: Send + 'static>(
+        &self,
+        bytes: Vec<u8>,
+        config: ParseConfig,
+        hold: H,
+    ) -> Result<ParseOutcome, ParseFailure> {
         let deadline = Instant::now() + config.limits.timeout;
         run_guarded(config.limits.timeout, move || {
+            let _hold = hold;
             parse_blocking(&bytes, config, deadline)
         })
         .await
@@ -310,6 +324,7 @@ fn columns_suspected(ops: &[Operation]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use unfolding_domain::document_parse::ParseLimits;
 
     #[tokio::test]
     async fn panic_in_parser_becomes_stable_failure() {
@@ -342,6 +357,37 @@ mod tests {
         .await;
         assert_eq!(r, Err(ParseFailure::RejectedLimit(LimitKind::Time)));
         assert!(started.elapsed() < Duration::from_millis(400));
+    }
+
+    #[tokio::test]
+    async fn hold_outlives_a_timed_out_parse() {
+        // Dropping this takes 300ms, so the job is still running when the 50ms timeout fires.
+        struct Slow(#[allow(dead_code)] std::sync::Arc<()>);
+        impl Drop for Slow {
+            fn drop(&mut self) {
+                std::thread::sleep(Duration::from_millis(300));
+            }
+        }
+        let watch = std::sync::Arc::new(());
+        let config = ParseConfig {
+            limits: ParseLimits {
+                max_pages: 10,
+                max_decompressed_bytes: 1 << 20,
+                timeout: Duration::from_millis(50),
+                max_objects: 100,
+            },
+            min_page_chars: 10,
+        };
+        let r = LopdfParser
+            .parse_holding(b"not a pdf".to_vec(), config, Slow(watch.clone()))
+            .await;
+        assert_eq!(r, Err(ParseFailure::RejectedLimit(LimitKind::Time)));
+        assert_eq!(std::sync::Arc::strong_count(&watch), 2, "released early");
+        let started = Instant::now();
+        while std::sync::Arc::strong_count(&watch) > 1 {
+            assert!(started.elapsed() < Duration::from_secs(5), "never released");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
     }
 
     #[test]

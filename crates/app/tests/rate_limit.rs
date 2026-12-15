@@ -221,6 +221,7 @@ async fn upload_and_preview_are_limited_per_user(pool: PgPool) {
         cipher: cipher(),
         max_bytes: 64,
         retention_days: 14,
+        quota: unfolding_domain::document::Quota::UNLIMITED,
         limit: clock.limiter(),
     }));
     limited_then_recovers(&upload, &clock, || {
@@ -248,6 +249,7 @@ async fn upload_and_preview_are_limited_per_user(pool: PgPool) {
             min_page_chars: 10,
         }),
         parser: Default::default(),
+        parses: Arc::new(tokio::sync::Semaphore::new(8)),
         limit: clock.limiter(),
     }));
     limited_then_recovers(&preview, &clock, || {

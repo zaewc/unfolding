@@ -67,6 +67,7 @@ fn app(pool: &PgPool) -> axum::Router {
             cipher: cipher(),
             max_bytes: 1 << 20,
             retention_days: 14,
+            quota: unfolding_domain::document::Quota::UNLIMITED,
             limit: unfolding_app::rate_limit::Limiter::unlimited(),
         })
         .merge(parse_routes(ParseState {
@@ -84,6 +85,7 @@ fn app(pool: &PgPool) -> axum::Router {
             cipher: cipher(),
             config: PreviewConfig(config()),
             parser: Default::default(),
+            parses: std::sync::Arc::new(tokio::sync::Semaphore::new(8)),
             limit: unfolding_app::rate_limit::Limiter::unlimited(),
         })),
     )
@@ -293,10 +295,17 @@ async fn preview_parse_job_and_routes_never_echo_document_content(pool: PgPool) 
     let app = app(&pool);
 
     for (name, bytes) in hostile() {
-        let meta =
-            document_store::store(&pool, cipher().as_ref(), Gate::default(), owner, &bytes, 14)
-                .await
-                .unwrap();
+        let meta = document_store::store(
+            &pool,
+            cipher().as_ref(),
+            Gate::default(),
+            owner,
+            &bytes,
+            14,
+            unfolding_domain::document::Quota::UNLIMITED,
+        )
+        .await
+        .unwrap();
         let doc = meta.id.to_string();
 
         // (c) preview response body, with and without identifiers.
@@ -398,6 +407,7 @@ async fn worker_and_job_failures_log_codes_not_payload_or_content(pool: PgPool) 
         owner,
         &hostile().remove(0).1,
         14,
+        unfolding_domain::document::Quota::UNLIMITED,
     )
     .await
     .unwrap();

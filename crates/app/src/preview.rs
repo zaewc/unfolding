@@ -41,9 +41,7 @@ use unfolding_adapters::pdf_ocr::OcrParser;
 use unfolding_adapters::sessions;
 use unfolding_domain::consent::{ConsentItem, ConsentStore, Gate};
 use unfolding_domain::credentials::CredentialCipher;
-use unfolding_domain::document_parse::{
-    DocumentParser, ParseConfig, ParseFailure, ParseLimits, ParseOutcome,
-};
+use unfolding_domain::document_parse::{ParseConfig, ParseFailure, ParseLimits, ParseOutcome};
 use unfolding_domain::profile::masking::{Identifiers, mask};
 use unfolding_domain::profile::minimal::{Confidence, minimal_text};
 use unfolding_domain::profile::residual::WarningKind;
@@ -125,6 +123,9 @@ pub struct PreviewState {
     pub cipher: Arc<dyn CredentialCipher>,
     pub config: PreviewConfig,
     pub parser: OcrParser,
+    /// Parses running at once across all users (#509). A preview past the cap is
+    /// refused with 429 rather than queued.
+    pub parses: Arc<tokio::sync::Semaphore>,
     /// Previews per user (#509): each one parses, and may OCR, in this process.
     pub limit: Arc<crate::rate_limit::Limiter<uuid::Uuid>>,
 }
@@ -223,12 +224,22 @@ async fn preview(
         ));
     }
 
+    // Taken before the document is opened; see the parse below for its release.
+    let Ok(slot) = state.parses.clone().try_acquire_owned() else {
+        return Err(ApiError::rate_limited(Duration::from_secs(1), id.clone()));
+    };
     let bytes = document_store::open(&state.pool, state.cipher.as_ref(), user, doc)
         .await
         .map_err(|_| internal())?
         .ok_or_else(|| api(ErrorKind::NotFound, &id))?;
 
-    let body = match state.parser.parse(bytes, state.config.0).await {
+    // The blocking parse jobs own the slot, so neither a client that hangs up nor a
+    // parse timeout frees it while blocking work is still running.
+    let parsed = state
+        .parser
+        .parse_holding(bytes, state.config.0, slot)
+        .await;
+    let body = match parsed {
         Err(failure) => failure_body(failure),
         Ok(outcome) => {
             let identifiers = Identifiers::new(&request.identifiers);

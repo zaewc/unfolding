@@ -79,6 +79,9 @@ async fn serve_api(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                             config: parse,
                             parser: unfolding_adapters::pdf_ocr::OcrParser::from_env(),
                             limit: document_limit.clone(),
+                            parses: std::sync::Arc::new(tokio::sync::Semaphore::new(
+                                config.preview_max_concurrent,
+                            )),
                         },
                     ));
                 }
@@ -91,6 +94,7 @@ async fn serve_api(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                         cipher,
                         max_bytes,
                         retention_days: config.document_retention_days,
+                        quota: config.document_quota,
                         limit: document_limit,
                     },
                 ));

@@ -12,7 +12,7 @@ use sqlx::PgPool;
 use sqlx::types::Uuid;
 use unfolding_domain::consent::Gate;
 use unfolding_domain::credentials::{CredentialCipher, SealedCredential};
-use unfolding_domain::document::{DocumentError, PDF_MEDIA_TYPE};
+use unfolding_domain::document::{DocumentError, PDF_MEDIA_TYPE, Quota};
 
 use crate::consent_store::{load, lock_user};
 
@@ -62,6 +62,8 @@ fn context(user: Uuid, sha256: &[u8]) -> Vec<u8> {
 /// Seals and stores `bytes` (already validated) for `user`, expiring after
 /// `retention_days`. Requires storage consent to be currently granted. The same
 /// bytes uploaded again by the same user return the existing row unchanged.
+/// A new document that would pass `quota` is refused and nothing is written; the
+/// check runs under the per-user lock, so concurrent uploads cannot overshoot.
 pub async fn store(
     pool: &PgPool,
     cipher: &dyn CredentialCipher,
@@ -69,6 +71,7 @@ pub async fn store(
     user: Uuid,
     bytes: &[u8],
     retention_days: i32,
+    quota: Quota,
 ) -> Result<DocumentMeta, DocumentError> {
     let sha256: [u8; 32] = Sha256::digest(bytes).into();
     let mut tx = pool.begin().await.map_err(unavailable)?;
@@ -91,6 +94,25 @@ pub async fn store(
     .map_err(unavailable)?;
     if let Some(row) = existing {
         return meta(row);
+    }
+    let (count, total, oldest): (i64, i64, Option<f64>) = sqlx::query_as(
+        "SELECT count(*), coalesce(sum(byte_size), 0)::int8,
+                extract(epoch FROM min(expires_at) - now())::float8
+         FROM document_versions WHERE user_id = $1 AND expires_at > now()",
+    )
+    .bind(user)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(unavailable)?;
+    let over_count = u64::try_from(count).unwrap_or(0) >= u64::from(quota.max_documents);
+    let over_bytes = u64::try_from(total)
+        .unwrap_or(0)
+        .saturating_add(bytes.len() as u64)
+        > quota.max_bytes;
+    if over_count || over_bytes {
+        return Err(DocumentError::QuotaExceeded {
+            retry_after_secs: oldest.map_or(1, |secs| secs.ceil().max(1.0) as u64),
+        });
     }
     let sealed = cipher
         .seal(bytes, &context(user, &sha256))

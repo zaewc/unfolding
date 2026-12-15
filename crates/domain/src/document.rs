@@ -53,10 +53,30 @@ pub fn check_content(bytes: &[u8], max_bytes: u64) -> Result<(), IntakeState> {
     }
 }
 
+/// Per-user cap on live (unexpired) stored documents (#509).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Quota {
+    pub max_documents: u32,
+    pub max_bytes: u64,
+}
+
+impl Quota {
+    /// No cap; for tests of other behaviour.
+    pub const UNLIMITED: Self = Self {
+        max_documents: u32::MAX,
+        max_bytes: u64::MAX,
+    };
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DocumentError {
     /// Storage consent (C1) is not currently granted.
     ConsentRequired,
+    /// Storing would pass the user's `Quota`; nothing was stored. Room frees up when
+    /// the oldest live document expires, `retry_after_secs` from now.
+    QuotaExceeded {
+        retry_after_secs: u64,
+    },
     Unavailable,
 }
 
@@ -64,6 +84,7 @@ impl fmt::Display for DocumentError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::ConsentRequired => "storage consent is not granted",
+            Self::QuotaExceeded { .. } => "document quota reached",
             Self::Unavailable => "document store unavailable",
         })
     }

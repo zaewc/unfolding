@@ -177,12 +177,28 @@ async fn worker_sweeps_expired_documents_and_keeps_fresh_ones(pool: PgPool) {
         .await
         .unwrap();
     let cipher = EnvelopeCipher::new("k1", vec![("k1".to_owned(), [7; 32])]).unwrap();
-    let old = store(&pool, &cipher, Gate::default(), user, b"%PDF-1.7 old", 14)
-        .await
-        .unwrap();
-    store(&pool, &cipher, Gate::default(), user, b"%PDF-1.7 new", 14)
-        .await
-        .unwrap();
+    let old = store(
+        &pool,
+        &cipher,
+        Gate::default(),
+        user,
+        b"%PDF-1.7 old",
+        14,
+        unfolding_domain::document::Quota::UNLIMITED,
+    )
+    .await
+    .unwrap();
+    store(
+        &pool,
+        &cipher,
+        Gate::default(),
+        user,
+        b"%PDF-1.7 new",
+        14,
+        unfolding_domain::document::Quota::UNLIMITED,
+    )
+    .await
+    .unwrap();
     sqlx::query(
         "UPDATE document_versions SET expires_at = now() - interval '1 second' WHERE id = $1",
     )

@@ -10,6 +10,7 @@
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use lopdf::{Document, LoadOptions, ObjectId, xobject::PdfImage};
@@ -55,8 +56,24 @@ impl DocumentParser for OcrParser {
         bytes: Vec<u8>,
         config: ParseConfig,
     ) -> Result<ParseOutcome, ParseFailure> {
+        self.parse_holding(bytes, config, ()).await
+    }
+}
+
+impl OcrParser {
+    /// Like `parse`, but `hold` is dropped only when every blocking job has ended,
+    /// including a text parse that outlived its timeout. Use it for a concurrency permit.
+    pub async fn parse_holding<H: Send + Sync + 'static>(
+        &self,
+        bytes: Vec<u8>,
+        config: ParseConfig,
+        hold: H,
+    ) -> Result<ParseOutcome, ParseFailure> {
+        let hold = Arc::new(hold);
         let deadline = Instant::now() + config.limits.timeout;
-        let base = LopdfParser.parse(bytes.clone(), config).await;
+        let base = LopdfParser
+            .parse_holding(bytes.clone(), config, hold.clone())
+            .await;
         if self.command.is_none()
             || !matches!(
                 base,
@@ -67,9 +84,12 @@ impl DocumentParser for OcrParser {
         }
         let ocr = self.clone();
         let fallback = base.clone();
-        tokio::task::spawn_blocking(move || ocr.fill(&bytes, config, deadline, base))
-            .await
-            .unwrap_or(fallback)
+        tokio::task::spawn_blocking(move || {
+            let _hold = hold;
+            ocr.fill(&bytes, config, deadline, base)
+        })
+        .await
+        .unwrap_or(fallback)
     }
 }
 

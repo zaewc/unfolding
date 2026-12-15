@@ -38,7 +38,7 @@
 | 22 | 계정 삭제: 접근 차단 → 동의 철회 → 자격 삭제 → job 취소·fence → 사용자 행 삭제(FK cascade)+PII 없는 tombstone, 단계 재시도 sweeper | 확인 | `crates/adapters/src/account_deletion.rs:1-30,91-182`, `crates/app/src/worker.rs:105-120`, `crates/app/src/account.rs:1-25` |
 | 23 | 보관 만료·정리: 문서 만료 sweeper, 동의 철회 시 문서·파싱 삭제, 죽은 세션·연결 state 정리, 차단 6일 후 분석 snapshot·진척도 정리 | 확인 | `document_store.rs:189-196`, `consent_store.rs:186`, `document_parse_store.rs:332`, `crates/app/src/purge.rs:15-50`, `analysis_snapshots.rs:308-317` |
 | 24 | 차단된 Project의 요약 캐시·Analysis Review override 정리와 Project 삭제 경로 | 갭 | `PgSummaryCache::delete_project`(`ai/summary_cache.rs:52`)는 테스트(`adapters/tests/summary_cache.rs:202`)에서만 호출되고 `purge_once`(`purge.rs:20-50`)에 없다. `review_overrides`도 같다. `DELETE FROM projects`도 없다. 지금은 요약을 저장하는 운영 경로가 없어 남는 데이터가 없다(**추론**). 이미 [#67](https://github.com/zaewc/unfolding/issues/67)의 범위("스냅샷·발췌·요약·진척도 삭제")라 새 이슈를 만들지 않았다 |
-| 25 | 로그·감사·사용량·`jobs`·`development_events` 보관 기간 | 추론 | 정리 코드가 없다(`DELETE FROM` 전수: 위 23·`jobs`는 계정 삭제 때만). 기간은 #101에서 **[미결정]**(감사·사용량)이므로 갭으로 세지 않았다. payload에는 delivery/문서 ID만 있다(`webhook.rs:114`, `document_parse.rs`) |
+| 25 | 로그·감사·사용량·`jobs`·`development_events` 보관 기간 | 추론 | 정리 코드가 없다(`DELETE FROM` 전수: 위 23·`jobs`는 계정 삭제 때만). 감사·사용량 기간은 2026-12-15 #101에서 180일 잠정(법률 검토 대기)으로 정해졌고, 그 밖의 기간은 **[미결정]**이라 갭으로 세지 않았다. payload에는 delivery/문서 ID만 있다(`webhook.rs:114`, `document_parse.rs`) |
 | 26 | 오류 응답이 내용을 노출하지 않음 | 확인 | 고정 코드·문구·요청 ID(`error.rs:130-153`). 문서·파서·마스커 route 출력 점검은 #303에서 수행. `Query`/`Path` 추출 거부는 axum 기본 응답이지만 사용자가 보낸 값 외 내용이 없다(`document.rs:111`) |
 | 27 | 웹 렌더링: 서버 응답·모델 출력을 raw HTML로 넣지 않음 | 확인 | `apps/web`(prototype 제외)에서 `dangerouslySetInnerHTML`·`innerHTML`·`window.open` 없음. 세션 쿠키는 서버 컴포넌트에서만 사용(`apps/web/src/shared/api/api.ts:1-6`) |
 | 28 | 요청 속도 제한·사용자별 quota·동시 실행 상한 | 확인(2026-12-15 #509 반영, 아래 1) | 점검 시점에는 자체 제한이 없었다. GitHub 응답의 `Retry-After`만 전달한다(`projects.rs:120`). 익명 callback의 GitHub 토큰 교환(`auth.rs:221`), 프로젝트·저장소 목록의 GitHub 호출(`projects.rs:146`, `github_repositories.rs:86`), 업로드(고유 PDF 개수·총량 제한 없음, `document_store.rs:68-117`), preview(요청마다 `spawn_blocking`+OCR 자식 프로세스, `preview.rs:225`, `pdf_ocr.rs:70`) → [#509](https://github.com/zaewc/unfolding/issues/509) |
@@ -80,7 +80,7 @@
 
 - **[추론]** webhook 1 MiB 제한이 큰 push payload를 거부할 수 있다(위 10). 가용성이며 보안 갭이 아니다. 실제 이벤트 크기를 보고 #32 후속에서 판단한다.
 - **[확인]** 로그인 `state`는 세션에 묶이지 않은 double-submit이다(위 4). 쿠키를 공격자가 심을 수 없으면 login CSRF 경로가 없다. `__Host-` 접두사는 #510에서 검토했고 owner 결정을 기다린다(위 3).
-- **[미결정]** 감사·사용량·`jobs`·webhook 메타데이터 보관 기간은 #101에서 법률 검토 이후로 보류돼 있다(위 25).
+- **[제안]** 감사·사용량 보관은 2026-12-15 #101에서 180일 잠정이며 법률 검토를 기다린다. **[미결정]** `jobs`·webhook 메타데이터 보관 기간은 아직 정해지지 않았다(위 25).
 
 ## 점검하지 못한 것
 

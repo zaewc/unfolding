@@ -280,12 +280,12 @@ repo 해제 시 해당 코드·근거·캐시·관련 파생 학습을 제거/�
 
 | 항목 | 확인한 관행 | 채택 |
 | --- | --- | --- |
-| 코드 보관 | **[확인]** CodeRabbit 신뢰 센터: 리뷰 중 저장소를 메모리에서 복제하고 끝나면 폐기, 서버에 코드 흔적 없음. 캐시·학습 데이터는 별도 설정([신뢰 센터](https://coderabbit.ai/coderabbit-trust-center), [캐시](https://docs.coderabbit.ai/reference/caching)). Cursor 클라우드 에이전트는 실행 중에만 암호화 사본을 두고 끝나면 삭제(서드파티 인용이라 공식 확인 필요) | 기존 결정 유지(원본 소스는 작업 종료 시 삭제). 관행과 같다 |
-| 삭제 요청 처리 | **[확인]** Cursor 연동 문서(Slack 마켓플레이스)는 삭제 요청을 30일 안에 처리한다고 적는다(서드파티 게시물). 우리 목표 7일은 더 짧다 | 기존 7일 유지 |
+| 코드 보관 | **[확인]** 2026-12-15 CodeRabbit 신뢰 센터: 리뷰 중 저장소를 메모리에서 복제하고 끝나면 폐기, 서버에 코드 흔적 없음. 캐시·학습 데이터는 별도 설정([신뢰 센터](https://coderabbit.ai/coderabbit-trust-center), [캐시](https://docs.coderabbit.ai/reference/caching)). **[미결정]** Cursor 클라우드 에이전트가 실행 중에만 암호화 사본을 둔다는 주장은 서드파티 인용만 있고 출처 URL을 확인하지 못했다 | 기존 결정 유지(원본 소스는 작업 종료 시 삭제). 관행과 같다 |
+| 삭제 요청 처리 | **[미결정]** Cursor의 [Slack 마켓플레이스 게시물](https://slack.com/marketplace/A08SKDT6QUW-cursor)(2026-12-15 검색 결과)에 삭제 요청 30일 처리 문구가 있다고 하나 공식 정책으로 확인하지 못했다. 우리 목표 7일은 더 짧다 | 기존 7일 유지 |
 | 백업 보존 | **[확인]** Amazon RDS 자동 백업은 0~35일, 콘솔 기본 7일([문서](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_WorkingWithAutomatedBackups.BackupRetention.html)). 14일은 이 범위 안이다 | 14일 유지 |
 | 감사 로그 | **[확인]** GitHub 감사 로그는 최근 180일 보관하고 더 길게 필요하면 외부로 스트리밍하라고 안내한다([문서](https://docs.github.com/en/enterprise-cloud@latest/admin/concepts/security-and-compliance/audit-log-for-an-enterprise)) | 감사·사용량 **180일** 잠정 |
 | 앱 로그 | 30일 목표(기존 결정). 이번 조사에서 대조 근거를 찾지 못했다 **[미결정]** | 유지 |
-| 저장소 코드의 AI 전송 동의 | **[확인]** CodeRabbit·Snyk 문서는 GitHub App 설치와 저장소 범위 선택을 접근 권한 부여로 다룬다. 저장소별 LLM 전송 opt-in을 둔 문서는 이번 조사에서 찾지 못했다(Sonar 포함 확인 못 함) | 아래 |
+| 저장소 코드의 AI 전송 동의 | **[확인]** 2026-12-15 [CodeRabbit GitHub 문서](https://docs.coderabbit.ai/platforms/github-com)와 [Snyk 권한 문서](https://docs.snyk.io/developer-tools/integrations/scm-integrations/user-permissions-and-access-scopes)는 GitHub App 설치와 저장소 범위 선택을 접근 권한 부여로 다룬다. 저장소별 LLM 전송 opt-in을 둔 문서는 이번 조사에서 찾지 못했다(Sonar 포함 확인 못 함) | 아래 |
 
 **[제안]** 저장소 코드 전송 동의(#511 결정 1): 새 `ConsentItem`을 늘리지 않고 `AiText`(C3)를 쓴다. 동의는 **프로젝트 만들기(저장소 선택) 단계에서 Project 단위로 받아** 분석 시작 시 snapshot으로 기록한다. 업계는 설치·저장소 선택을 권한 부여로 보지만, 이 서비스는 개인정보 보호법 제22조 제1항 제2호의 항목별 동의 구분과 제3자 제공 고지를 지켜야 하므로 선택 화면에 C3 고지(공급자 무기한 보관·삭제 별도 요청)와 별도 체크를 둔다. 관행이 법적 근거를 대신하지 않는다 **[추론]**.
 

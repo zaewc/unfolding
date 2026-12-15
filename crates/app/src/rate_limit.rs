@@ -45,17 +45,24 @@ impl Rule {
 
 pub type Clock = Arc<dyn Fn() -> Instant + Send + Sync>;
 
-/// Bound on tracked keys. Reaching it drops full buckets (they carry no state);
-/// if over half are still in use, all are dropped, so memory stays bounded and
-/// the O(keys) sweep runs at most once per `MAX_KEYS / 2` new keys.
-/// ponytail: past that, a flood of distinct keys resets every bucket (fails open);
-/// a flood that size is network-level protection's job (#509 non-goal).
+/// Bound on tracked keys. At the bound a new key first sweeps out full buckets
+/// (they carry no state; at most once a second, as the sweep is O(keys)). If none
+/// can go, new keys share one overflow bucket: the limit fails closed for them,
+/// and keys already tracked keep their own buckets.
 const MAX_KEYS: usize = 100_000;
+
+type Bucket = (f64, Instant);
+
+struct Buckets<K> {
+    keys: HashMap<K, Bucket>,
+    overflow: Bucket,
+    swept: Option<Instant>,
+}
 
 pub struct Limiter<K> {
     rule: Rule,
     clock: Clock,
-    buckets: Mutex<HashMap<K, (f64, Instant)>>,
+    buckets: Mutex<Buckets<K>>,
 }
 
 impl<K: Hash + Eq> Limiter<K> {
@@ -75,8 +82,12 @@ impl<K: Hash + Eq> Limiter<K> {
     pub fn with_clock(rule: Rule, clock: Clock) -> Self {
         Self {
             rule,
+            buckets: Mutex::new(Buckets {
+                keys: HashMap::new(),
+                overflow: (f64::from(rule.burst), clock()),
+                swept: None,
+            }),
             clock,
-            buckets: Mutex::default(),
         }
     }
 
@@ -85,7 +96,7 @@ impl<K: Hash + Eq> Limiter<K> {
     }
 
     /// Tokens in a bucket last set to `tokens` at `at`.
-    fn level(&self, (tokens, at): (f64, Instant), now: Instant) -> f64 {
+    fn level(&self, (tokens, at): Bucket, now: Instant) -> f64 {
         let refill = now.saturating_duration_since(at).as_secs_f64() * self.rate();
         (tokens + refill).min(f64::from(self.rule.burst))
     }
@@ -98,14 +109,23 @@ impl<K: Hash + Eq> Limiter<K> {
     pub fn check(&self, key: K) -> Result<(), Duration> {
         let now = (self.clock)();
         let full = f64::from(self.rule.burst);
-        let mut buckets = self.buckets.lock().unwrap_or_else(PoisonError::into_inner);
-        if buckets.len() >= MAX_KEYS {
-            buckets.retain(|_, bucket| self.level(*bucket, now) < full);
-            if buckets.len() > MAX_KEYS / 2 {
-                buckets.clear();
-            }
+        let mut guard = self.buckets.lock().unwrap_or_else(PoisonError::into_inner);
+        let buckets = &mut *guard;
+        let known = buckets.keys.contains_key(&key);
+        let due = buckets
+            .swept
+            .is_none_or(|at| now.saturating_duration_since(at) >= Duration::from_secs(1));
+        if !known && buckets.keys.len() >= MAX_KEYS && due {
+            buckets.swept = Some(now);
+            buckets
+                .keys
+                .retain(|_, bucket| self.level(*bucket, now) < full);
         }
-        let bucket = buckets.entry(key).or_insert((full, now));
+        let bucket = if known || buckets.keys.len() < MAX_KEYS {
+            buckets.keys.entry(key).or_insert((full, now))
+        } else {
+            &mut buckets.overflow
+        };
         let level = self.level(*bucket, now);
         if level < 1.0 {
             return Err(self.wait(level));
@@ -197,23 +217,22 @@ mod tests {
     }
 
     #[test]
-    fn tracked_keys_stay_bounded() {
+    fn past_the_key_bound_new_keys_share_one_bucket() {
         let (limiter, now) = limiter(1, 60);
         let limiter = Limiter::<u32>::with_clock(limiter.rule, limiter.clock);
         for key in 0..MAX_KEYS as u32 {
             assert_eq!(limiter.check(key), Ok(()));
         }
-        // Every bucket is in use: the next new key drops them all.
+        // No bucket is full, so nothing is dropped: tracked keys stay limited
+        // and new keys share the overflow bucket (fails closed).
+        assert!(limiter.check(0).is_err());
         assert_eq!(limiter.check(u32::MAX), Ok(()));
-        assert_eq!(limiter.buckets.lock().unwrap().len(), 1);
-        // Once they have refilled, the sweep keeps only the ones still in use.
-        *now.lock().unwrap() += Duration::from_secs(60);
-        for key in 0..MAX_KEYS as u32 - 1 {
-            assert_eq!(limiter.check(key), Ok(()));
-        }
+        assert!(limiter.check(u32::MAX - 1).is_err());
+        assert_eq!(limiter.buckets.lock().unwrap().keys.len(), MAX_KEYS);
+        // Once buckets refill, a new key sweeps them out and gets its own.
         *now.lock().unwrap() += Duration::from_secs(60);
         assert_eq!(limiter.check(u32::MAX - 1), Ok(()));
-        assert_eq!(limiter.buckets.lock().unwrap().len(), 1);
+        assert_eq!(limiter.buckets.lock().unwrap().keys.len(), 1);
     }
 
     #[test]

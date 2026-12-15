@@ -42,6 +42,7 @@ fn app(pool: &PgPool) -> axum::Router {
         cipher: cipher(),
         config: config(),
         parser: Default::default(),
+        parses: std::sync::Arc::new(tokio::sync::Semaphore::new(8)),
         limit: unfolding_app::rate_limit::Limiter::unlimited(),
     }))
 }
@@ -168,6 +169,7 @@ async fn stored(pool: &PgPool, owner: sqlx::types::Uuid, bytes: &[u8]) -> String
         owner,
         bytes,
         14,
+        unfolding_domain::document::Quota::UNLIMITED,
     )
     .await
     .unwrap()
@@ -469,6 +471,7 @@ async fn partial_documents_list_missing_pages_and_limits_apply(pool: PgPool) {
         cipher: cipher(),
         config: tight,
         parser: Default::default(),
+        parses: std::sync::Arc::new(tokio::sync::Semaphore::new(8)),
         limit: unfolding_app::rate_limit::Limiter::unlimited(),
     }));
     let (_, _, body) = get(
@@ -497,4 +500,34 @@ async fn route_is_unmounted_when_limits_are_unset() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn previews_past_the_concurrency_cap_are_refused_not_queued(pool: PgPool) {
+    let parses = Arc::new(tokio::sync::Semaphore::new(1));
+    let app = router_with(routes(PreviewState {
+        pool: pool.clone(),
+        policy: Policy::default(),
+        web_origin: WEB.into(),
+        gate: Default::default(),
+        cipher: cipher(),
+        config: config(),
+        parser: Default::default(),
+        parses: parses.clone(),
+        limit: unfolding_app::rate_limit::Limiter::unlimited(),
+    }));
+    let (owner, cookie) = user(&pool, &["storage", "analysis"]).await;
+    let doc = stored(&pool, owner, &text_pdf(&["synthetic line"])).await;
+    let uri = format!("/documents/{doc}/preview");
+    // Another parse holds the only slot: this one answers at once instead of waiting.
+    let busy = parses.clone().try_acquire_owned().unwrap();
+    let (status, headers, body) = get(&app, &uri, Some(&cookie)).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(headers[header::RETRY_AFTER], "1");
+    assert_eq!(body["error"]["code"], "rate_limited");
+    drop(busy);
+    let (status, _, _) = get(&app, &uri, Some(&cookie)).await;
+    assert_eq!(status, StatusCode::OK);
+    // The finished preview returned its slot.
+    assert_eq!(parses.available_permits(), 1);
 }

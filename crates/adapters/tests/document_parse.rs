@@ -59,10 +59,18 @@ async fn user(pool: &PgPool) -> Uuid {
 }
 
 async fn document(pool: &PgPool, user: Uuid, name: &str) -> Uuid {
-    store(pool, &cipher(), Gate::default(), user, &fixture(name), 14)
-        .await
-        .unwrap()
-        .id
+    store(
+        pool,
+        &cipher(),
+        Gate::default(),
+        user,
+        &fixture(name),
+        14,
+        unfolding_domain::document::Quota::UNLIMITED,
+    )
+    .await
+    .unwrap()
+    .id
 }
 
 /// Enqueues and claims a job, as the worker would, and returns its lease.

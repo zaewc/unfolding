@@ -29,6 +29,11 @@ pub struct Config {
     pub document_retention_days: i32,
     /// GitHub user ids that may read `GET /ai/spend` (#461). Empty: route off.
     pub operator_github_ids: Vec<i64>,
+    /// Live documents per user (#509): `UNFOLDING_DOCUMENT_QUOTA_COUNT` (default 20)
+    /// and `UNFOLDING_DOCUMENT_QUOTA_BYTES` (default 200 MiB, at least the upload cap).
+    pub document_quota: unfolding_domain::document::Quota,
+    /// Preview parses at once (#509), `UNFOLDING_PREVIEW_MAX_CONCURRENT` (default 2).
+    pub preview_max_concurrent: usize,
     /// Request limits (#509), each `UNFOLDING_RATE_LIMIT_*` as `<burst>/<seconds>`.
     pub rate_limits: crate::rate_limit::Limits,
 }
@@ -91,7 +96,7 @@ impl Config {
                 Err(_) => Err(format!("{name} must be valid Unicode")),
             }
         }
-        Ok(Self {
+        let config = Self {
             bind: value(&lookup, "UNFOLDING_BIND", "127.0.0.1:3001")?
                 .parse()
                 .map_err(|_| "UNFOLDING_BIND must be an IP address and port")?,
@@ -209,6 +214,23 @@ impl Config {
                 .map(|id| id.parse::<i64>().ok().filter(|n| *n > 0))
                 .collect::<Option<_>>()
                 .ok_or("UNFOLDING_OPERATOR_GITHUB_IDS must be comma-separated GitHub user ids")?,
+            document_quota: unfolding_domain::document::Quota {
+                max_documents: value(&lookup, "UNFOLDING_DOCUMENT_QUOTA_COUNT", "20")?
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|n| (1..=10_000).contains(n))
+                    .ok_or("UNFOLDING_DOCUMENT_QUOTA_COUNT must be 1 to 10000")?,
+                max_bytes: value(&lookup, "UNFOLDING_DOCUMENT_QUOTA_BYTES", "209715200")?
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|n| *n > 0)
+                    .ok_or("UNFOLDING_DOCUMENT_QUOTA_BYTES must be a positive integer")?,
+            },
+            preview_max_concurrent: value(&lookup, "UNFOLDING_PREVIEW_MAX_CONCURRENT", "2")?
+                .parse::<usize>()
+                .ok()
+                .filter(|n| (1..=64).contains(n))
+                .ok_or("UNFOLDING_PREVIEW_MAX_CONCURRENT must be 1 to 64")?,
             rate_limits: {
                 let defaults = crate::rate_limit::Limits::default();
                 let rule = |name: &str, default: crate::rate_limit::Rule| match lookup(name) {
@@ -235,7 +257,18 @@ impl Config {
                     )?,
                 }
             },
-        })
+        };
+        // A single upload at the cap must fit in an empty quota.
+        if config
+            .document_max_bytes
+            .is_some_and(|cap| cap > config.document_quota.max_bytes)
+        {
+            return Err(
+                "UNFOLDING_DOCUMENT_QUOTA_BYTES must be at least UNFOLDING_DOCUMENT_MAX_BYTES"
+                    .into(),
+            );
+        }
+        Ok(config)
     }
 }
 
@@ -476,6 +509,28 @@ mod tests {
             let pairs = [("UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED", bad)];
             assert!(Config::from_lookup(env(&pairs)).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn document_quota_and_preview_concurrency_default_and_validate() {
+        let default = Config::from_lookup(env(&[])).unwrap();
+        assert_eq!(default.document_quota.max_documents, 20);
+        assert_eq!(default.document_quota.max_bytes, 200 << 20);
+        assert_eq!(default.preview_max_concurrent, 2);
+        for (name, bad) in [
+            ("UNFOLDING_DOCUMENT_QUOTA_COUNT", "0"),
+            ("UNFOLDING_DOCUMENT_QUOTA_BYTES", "0"),
+            ("UNFOLDING_PREVIEW_MAX_CONCURRENT", "0"),
+            ("UNFOLDING_PREVIEW_MAX_CONCURRENT", "65"),
+        ] {
+            let error = Config::from_lookup(env(&[(name, bad)])).unwrap_err();
+            assert!(error.contains(name), "{name}={bad}");
+        }
+        let small = [
+            ("UNFOLDING_DOCUMENT_MAX_BYTES", "100"),
+            ("UNFOLDING_DOCUMENT_QUOTA_BYTES", "99"),
+        ];
+        assert!(Config::from_lookup(env(&small)).is_err());
     }
 
     #[test]

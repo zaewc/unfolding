@@ -79,6 +79,7 @@ fn app(pool: &PgPool) -> axum::Router {
             cipher: cipher(),
             max_bytes: 1 << 20,
             retention_days: 14,
+            quota: unfolding_domain::document::Quota::UNLIMITED,
             limit: unfolding_app::rate_limit::Limiter::unlimited(),
         })
         .merge(parse_routes(ParseState {
@@ -124,6 +125,7 @@ async fn stored(pool: &PgPool, user: Uuid, name: &str) -> DocumentMeta {
         user,
         &fixture(name),
         14,
+        unfolding_domain::document::Quota::UNLIMITED,
     )
     .await
     .unwrap()

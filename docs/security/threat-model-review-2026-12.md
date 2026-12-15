@@ -1,7 +1,7 @@
 # 위협 모델 점검 — 2026-12
 
 > **[확인]** 2026-12-15 `main`(`195d79e`)의 구현을 [보안·개인정보 정책](../architecture/security-and-privacy.md)과 [Developer Data Privacy](developer-data-privacy.md)의 통제에 대조했다 ([#66](https://github.com/zaewc/unfolding/issues/66)). 코드를 읽고 `grep`으로 확인한 결과이며 침투 테스트·운영 환경 점검·외부 감사가 아니다.
-> **[확인]** 통제 대부분(세션·Origin·소유자 검사·webhook 서명·비밀 마스킹·삭제 차단·prompt 경계)은 코드와 테스트로 갖춰져 있다. 확인된 갭은 3건이며 각각 이슈로 등록했다: [#509](https://github.com/zaewc/unfolding/issues/509) 요청 제한·quota, [#510](https://github.com/zaewc/unfolding/issues/510) 보안 헤더·https 쿠키(2026-12-15 API·웹 헤더와 origin 거부 반영, 웹 CSP 강제 전환은 owner 결정 대기), [#511](https://github.com/zaewc/unfolding/issues/511) 외부 전송 게이트의 호출 경계 강제(2026-12-15 provider 호출 경계 부분 반영, 동의 항목 대응과 job 연결은 남음). 기존 [#67](https://github.com/zaewc/unfolding/issues/67)이 다루는 잔존 데이터 갭 1건은 새 이슈를 만들지 않았다.
+> **[확인]** 통제 대부분(세션·Origin·소유자 검사·webhook 서명·비밀 마스킹·삭제 차단·prompt 경계)은 코드와 테스트로 갖춰져 있다. 확인된 갭은 3건이며 각각 이슈로 등록했다: [#509](https://github.com/zaewc/unfolding/issues/509) 요청 제한·quota(2026-12-15 프로세스 내 제한·문서 quota·preview 동시성 상한 반영, 기본 수치·프록시 IP·다중 replica는 owner 결정 대기), [#510](https://github.com/zaewc/unfolding/issues/510) 보안 헤더·https 쿠키(2026-12-15 API·웹 헤더와 origin 거부 반영, 웹 CSP 강제 전환은 owner 결정 대기), [#511](https://github.com/zaewc/unfolding/issues/511) 외부 전송 게이트의 호출 경계 강제(2026-12-15 provider 호출 경계 부분 반영, 동의 항목 대응과 job 연결은 남음). 기존 [#67](https://github.com/zaewc/unfolding/issues/67)이 다루는 잔존 데이터 갭 1건은 새 이슈를 만들지 않았다.
 > **[제안]** 이 문서는 "안전하다"는 보증이 아니다. 아래 상태는 열거한 통제의 코드 존재 여부이고, 갭 이슈가 닫히기 전에는 운영 환경에 실제 사용자 데이터를 두지 않는다.
 
 ## 범위와 방법
@@ -41,7 +41,7 @@
 | 25 | 로그·감사·사용량·`jobs`·`development_events` 보관 기간 | 추론 | 정리 코드가 없다(`DELETE FROM` 전수: 위 23·`jobs`는 계정 삭제 때만). 기간은 #101에서 **[미결정]**(감사·사용량)이므로 갭으로 세지 않았다. payload에는 delivery/문서 ID만 있다(`webhook.rs:114`, `document_parse.rs`) |
 | 26 | 오류 응답이 내용을 노출하지 않음 | 확인 | 고정 코드·문구·요청 ID(`error.rs:130-153`). 문서·파서·마스커 route 출력 점검은 #303에서 수행. `Query`/`Path` 추출 거부는 axum 기본 응답이지만 사용자가 보낸 값 외 내용이 없다(`document.rs:111`) |
 | 27 | 웹 렌더링: 서버 응답·모델 출력을 raw HTML로 넣지 않음 | 확인 | `apps/web`(prototype 제외)에서 `dangerouslySetInnerHTML`·`innerHTML`·`window.open` 없음. 세션 쿠키는 서버 컴포넌트에서만 사용(`apps/web/src/shared/api/api.ts:1-6`) |
-| 28 | 요청 속도 제한·사용자별 quota·동시 실행 상한 | **갭** | 자체 제한 없음. GitHub 응답의 `Retry-After`만 전달한다(`projects.rs:120`). 익명 callback의 GitHub 토큰 교환(`auth.rs:221`), 프로젝트·저장소 목록의 GitHub 호출(`projects.rs:146`, `github_repositories.rs:86`), 업로드(고유 PDF 개수·총량 제한 없음, `document_store.rs:68-117`), preview(요청마다 `spawn_blocking`+OCR 자식 프로세스, `preview.rs:225`, `pdf_ocr.rs:70`) → [#509](https://github.com/zaewc/unfolding/issues/509) |
+| 28 | 요청 속도 제한·사용자별 quota·동시 실행 상한 | 확인(2026-12-15 #509 반영, 아래 1) | 점검 시점에는 자체 제한이 없었다. GitHub 응답의 `Retry-After`만 전달한다(`projects.rs:120`). 익명 callback의 GitHub 토큰 교환(`auth.rs:221`), 프로젝트·저장소 목록의 GitHub 호출(`projects.rs:146`, `github_repositories.rs:86`), 업로드(고유 PDF 개수·총량 제한 없음, `document_store.rs:68-117`), preview(요청마다 `spawn_blocking`+OCR 자식 프로세스, `preview.rs:225`, `pdf_ocr.rs:70`) → [#509](https://github.com/zaewc/unfolding/issues/509) |
 | 29 | 보안 응답 헤더(CSP·`nosniff`·`frame-ancestors`·Referrer-Policy·HSTS) | 부분 | 2026-12-15부터 API는 모든 응답에 헤더 4종을 붙이고(`http.rs` `SECURITY_HEADERS`), 웹은 `next.config.ts`로 `frame-ancestors`·`nosniff`·Referrer-Policy·Permissions-Policy를 강제하고 전체 CSP는 report-only, HSTS는 https 요청에만 보낸다. 남은 것은 CSP 강제 전환(owner 결정) → [#510](https://github.com/zaewc/unfolding/issues/510) |
 | 30 | https 아닌 origin에서 Secure 쿠키가 꺼지는 것을 막는 장치 | 확인 | `Secure`는 origin이 `https://`일 때만 붙는다(`auth.rs:49-51`). 2026-12-15부터 loopback이 아닌 `http://` origin은 시작 시 설정 오류로 거부된다(`config.rs` `web_origin`, #510). 거부 대 경고는 owner 확인 대기 |
 
@@ -50,7 +50,9 @@
 ### 1. [P1] 요청 속도 제한·quota 없음 — [#509](https://github.com/zaewc/unfolding/issues/509)
 
 - **[확인]** 서비스에는 자체 rate limit·사용자별 quota·동시성 상한이 없다(위 28). 영향은 서비스 거부·GitHub API 한도 소모·저장소 용량 소모다. 문서 route는 `UNFOLDING_DOCUMENT_UPLOAD_ENABLED`와 byte 상한이 있을 때만 열리므로 현재 노출은 그 설정을 켠 배포에 한정된다. 로그인·callback·프로젝트·저장소 route는 GitHub 로그인이 설정되면 열린다.
-- **[제안]** 한 가지 제한기를 근거와 함께 고르고(프로세스 내 시작, 다중 replica 한계 기록), 사용자별 문서 개수·총 바이트 상한과 preview 동시성 상한을 둔다.
+- 점검 시 제안(한 제한기 선택, 사용자별 문서 상한, preview 동시성 상한)은 아래처럼 반영됐다.
+- **[확인]** 2026-12-15 반영(#509: PR #519 요청 한도, 2단계 PR 문서 quota·preview 상한): 프로세스 내 토큰 버킷이 callback·login(IP별), 프로젝트 생성·저장소 목록(사용자별), 업로드·preview(사용자별), webhook 서명 실패(IP별)를 `429 rate_limited`+`Retry-After`로 제한한다. 업로드는 사용자별 문서 수·총 바이트 상한을 넘으면 저장 없이 `429 quota_exceeded`로 거절하고, preview 파싱은 프로세스 전체 동시 상한을 넘으면 대기열 없이 429로 거절한다. 429 본문에 요청 내용·ID·토큰이 없음을 route 테스트로 확인했다. **[추론]** 새 로그 필드를 추가하지 않았으므로 로그에도 없다. 근거: `crates/app/src/rate_limit.rs`, `crates/adapters/src/document_store.rs`, `crates/app/src/preview.rs`, `crates/app/tests/rate_limit.rs`, `crates/app/tests/document.rs`, `crates/app/tests/preview.rs`, `crates/adapters/tests/documents.rs`. 설정과 기본값은 [개발 환경](../development.md#요청-한도--509).
+- **[미결정]** 남은 결정: 기본 수치, 프록시 뒤 클라이언트 IP 출처(현재 TCP 상대 주소만 사용, 프록시 뒤에서는 모든 요청이 한 버킷을 공유), 다중 replica(한도가 replica 수만큼 커지고 재시작 시 초기화). #509 이슈 코멘트로 owner에게 질문했다.
 
 ### 2. [P1] 외부 전송 게이트가 AI 호출 경계에서 강제되지 않음 — [#511](https://github.com/zaewc/unfolding/issues/511)
 

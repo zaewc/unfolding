@@ -16,6 +16,10 @@ const WEB: &str = "http://127.0.0.1:3000";
 const PDF: &[u8] = b"%PDF-1.7 synthetic-marker-bytes";
 
 fn app(pool: &PgPool) -> axum::Router {
+    app_with(pool, unfolding_domain::document::Quota::UNLIMITED)
+}
+
+fn app_with(pool: &PgPool, quota: unfolding_domain::document::Quota) -> axum::Router {
     router_with(routes(DocumentState {
         pool: pool.clone(),
         policy: Policy::default(),
@@ -24,6 +28,7 @@ fn app(pool: &PgPool) -> axum::Router {
         cipher: Arc::new(EnvelopeCipher::new("k1", vec![("k1".to_owned(), [3; 32])]).unwrap()),
         max_bytes: 64,
         retention_days: 14,
+        quota,
         limit: unfolding_app::rate_limit::Limiter::unlimited(),
     }))
 }
@@ -224,4 +229,46 @@ async fn old_storage_consent_without_attestations_cannot_upload(pool: PgPool) {
     // The attested user is unaffected.
     let (s, _) = upload(&app, &attested, "pdf", "application/pdf", PDF).await;
     assert_eq!(s, StatusCode::CREATED);
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn upload_over_the_quota_is_429_and_stores_nothing(pool: PgPool) {
+    let quota = unfolding_domain::document::Quota {
+        max_documents: 1,
+        max_bytes: 1 << 20,
+    };
+    let app = app_with(&pool, quota);
+    let cookie = signed_in(&pool, true).await;
+    let (s, _) = upload(&app, &cookie, "pdf", "application/pdf", PDF).await;
+    assert_eq!(s, StatusCode::CREATED);
+    let other = b"%PDF-1.7 second-synthetic-doc";
+    let response = app
+        .clone()
+        .oneshot(
+            Request::post("/documents?extension=pdf")
+                .header(header::COOKIE, &cookie)
+                .header(header::ORIGIN, WEB)
+                .header(header::CONTENT_TYPE, "application/pdf")
+                .body(Body::from(&other[..]))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    let retry: u64 = response.headers()[header::RETRY_AFTER]
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(retry > 13 * 86_400, "{retry}");
+    let text =
+        String::from_utf8(to_bytes(response.into_body(), 4096).await.unwrap().to_vec()).unwrap();
+    assert!(!text.contains("second-synthetic") && !text.contains("unfolding_session"));
+    let body: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(body["error"]["code"], "quota_exceeded");
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM document_versions")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, 1);
 }

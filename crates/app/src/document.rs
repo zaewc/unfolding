@@ -43,6 +43,8 @@ pub struct DocumentState {
     /// Required: there is deliberately no default cap.
     pub max_bytes: u64,
     pub retention_days: i32,
+    /// Live documents per user (#509): count and total bytes.
+    pub quota: unfolding_domain::document::Quota,
     /// Uploads per user (#509).
     pub limit: Arc<crate::rate_limit::Limiter<uuid::Uuid>>,
 }
@@ -155,6 +157,7 @@ async fn upload(
         user,
         &bytes,
         state.retention_days,
+        state.quota,
     )
     .await
     {
@@ -178,6 +181,9 @@ async fn upload(
             )
                 .into_response(),
         )),
+        Err(DocumentError::QuotaExceeded { retry_after_secs }) => {
+            Err(ApiError::quota_exceeded(retry_after_secs, id))
+        }
         Err(e) => Err(internal(e, &id)),
     }
 }

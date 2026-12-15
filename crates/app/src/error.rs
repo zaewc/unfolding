@@ -17,6 +17,9 @@ pub enum ErrorKind {
     BudgetExceeded,
     /// Too many requests from this client or user (#509); see `ApiError::rate_limited`.
     RateLimited,
+    /// The user's stored-document quota is full (#509); `Retry-After` is when the
+    /// oldest live document expires.
+    QuotaExceeded,
     ProviderUnavailable,
     InvalidEvidence,
     DeletionPending,
@@ -71,6 +74,13 @@ impl ErrorKind {
                 "잠시 후 다시 시도해 주세요.",
                 true,
             ),
+            Self::QuotaExceeded => (
+                S::TOO_MANY_REQUESTS,
+                "quota_exceeded",
+                "저장 한도에 도달했습니다.",
+                "보관 기간이 지난 문서가 정리된 뒤 다시 시도해 주세요.",
+                false,
+            ),
             Self::ProviderUnavailable => (
                 S::SERVICE_UNAVAILABLE,
                 "provider_unavailable",
@@ -120,7 +130,7 @@ impl ErrorKind {
 pub struct ApiError {
     pub kind: ErrorKind,
     pub request_id: RequestId,
-    /// Whole seconds for `Retry-After`; set only by `rate_limited`.
+    /// Whole seconds for `Retry-After`; set by `rate_limited` and `quota_exceeded`.
     retry_after: Option<u64>,
 }
 
@@ -130,6 +140,14 @@ impl ApiError {
             kind,
             request_id,
             retry_after: None,
+        }
+    }
+
+    /// `429 quota_exceeded` with `Retry-After` in whole seconds (at least 1).
+    pub fn quota_exceeded(retry_after_secs: u64, request_id: RequestId) -> Self {
+        Self {
+            retry_after: Some(retry_after_secs.max(1)),
+            ..Self::new(ErrorKind::QuotaExceeded, request_id)
         }
     }
 

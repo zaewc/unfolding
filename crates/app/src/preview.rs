@@ -125,6 +125,9 @@ pub struct PreviewState {
     pub cipher: Arc<dyn CredentialCipher>,
     pub config: PreviewConfig,
     pub parser: OcrParser,
+    /// Parses running at once across all users (#509). A preview past the cap is
+    /// refused with 429 rather than queued.
+    pub parses: Arc<tokio::sync::Semaphore>,
     /// Previews per user (#509): each one parses, and may OCR, in this process.
     pub limit: Arc<crate::rate_limit::Limiter<uuid::Uuid>>,
 }
@@ -223,6 +226,10 @@ async fn preview(
         ));
     }
 
+    // Held until the response is built; dropped on every return path.
+    let Ok(_parse) = state.parses.clone().try_acquire_owned() else {
+        return Err(ApiError::rate_limited(Duration::from_secs(1), id.clone()));
+    };
     let bytes = document_store::open(&state.pool, state.cipher.as_ref(), user, doc)
         .await
         .map_err(|_| internal())?

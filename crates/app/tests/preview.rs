@@ -521,7 +521,10 @@ async fn previews_past_the_concurrency_cap_are_refused_not_queued(pool: PgPool) 
     let uri = format!("/documents/{doc}/preview");
     // Another parse holds the only slot: this one answers at once instead of waiting.
     let busy = parses.clone().try_acquire_owned().unwrap();
-    let (status, headers, body) = get(&app, &uri, Some(&cookie)).await;
+    let refused = get(&app, &uri, Some(&cookie));
+    let (status, headers, body) = tokio::time::timeout(std::time::Duration::from_secs(5), refused)
+        .await
+        .expect("a full slot must refuse, not queue");
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(headers[header::RETRY_AFTER], "1");
     assert_eq!(body["error"]["code"], "rate_limited");

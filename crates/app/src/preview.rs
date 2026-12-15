@@ -41,9 +41,7 @@ use unfolding_adapters::pdf_ocr::OcrParser;
 use unfolding_adapters::sessions;
 use unfolding_domain::consent::{ConsentItem, ConsentStore, Gate};
 use unfolding_domain::credentials::CredentialCipher;
-use unfolding_domain::document_parse::{
-    DocumentParser, ParseConfig, ParseFailure, ParseLimits, ParseOutcome,
-};
+use unfolding_domain::document_parse::{ParseConfig, ParseFailure, ParseLimits, ParseOutcome};
 use unfolding_domain::profile::masking::{Identifiers, mask};
 use unfolding_domain::profile::minimal::{Confidence, minimal_text};
 use unfolding_domain::profile::residual::WarningKind;
@@ -235,15 +233,12 @@ async fn preview(
         .map_err(|_| internal())?
         .ok_or_else(|| api(ErrorKind::NotFound, &id))?;
 
-    // The parse runs in its own task that owns the slot, so a client that hangs up
-    // cannot free the slot while the blocking work is still running.
-    let (parser, config) = (state.parser.clone(), state.config.0);
-    let parsed = tokio::spawn(async move {
-        let _slot = slot;
-        parser.parse(bytes, config).await
-    })
-    .await
-    .map_err(|_| internal())?;
+    // The blocking parse jobs own the slot, so neither a client that hangs up nor a
+    // parse timeout frees it while blocking work is still running.
+    let parsed = state
+        .parser
+        .parse_holding(bytes, state.config.0, slot)
+        .await;
     let body = match parsed {
         Err(failure) => failure_body(failure),
         Ok(outcome) => {

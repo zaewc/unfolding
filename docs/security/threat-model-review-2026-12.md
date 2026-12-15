@@ -63,6 +63,8 @@
 ### 3. [P2] 보안 헤더 없음, 비-https 쿠키 구성을 막지 않음 — [#510](https://github.com/zaewc/unfolding/issues/510)
 
 - **[확인]** API·웹이 어떤 보안 헤더도 설정하지 않고(위 29), `Secure` 쿠키는 origin 설정에만 의존한다(위 30). 웹이 raw HTML을 렌더링하지 않아(위 27) 즉시 악용 경로는 찾지 못했다. 방어 심층 항목이다.
+- **[확인]** 2026-12-15 반영(#510 웹 단계): 웹의 모든 경로가 `Content-Security-Policy: frame-ancestors 'none'`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`(카메라·마이크·위치·결제·USB 차단)를 보내고, 전체 CSP(`default-src 'self'` 등)는 `Content-Security-Policy-Report-Only`로 보낸다. HSTS(`max-age=31536000`)는 프록시가 `x-forwarded-proto: https`를 넘길 때만 붙는다. 근거: `apps/web/src/_app/security-headers.ts`·`.test.ts`, `apps/web/next.config.ts`, `next start` 응답 헤더 확인, `pnpm a11y` 80 page checks 0 위반.
+- **[미결정]** CSP 강제 전환: SSR이 `style` 속성(`Atlas.tsx` 등)을 내고 Next.js가 인라인 스크립트를 써서 그대로 강제하면 깨진다(**[추론]**). nonce(미들웨어) 또는 스타일 `'unsafe-inline'` 허용 중 방식과 시점은 owner 결정이며, 위반 보고 수집 endpoint는 아직 없다.
 
 ### 4. [P2] 차단·삭제된 Project의 파생 캐시 정리 누락 — 기존 [#67](https://github.com/zaewc/unfolding/issues/67)
 

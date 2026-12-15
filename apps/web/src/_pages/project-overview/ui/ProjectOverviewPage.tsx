@@ -3,7 +3,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { readProject } from "@/entities/project";
 import { readSession, SESSION_COOKIE } from "@/shared/api";
-import { readProjectOverview } from "../model/overview";
+import { readProjectOverview } from "../model/read";
 import { OverviewState } from "@/widgets/project-overview-state";
 import { OverviewContent } from "./OverviewContent";
 
@@ -24,7 +24,8 @@ export async function ProjectOverviewPage({ params, searchParams }: {
     case "unavailable": return <OverviewState state="error" />;
     case "signed-in": break;
   }
-  const access = await readProject(token, (await params).projectId);
+  const { projectId } = await params;
+  const access = await readProject(token, projectId);
   switch (access.kind) {
     case "signed-out": redirect("/");
     case "unavailable": return <OverviewState state="error" />;
@@ -43,6 +44,8 @@ export async function ProjectOverviewPage({ params, searchParams }: {
     }
   }
   // D4 context stays in the URL; no restore, redirect or ID claim before authorized data exists.
-  const result = await readProjectOverview();
+  if (!token) { redirect("/"); }
+  const result = await readProjectOverview(token, projectId);
+  if (result.kind === "signed-out") { redirect("/"); }
   return result.kind === "ready" ? <OverviewContent view={result.view} context={context} /> : <OverviewState state={result.kind} />;
 }

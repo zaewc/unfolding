@@ -178,3 +178,58 @@ pub async fn append(
         overrides: existing,
     }))
 }
+
+/// 기능 후보 하나의 흐름 읽기(#272, contracts/code-flow.md). 이름과 `detail`은 기록하지 않는다.
+#[derive(Clone, PartialEq)]
+pub struct FeatureFlow {
+    pub snapshot_id: Uuid,
+    pub target_sha: String,
+    /// 프로젝트의 현재 게시 snapshot인지.
+    pub current: bool,
+    pub name: String,
+    pub evidence: EvidenceLevel,
+    pub detail: serde_json::Value,
+}
+
+/// 게시 snapshot(`snapshot`이 없으면 현재 게시)의 기능 후보 `candidate_id`. 가드에 막히면 `None`,
+/// 게시가 없거나 그 프로젝트의 snapshot·기능 후보가 아니면 `Some(None)`이다.
+pub async fn feature_flow(
+    pool: &PgPool,
+    owner_id: Uuid,
+    project_id: Uuid,
+    generation: i64,
+    candidate_id: &str,
+    snapshot: Option<Uuid>,
+) -> Result<Option<Option<FeatureFlow>>, sqlx::Error> {
+    let Some(mut tx) = guarded(pool, owner_id, project_id, generation).await? else {
+        return Ok(None);
+    };
+    type Row = (Uuid, String, bool, String, String, Json<serde_json::Value>);
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT s.id, s.target_sha, s.id = a.snapshot_id, c.name, c.evidence, c.detail
+         FROM analysis_publications a
+         JOIN analysis_snapshots s
+           ON s.project_id = a.project_id AND s.id = COALESCE($2, a.snapshot_id)
+         JOIN analysis_candidates c ON c.snapshot_id = s.id
+         WHERE a.project_id = $1 AND c.candidate_id = $3 AND c.kind = 'feature'",
+    )
+    .bind(project_id)
+    .bind(snapshot)
+    .bind(candidate_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let Some((snapshot_id, target_sha, current, name, evidence, Json(detail))) = row else {
+        return Ok(Some(None));
+    };
+    let evidence = serde_json::from_value(evidence.into())
+        .map_err(|_| sqlx::Error::Protocol("invalid analysis_candidates row".into()))?;
+    Ok(Some(Some(FeatureFlow {
+        snapshot_id,
+        target_sha,
+        current,
+        name,
+        evidence,
+        detail,
+    })))
+}

@@ -67,6 +67,10 @@ where
             get(crate::learning_paths::read::<P>),
         )
         .route(
+            "/projects/{project_id}/features/{feature_id}/flow",
+            get(crate::code_flow::read::<P>),
+        )
+        .route(
             "/projects/{project_id}/progress",
             post(crate::lesson_progress::post::<P>),
         )

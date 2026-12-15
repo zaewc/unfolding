@@ -68,7 +68,7 @@ impl From<Candidate> for CandidateView {
     }
 }
 
-fn no_store_header(mut response: Response) -> Response {
+pub(crate) fn no_store_header(mut response: Response) -> Response {
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -86,7 +86,7 @@ pub(crate) async fn get<P: InstallationTokenProvider + Send + Sync + 'static>(
 
 /// The Project changed after the owner check: answer as the table says for its new
 /// state, or `Ok(project)` to try once more if it is still granted under a new generation.
-async fn changed(
+pub(crate) async fn changed(
     state: &ProjectState<impl InstallationTokenProvider + Send + Sync + 'static>,
     project: &unfolding_adapters::projects::Project,
     retried: bool,

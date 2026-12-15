@@ -1,11 +1,11 @@
 # 코드 흐름 읽기 계약
 
-> **[확인]** 2026-12-10 #437. 기능 상세·코드 흐름 화면(#272)이 읽을 `GET /projects/{project_id}/features/{feature_id}/flow`의 요청·응답·오류 계약이며 v1로 승인됐다([#54 소유자 승인](https://github.com/zaewc/unfolding/issues/54#issuecomment-7575697999)). 본문의 [확인] 규칙은 이 승인이 근거다. 구현은 없다.
+> **[확인]** 2026-12-10 #437. 기능 상세·코드 흐름 화면(#272)이 읽을 `GET /projects/{project_id}/features/{feature_id}/flow`의 요청·응답·오류 계약이며 v1로 승인됐다([#54 소유자 승인](https://github.com/zaewc/unfolding/issues/54#issuecomment-7575697999)). 본문의 [확인] 규칙은 이 승인이 근거다. 서버 route는 `crates/app/src/code_flow.rs`(#272 서버 부분)이고, 저장 형식 때문에 v1과 다르게 채우는 값은 아래 "저장 형식과 다른 값" 절의 [제안]이다(소유자 확인 대기).
 > **[확인]** 2026-12-10 근거: 소비자 `apps/web/src/_pages/feature-detail/model/feature.ts`(`readFeatureDetail`)·`flow.ts`(`FeatureFlow`),
 > 상태 문구 `apps/web/src/widgets/feature-detail-state/model/feature.ts`, #43 검증 결과 `crates/domain/src/analysis/interpretation/feature.rs`,
 > 근거 수준 `crates/domain/src/analysis/review.rs`(`EvidenceLevel`), 오류 타입 `crates/app/src/error.rs`, 접근 판정 [GitHub 연결 계약](github-projects.md) #287 절.
 > 범위: 게시된 snapshot의 기능 하나와 흐름 단계·코드 참조·근거 상태 읽기. 쓰기·재분석 요청·레슨 본문은 범위 밖이다(레슨 #435, 학습 경로 #436).
-> **[미결정]** 서버 route 구현 담당. **[확인]** 2026-12-10 #43 결과·snapshot 영속화(#428 줄기) 뒤에 정한다. 웹 타입 정렬은 cfcromn이며 route 병합 뒤에만 실제 호출로 바꾼다([#54 소유자 승인](https://github.com/zaewc/unfolding/issues/54#issuecomment-7575697999)). 그때까지 웹은 합성 fixture만 쓴다.
+> **[확인]** 2026-12-15 서버 route 구현 담당은 cfcromn이다([#272 소유자 답변](https://github.com/zaewc/unfolding/issues/272#issuecomment-7719239989)). 흐름은 기능 후보의 `detail.flow`(#502)이고 `analysis_candidates` 저장은 #500 PR B다. 웹 타입 정렬도 cfcromn이며 route 병합 뒤에만 실제 호출로 바꾼다([#54 소유자 승인](https://github.com/zaewc/unfolding/issues/54#issuecomment-7575697999)). 그때까지 웹은 합성 fixture만 쓴다.
 
 ## 요청
 
@@ -14,7 +14,7 @@
 | 입력 | 형식 | 규칙 |
 | --- | --- | --- |
 | `project_id` | UUID | 형식이 틀리면 invalid_request/400 |
-| `feature_id` | UUID | 형식이 틀리면 invalid_request/400. 기능 ID는 snapshot마다 새로 발급하지 않고 같은 기능을 가리킨다([확인] 2026-12-10 기능 정체성 match는 #38 범위에 두며 아직 구현이 없다) |
+| `feature_id` | `feature:<uuid>` | **[확인]** 2026-12-15 후보의 안정 ID다([#272 소유자 답변](https://github.com/zaewc/unfolding/issues/272#issuecomment-7719239989)). 콜론은 그대로 쓰거나 `%3A`로 인코딩하며 서버는 디코딩한 값으로 찾는다. 접두어가 없거나 UUID가 아니면 400이 아니라 not_found/404이고, 없는 ID·기술 후보·`insufficient` 기능·분석이 한 번도 끝나지 않은 경우와 같은 본문이다. 기능 ID는 snapshot마다 새로 발급하지 않고 같은 기능을 가리킨다([확인] 2026-12-10 기능 정체성 match는 #38 범위에 두며 아직 구현이 없다) |
 | `snapshot` (query, 선택) | UUID | 없으면 Project의 최신 게시 snapshot. 있으면 그 snapshot을 그대로 돌려주고 새 버전으로 자동 전환하지 않는다 |
 
 알 수 없는 query는 무시하지 않고 invalid_request/400이다. 요청 본문은 없다.
@@ -70,16 +70,30 @@
 - **[미결정]** `role`·`does`·`inputs`·`outputs`·`edge_in`·`branches`·`module`·`async_before`·`loop`·`stop_after`·`target_id`는 #43 매퍼가 아직 만들지 않는다(웹 `flow.ts`의 "richer field" 추정). 생성 단계가 생길 때까지 `null` 또는 빈 배열이며, `target_id`는 `step_id`와 같은 값이다. 웹은 `edge_in`이 없으면 추적을 그 단계에서 멈춘다(`tracePath`).
 - **[확인]** `title`·`does`·`feature.name` 등 글은 모델이 저장소에서 만든 untrusted 텍스트다. 웹은 텍스트로만 렌더링하고 HTML·링크로 해석하지 않는다.
 
+### 저장 형식과 다른 값
+
+**[확인]** 2026-12-15 #502는 기능 후보 `detail`에 단계마다 `{step, evidence:[{path, blob_sha, lines}]}`와 근거 없는 단계의 `null`만 둔다(`crates/domain/src/analysis/candidate_build.rs`의 `build`·`reference`). `symbol`·`cites_declaration`·`Feature.dropped`·단계 ID·발췌는 저장하지 않고 snapshot에는 branch가 없다(`crates/adapters/migrations/20261210130000_create_analysis_snapshots.sql`).
+
+**[제안]** 저장 형식이 바뀔 때까지 route는 아래처럼 채운다. **[미결정]** 이 표는 소유자 확인 대기다(#272 질문). route가 아직 웹에 연결되지 않아 작업을 막지 않으며, 답이 다르면 route를 고친다. **[확인]** 2026-12-15 웹 타입(#480, `apps/web/src/_pages/feature-detail/model/flow.ts`)은 단계 ID가 이미 `string`이라 바뀌지 않는다.
+
+| 필드 | v1 규칙 | 지금 값 |
+| --- | --- | --- |
+| `step_id`·`target_id` | UUID | `"<feature_id>/<order>"` 문자열. 같은 snapshot 안에서 안정 |
+| `evidence` | 참조가 모두 `cites_declaration`이면 `confirmed` | 항상 `inferred` |
+| `refs[].symbol`·`cites_declaration`·`excerpt` | 저장값 | `null`·`false`·`null` |
+| `coverage.dropped_refs` | `Feature.dropped` | `0`. `coverage.state`는 gap만으로 정한다 |
+| `snapshot.branch` | snapshot의 branch | Project의 `selected_branch` |
+
 ## 오류
 
 **[확인]** 공통 `ApiError` 본문(README 공통 오류 응답)을 쓰며 의미는 #287·#404와 같다.
 
 | 상태 | code | 조건 | 웹 상태 |
 | --- | --- | --- | --- |
-| 400 | invalid_request | ID·query 형식 오류, 알 수 없는 query | 404와 같음 |
+| 400 | invalid_request | `project_id`·query 형식 오류, 알 수 없는 query(`feature_id` 형식 오류는 404) | 404와 같음 |
 | 401 | unauthorized | 세션 없음·무효 | `/`로 redirect |
 | 403 | forbidden | Project `suspended`·`disconnected`, 설치·저장소 차단, Integration 비활성, 5분 지난 사용자 검증, 현재 접근에서 저장소 빠짐(내용 없음) | `revoked` |
-| 404 | not_found | 없는·다른 사용자의·`deleted` Project, 그 Project에 없는 기능·snapshot, `insufficient` 기능, 분석이 한 번도 끝나지 않은 기능(한도 대기는 429)(같은 본문) | `not-found` |
+| 404 | not_found | 없는·다른 사용자의·`deleted` Project, 형식이 틀린 `feature_id`, 그 Project에 없는 기능·snapshot, 기술 후보 ID, `insufficient` 기능, 분석이 한 번도 끝나지 않은 기능(한도 대기는 429)(같은 본문) | `not-found` |
 | 429 | budget_exceeded | 이 기능의 흐름 분석이 한도로 대기 중이고 게시된 결과가 없음 | `limit` |
 | 503 | deletion_pending | Project `deleting` | `deleting` |
 | 503 | provider_unavailable | GitHub·토큰 provider 응답 없음. rate limit만 `Retry-After: 60` | `error`(재시도) |

@@ -136,7 +136,10 @@ fn only_an_open_switch_with_current_consent_mints_a_permit() {
     let all = granted(&ConsentItem::ALL, 0);
     assert!(Gate::default().permit(&all, AiText).is_none());
     assert!(OPEN.permit(&Snapshot::default(), AiText).is_none());
-    assert!(OPEN.permit(&granted(&[Storage, AiText], 0), AiText).is_none());
+    assert!(
+        OPEN.permit(&granted(&[Storage, AiText], 0), AiText)
+            .is_none()
+    );
     for item in [Storage, Analysis] {
         assert!(OPEN.permit(&all, item).is_none() && OPEN.permit_synthetic(item).is_none());
     }
@@ -203,7 +206,9 @@ async fn image_parts_need_the_image_permit_even_with_text_open() {
 
 #[tokio::test]
 async fn a_permitted_text_call_still_reaches_the_provider() {
-    let permit = OPEN.permit(&granted(&[Storage, Analysis, AiText], 0), AiText).unwrap();
+    let permit = OPEN
+        .permit(&granted(&[Storage, Analysis, AiText], 0), AiText)
+        .unwrap();
     let (provider, ledger) = (Counter::default(), Ledger::default());
     let done = complete(&provider, &ledger, context(permit), &text()).await;
     assert_eq!(done.unwrap().content, "ok");

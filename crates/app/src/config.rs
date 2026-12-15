@@ -225,10 +225,26 @@ fn web_origin(origin: String) -> Result<String, String> {
                     .bytes()
                     .all(|c| c.is_ascii_alphanumeric() || b".-:[]".contains(&c)) =>
         {
+            // Cookies are Secure only over https, so plain http is local development only (#510).
+            if origin.starts_with("http://") && !is_loopback(host) {
+                return Err(
+                    "UNFOLDING_WEB_ORIGIN must use https:// unless it is a loopback host".into(),
+                );
+            }
             Ok(origin)
         }
         _ => Err("UNFOLDING_WEB_ORIGIN must be an origin like http://127.0.0.1:3000".into()),
     }
+}
+
+/// `localhost`, `127.0.0.0/8` or `[::1]`, with or without a port.
+fn is_loopback(host: &str) -> bool {
+    let name = match host.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or_default(),
+        None => host.split(':').next().unwrap_or_default(),
+    };
+    name.eq_ignore_ascii_case("localhost")
+        || name.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 impl Config {
@@ -506,5 +522,29 @@ mod tests {
         let ok =
             Config::from_lookup(env(&[("UNFOLDING_WEB_ORIGIN", "https://app.example")])).unwrap();
         assert_eq!(ok.web_origin, "https://app.example");
+    }
+
+    #[test]
+    fn web_origin_over_http_is_local_development_only() {
+        for bad in [
+            "http://app.example",
+            "http://10.0.0.5:3000",
+            "http://localhost.example",
+            "http://[2001:db8::1]:3000",
+        ] {
+            let error = Config::from_lookup(env(&[("UNFOLDING_WEB_ORIGIN", bad)])).unwrap_err();
+            assert!(error.contains("https://"), "{bad}: {error}");
+        }
+        for ok in [
+            "http://127.0.0.1:3000",
+            "http://127.0.0.2",
+            "http://localhost:3000",
+            "http://LOCALHOST",
+            "http://[::1]:3000",
+            "https://10.0.0.5",
+        ] {
+            let config = Config::from_lookup(env(&[("UNFOLDING_WEB_ORIGIN", ok)])).unwrap();
+            assert_eq!(config.web_origin, ok);
+        }
     }
 }

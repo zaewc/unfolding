@@ -12,9 +12,13 @@ export type DecideResult = "saved" | "invalid" | "error";
 const WIRED = new Set(["accept", "hide", "restore"]);
 
 /** Action arguments come from the browser; the API re-validates every decision. */
-export async function decide(projectId: string, override: Override): Promise<DecideResult> {
+export async function decide(projectId: string, input: unknown): Promise<DecideResult> {
+  if (typeof input !== "object" || input === null) {
+    return "invalid";
+  }
+  const override = input as Partial<Record<keyof Override, unknown>>;
   if (
-    typeof override !== "object" || override === null || !WIRED.has(override.kind) ||
+    typeof override.kind !== "string" || !WIRED.has(override.kind) ||
     typeof override.targetId !== "string" || typeof override.seenName !== "string"
   ) {
     return "invalid";

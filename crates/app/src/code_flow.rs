@@ -33,7 +33,7 @@ const SCOPE: &str = "기능 매퍼 입력 한도 안의 파일";
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Params {
-    snapshot: Option<Uuid>,
+    snapshot: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -79,6 +79,9 @@ async fn respond<P: InstallationTokenProvider + Send + Sync + 'static>(
         Err(error) => return *error,
     };
     let Ok(Query(Params { snapshot })) = params else {
+        return fail(ErrorKind::InvalidRequest);
+    };
+    let Ok(snapshot) = snapshot.as_deref().map(Uuid::parse_str).transpose() else {
         return fail(ErrorKind::InvalidRequest);
     };
     // Malformed ids answer like unknown ones, after the owner check (contract: one 404).

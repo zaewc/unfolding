@@ -274,10 +274,13 @@ async fn webhook_signature_failures_are_limited_per_client_ip(pool: PgPool) {
     };
     // The first forgery is a 401 and takes the token; the next is refused unread.
     limited_then_recovers(&app, &clock, || hook(format!("sha256={}", "0".repeat(64)))).await;
-    // The recovered forgery spent the token again: even a valid delivery waits now.
-    let valid = app.clone().oneshot(hook(sign(SECRET, body))).await.unwrap();
-    assert_eq!(valid.status(), StatusCode::TOO_MANY_REQUESTS);
-    clock.advance(60);
+    // The address is out of failures again, yet a valid delivery still passes.
+    let forged = app
+        .clone()
+        .oneshot(hook(format!("sha256={}", "0".repeat(64))))
+        .await
+        .unwrap();
+    assert_eq!(forged.status(), StatusCode::TOO_MANY_REQUESTS);
     let valid = app.clone().oneshot(hook(sign(SECRET, body))).await.unwrap();
     assert_eq!(valid.status(), StatusCode::OK);
 }

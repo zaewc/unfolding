@@ -387,10 +387,11 @@ GUI 도구(VS Code의 커밋 버튼 등)에서 `pnpm`·`cargo`를 못 찾으면 
 | `UNFOLDING_RATE_LIMIT_AUTH` | `20/60` | `GET /auth/github/login`·`/callback`, 클라이언트 IP별(두 라우트가 버킷 공유) |
 | `UNFOLDING_RATE_LIMIT_GITHUB` | `30/60` | `POST /projects`·저장소 목록, 사용자별(버킷 공유, GitHub 쿼터 보호) |
 | `UNFOLDING_RATE_LIMIT_DOCUMENTS` | `10/60` | `POST /documents`·`POST /documents/{id}/preview`, 사용자별(버킷 공유) |
-| `UNFOLDING_RATE_LIMIT_WEBHOOK_FAILURES` | `10/60` | `POST /webhooks/github` 서명 실패, 클라이언트 IP별. 소진된 IP는 HMAC 전에 거절한다 |
+| `UNFOLDING_RATE_LIMIT_WEBHOOK_FAILURES` | `10/60` | `POST /webhooks/github` 서명 실패, 클라이언트 IP별. 한도를 넘은 실패는 401 대신 429다. HMAC은 항상 검사하므로 같은 주소의 위조 요청이 정상 전달을 막지 못한다 |
 
 - 사용자별 한도는 세션 확인 뒤, 입력 검사와 GitHub·저장소 호출 전에 토큰을 쓴다. 잘못된 요청도 토큰을 쓴다.
 - 클라이언트 IP는 TCP 상대 주소이고 `X-Forwarded-For`는 믿지 않는다. IPv6는 /64 단위로 묶는다.
+- 추적하는 키는 최대 10만 개다. 이 수에 이르면 가득 찬 버킷을 지우고, 그래도 절반 넘게 남으면 모두 비운다(메모리 상한 유지, 이때는 한도가 초기화되는 쪽으로 실패). **[추론]** 그만큼 다양한 주소의 폭주는 네트워크 수준 보호의 몫이다(#509 비목표).
 - **[미결정]** 기본 수치, 프록시 뒤 IP 출처(신뢰할 전달 헤더), 다중 replica 운영 여부는 소유자 결정이 필요하다(#509 이슈 코멘트로 질문). **[추론]** 버킷은 프로세스 메모리에 있어 replica가 N개면 실제 한도는 N배이고 재시작하면 초기화된다. 공유 저장소는 replica가 둘 이상이 될 때의 확장 경로다.
 - 사용자별 문서 수·총 용량 상한과 동시 미리보기 상한은 #509 2단계다.
 

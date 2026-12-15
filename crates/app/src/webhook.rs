@@ -28,8 +28,9 @@ pub struct WebhookState {
     pub pool: PgPool,
     pub secret: Vec<u8>,
     pub installation_scope: Option<(i64, &'static str)>,
-    /// Failed signatures per client IP (#509). An IP that is out is refused before
-    /// the HMAC runs; a valid delivery never takes a token.
+    /// Failed signatures per client IP (#509): past the limit a failure is 429
+    /// instead of 401. The HMAC always runs (bounded by the body cap), so a valid
+    /// delivery is never refused even when forgeries share its address.
     pub failures: std::sync::Arc<Limiter<std::net::IpAddr>>,
 }
 
@@ -65,13 +66,14 @@ async fn receive(
     body: Bytes,
 ) -> Result<StatusCode, ApiError> {
     let fail = |kind| ApiError::new(kind, id.clone());
-    let limited = |wait| ApiError::rate_limited(wait, id.clone());
-    state.failures.peek(&ip).map_err(limited)?;
     let signed = header(&headers, "x-hub-signature-256")
         .is_some_and(|sig| webhooks::verify_signature(&state.secret, &body, sig));
     if !signed {
         tracing::warn!("webhook_signature_rejected");
-        state.failures.check(ip).map_err(limited)?;
+        state
+            .failures
+            .check(ip)
+            .map_err(|wait| ApiError::rate_limited(wait, id.clone()))?;
         return Err(fail(ErrorKind::Unauthorized));
     }
     let (Some(delivery), Some(event)) = (delivery_id(&headers), event_name(&headers)) else {

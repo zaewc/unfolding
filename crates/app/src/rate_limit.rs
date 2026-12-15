@@ -45,9 +45,12 @@ impl Rule {
 
 pub type Clock = Arc<dyn Fn() -> Instant + Send + Sync>;
 
-/// Past this many keys, full buckets (which carry no state) are dropped.
-/// ponytail: the prune is O(keys) under the lock; fine at this size.
-const PRUNE_AT: usize = 100_000;
+/// Bound on tracked keys. Reaching it drops full buckets (they carry no state);
+/// if over half are still in use, all are dropped, so memory stays bounded and
+/// the O(keys) sweep runs at most once per `MAX_KEYS / 2` new keys.
+/// ponytail: past that, a flood of distinct keys resets every bucket (fails open);
+/// a flood that size is network-level protection's job (#509 non-goal).
+const MAX_KEYS: usize = 100_000;
 
 pub struct Limiter<K> {
     rule: Rule,
@@ -96,8 +99,11 @@ impl<K: Hash + Eq> Limiter<K> {
         let now = (self.clock)();
         let full = f64::from(self.rule.burst);
         let mut buckets = self.buckets.lock().unwrap_or_else(PoisonError::into_inner);
-        if buckets.len() >= PRUNE_AT {
+        if buckets.len() >= MAX_KEYS {
             buckets.retain(|_, bucket| self.level(*bucket, now) < full);
+            if buckets.len() > MAX_KEYS / 2 {
+                buckets.clear();
+            }
         }
         let bucket = buckets.entry(key).or_insert((full, now));
         let level = self.level(*bucket, now);
@@ -106,16 +112,6 @@ impl<K: Hash + Eq> Limiter<K> {
         }
         *bucket = (level - 1.0, now);
         Ok(())
-    }
-
-    /// Like `check` without taking a token: refuse work for a key that is already out.
-    pub fn peek(&self, key: &K) -> Result<(), Duration> {
-        let now = (self.clock)();
-        let buckets = self.buckets.lock().unwrap_or_else(PoisonError::into_inner);
-        match buckets.get(key).map(|bucket| self.level(*bucket, now)) {
-            Some(level) if level < 1.0 => Err(self.wait(level)),
-            _ => Ok(()),
-        }
     }
 }
 
@@ -190,9 +186,7 @@ mod tests {
         let wait = limiter.check(1).unwrap_err();
         assert!(wait > Duration::from_secs(19) && wait <= Duration::from_secs(20));
         assert_eq!(limiter.check(2), Ok(()), "keys are independent");
-        assert!(limiter.peek(&1).is_err());
         *now.lock().unwrap() += Duration::from_secs(60);
-        assert_eq!(limiter.peek(&1), Ok(()));
         for _ in 0..3 {
             assert_eq!(limiter.check(1), Ok(()));
         }
@@ -200,6 +194,26 @@ mod tests {
             limiter.check(1).is_err(),
             "a refill never exceeds the burst"
         );
+    }
+
+    #[test]
+    fn tracked_keys_stay_bounded() {
+        let (limiter, now) = limiter(1, 60);
+        let limiter = Limiter::<u32>::with_clock(limiter.rule, limiter.clock);
+        for key in 0..MAX_KEYS as u32 {
+            assert_eq!(limiter.check(key), Ok(()));
+        }
+        // Every bucket is in use: the next new key drops them all.
+        assert_eq!(limiter.check(u32::MAX), Ok(()));
+        assert_eq!(limiter.buckets.lock().unwrap().len(), 1);
+        // Once they have refilled, the sweep keeps only the ones still in use.
+        *now.lock().unwrap() += Duration::from_secs(60);
+        for key in 0..MAX_KEYS as u32 - 1 {
+            assert_eq!(limiter.check(key), Ok(()));
+        }
+        *now.lock().unwrap() += Duration::from_secs(60);
+        assert_eq!(limiter.check(u32::MAX - 1), Ok(()));
+        assert_eq!(limiter.buckets.lock().unwrap().len(), 1);
     }
 
     #[test]

@@ -50,7 +50,7 @@ API는 `.env`를 자동으로 읽지 않는다(로더 의존성 없음). 위 `se
 | 도구 | 고정 버전 | 출처 |
 | --- | --- | --- |
 | Rust | 1.100.1 | [공식 릴리스](https://doc.rust-lang.org/releases.html), `rust-toolchain.toml` |
-| Node.js | 26.13.1 LTS | [공식 배포 목록](https://nodejs.org/dist/index.json), `.nvmrc`·root engines |
+| Node.js | 26.13.1 LTS(개발·CI 고정, root engines는 `>=26.13.1 <27`) | [공식 배포 목록](https://nodejs.org/dist/index.json), `.nvmrc`·root engines |
 | pnpm | 12.23.0 | [공식 npm 메타데이터](https://registry.npmjs.org/pnpm/latest), root packageManager |
 | Next.js | 16.4.6 | [공식 npm 메타데이터](https://registry.npmjs.org/next/latest) |
 | React·React DOM | 19.3.1 | [공식 npm 메타데이터](https://registry.npmjs.org/react/latest) |

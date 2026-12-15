@@ -1290,9 +1290,7 @@ async fn seed_flow(pool: &PgPool, project: &str, sha: char) -> String {
         .fetch_one(pool)
         .await
         .unwrap();
-    let reference = |path: &str, from: u32, to: u32| {
-        json!({"path": path, "blob_sha": "b".repeat(40), "lines": [from, to]})
-    };
+    let reference = |path: &str, from: u32, to: u32| json!({"path": path, "blob_sha": "b".repeat(40), "lines": [from, to]});
     let candidate = |id: &str, kind, evidence, detail| NewCandidate {
         id: id.into(),
         kind,
@@ -1318,7 +1316,12 @@ async fn seed_flow(pool: &PgPool, project: &str, sha: char) -> String {
         job: None,
         results: vec![],
         candidates: vec![
-            candidate(FLOW_FEATURE, CandidateKind::Feature, EvidenceLevel::Partial, flow),
+            candidate(
+                FLOW_FEATURE,
+                CandidateKind::Feature,
+                EvidenceLevel::Partial,
+                flow,
+            ),
             candidate(
                 "technology:00000000-0000-4000-8000-000000000002",
                 CandidateKind::Technology,
@@ -1398,7 +1401,10 @@ async fn feature_flow_follows_the_contract_for_the_owner_only(pool: PgPool) {
     assert_eq!(body, expected);
     // The colon may come percent-encoded.
     let encoded = uri.replace("feature:", "feature%3A");
-    assert_eq!(get(&ok, Some(&a), &encoded).await, (StatusCode::OK, expected));
+    assert_eq!(
+        get(&ok, Some(&a), &encoded).await,
+        (StatusCode::OK, expected)
+    );
 
     // Malformed, unknown, technology and insufficient ids: one 404 without flow fields.
     for feature in [
@@ -1453,6 +1459,9 @@ async fn feature_flow_follows_the_contract_for_the_owner_only(pool: PgPool) {
     .await
     .unwrap();
     let (status, body) = get(&ok, Some(&a), &uri).await;
-    assert_eq!((status, &body["error"]["code"]), (StatusCode::FORBIDDEN, &json!("forbidden")));
+    assert_eq!(
+        (status, &body["error"]["code"]),
+        (StatusCode::FORBIDDEN, &json!("forbidden"))
+    );
     assert!(body.get("steps").is_none());
 }

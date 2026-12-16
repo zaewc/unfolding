@@ -46,6 +46,15 @@ else
 fi
 export DATABASE_URL="${DATABASE_URL:-${UNFOLDING_DATABASE_URL:-}}"
 
+# Both URLs must be real: a docs placeholder such as <user> is not a role and breaks sqlx at compile time.
+for name in UNFOLDING_DATABASE_URL DATABASE_URL; do
+  case "${!name:-}" in
+    *'<'*|*'>'*) echo "$name still contains a <placeholder>; put your PostgreSQL role there (often your macOS user name)." >&2; exit 1 ;;
+  esac
+done
+# Compile from the committed .sqlx cache, as CI does, so building needs no database. Running still does.
+export SQLX_OFFLINE=true
+
 missing=()
 for name in UNFOLDING_DATABASE_URL UNFOLDING_GITHUB_CLIENT_ID UNFOLDING_GITHUB_CLIENT_SECRET; do
   [ -n "${!name:-}" ] || missing+=("$name")

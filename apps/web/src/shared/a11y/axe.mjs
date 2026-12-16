@@ -42,6 +42,7 @@ const SCENES = [
   { name: "connect-signed-out", path: "/connect/github" },
   { name: "connect-api-unavailable", path: "/connect/github", cookie: "boom-token" },
   { name: "connect-not-installed", path: "/connect/github", cookie: "good-token" },
+  { name: "connect-linked", path: "/connect/github", cookie: "linked-token" },
   { name: "connect-pending", path: "/connect/github?result=pending", cookie: "good-token" },
   { name: "connect-cancelled", path: "/connect/github?result=cancelled", cookie: "good-token" },
   { name: "connect-invalid", path: "/connect/github?result=invalid", cookie: "good-token" },
@@ -74,6 +75,7 @@ function cookieOf(request) {
 function startFakeApi() {
   const sessions = {
     "good-token": { user_id: "u-1", login: "zaewc" },
+    "linked-token": { user_id: "u-4", login: "zaewc" },
     "noinstall-token": { user_id: "u-3", login: "zaewc" },
     "long-token": {
       user_id: "u-2",
@@ -92,6 +94,13 @@ function startFakeApi() {
       } else {
         response.writeHead(303, { location: INSTALL_URL }).end();
       }
+    } else if (token === "linked-token" && request.url === "/integrations/github") {
+      response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+        integrations: [{
+          integration_id: "0b6e3a52-7c1d-4a39-9b1f-1d2c3e4f5a6b", status: "active",
+          installation_status: "active", account_type: "User", repository_selection: "selected",
+        }],
+      }));
     } else if (session !== undefined && request.url === `/projects/${REVIEW_PROJECT}`) {
       response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
         project_id: REVIEW_PROJECT, repository_id: 1, branch: "main", generation: 1, connection_state: "active",

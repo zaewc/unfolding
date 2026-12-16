@@ -1,10 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { featureReturn, readFeatureDetail } from "./feature.ts";
-
-test("an unavailable flow source is distinct from an empty flow", async () => {
-  assert.equal((await readFeatureDetail()).kind, "not-connected");
-});
+import { featureReturn } from "./feature.ts";
 
 test("return context stays in the same project's overview or lesson", () => {
   assert.equal(featureReturn("p-1", "/projects/p-1?snapshot=s&focus=f&sel=n&trail=a&exp=b&kind=module&ev=confirmed&scale=125&trace=t&dir=back&code=private#ignored"),

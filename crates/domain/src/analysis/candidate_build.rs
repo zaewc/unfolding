@@ -68,6 +68,8 @@ pub fn build(
     for feature in features {
         let detail = json!({
             "evidence": feature.evidence.iter().map(reference).collect::<Vec<_>>(),
+            // snapshot에 없어 버린 참조 수. 개수라 코드 내용이 아니다.
+            "dropped": feature.dropped,
             "flow": feature.flow.iter().map(|step| step.as_ref().map(|s| json!({
                 "step": s.step,
                 "evidence": s.evidence.iter().map(reference).collect::<Vec<_>>(),
@@ -168,6 +170,8 @@ fn reference(found: &Reference) -> Value {
         "path": found.path,
         "blob_sha": found.blob_sha,
         "lines": [found.lines.0, found.lines.1],
+        // 불리언이라 코드 내용이 아니다. `symbol`은 #101 전까지 저장하지 않는다.
+        "cites_declaration": found.cites_declaration,
     })
 }
 
@@ -200,7 +204,7 @@ mod tests {
             level: EvidenceLevel::Direct,
             evidence: vec![reference("src/login.ts", (3, 9), Some("login"))],
             flow,
-            dropped: 0,
+            dropped: 2,
         }
     }
 
@@ -267,10 +271,11 @@ mod tests {
         assert_eq!(
             draft.detail,
             json!({
-                "evidence": [{"path": "src/login.ts", "blob_sha": "b".repeat(40), "lines": [3, 9]}],
+                "evidence": [{"path": "src/login.ts", "blob_sha": "b".repeat(40), "lines": [3, 9], "cites_declaration": true}],
+                "dropped": 2,
                 "flow": [
                     {"step": "validate input", "evidence": [
-                        {"path": "src/login.ts", "blob_sha": "b".repeat(40), "lines": [4, 5]}
+                        {"path": "src/login.ts", "blob_sha": "b".repeat(40), "lines": [4, 5], "cites_declaration": true}
                     ]},
                     null
                 ],

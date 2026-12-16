@@ -2,6 +2,7 @@
 // Overrides are annotations keyed by the candidate's stable project ID, never by
 // name or snapshot, so they are re-applied to every later analysis snapshot.
 // They never rewrite code facts: analysis name and evidence level stay visible.
+import { LIMIT, length, trimLikeServer } from "./input.ts";
 
 export type CandidateKind = "feature" | "technology";
 export type EvidenceLevel = "direct" | "partial" | "insufficient";
@@ -191,7 +192,7 @@ export function applyOverrides(snapshot: ReviewSnapshot, overrides: readonly Ove
 }
 
 export type OverrideError =
-  | "empty-text" | "unknown-target" | "merge-self" | "merge-kind" | "merge-cycle" | "merge-into-excluded";
+  | "empty-text" | "too-long" | "unknown-target" | "merge-self" | "merge-kind" | "merge-cycle" | "merge-into-excluded";
 
 export function validateOverride(snapshot: ReviewSnapshot, existing: readonly Override[], next: Override): OverrideError | null {
   const byId = new Map(snapshot.candidates.map((c) => [c.id, c]));
@@ -199,8 +200,13 @@ export function validateOverride(snapshot: ReviewSnapshot, existing: readonly Ov
   if (!target) {
     return "unknown-target";
   }
-  if ((next.kind === "rename" && next.name.trim() === "") || (next.kind === "wrong" && next.note.trim() === "")) {
+  // Text rules mirror the server (domain review.rs): Rust str::trim, then Unicode scalar values.
+  const text = next.kind === "rename" ? next.name : next.kind === "wrong" ? next.note : undefined;
+  if (text !== undefined && trimLikeServer(text) === "") {
     return "empty-text";
+  }
+  if (text !== undefined && length(text) > LIMIT[next.kind === "rename" ? "rename" : "wrong"]) {
+    return "too-long";
   }
   if (next.kind !== "merge") {
     return null;

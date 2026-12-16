@@ -4,8 +4,8 @@ import type { OverrideError, ReviewItem } from "./review";
 
 export const LIMIT = { rename: 120, wrong: 500 } as const;
 
-/** Errors a form can show: validateOverride's codes, the server limits, and the server's reasonless 400. */
-export type InputError = OverrideError | "too-long" | "no-choice" | "refused";
+/** Errors a form can show: validateOverride's codes and the server's reasonless 400. */
+export type InputError = OverrideError | "no-choice" | "refused";
 
 export function inputError(kind: "rename" | "merge" | "wrong", error: InputError, length = 0): string {
   switch (error) {
@@ -32,12 +32,4 @@ export const trimLikeServer = (text: string) => text.replace(EDGES, "");
 
 /** Characters as the server counts them: Unicode scalar values after trimming (domain review.rs). */
 export const length = (text: string) => Array.from(trimLikeServer(text)).length;
-
-/** Text check before validateOverride: the server refuses over-limit text without saying why. */
-export function textError(kind: "rename" | "wrong", text: string): InputError | null {
-  if (trimLikeServer(text) === "") {
-    return "empty-text";
-  }
-  return length(text) > LIMIT[kind] ? "too-long" : null;
-}
 

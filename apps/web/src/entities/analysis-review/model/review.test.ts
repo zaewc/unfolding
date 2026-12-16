@@ -93,6 +93,29 @@ test("invalid overrides are rejected", () => {
   assert.equal(validateOverride(first, [], merge("f-admin", "f-checkout")), null);
 });
 
+test("text is trimmed and counted like the server: 120 / 500 Unicode scalar values", () => {
+  const rename = (name: string) => validateOverride(first, [], { kind: "rename", targetId: "f-pay", seenName: "Payment", name });
+  const wrong = (note: string) => validateOverride(first, [], { kind: "wrong", targetId: "f-pay", seenName: "Payment", note });
+  assert.equal(rename("가".repeat(120)), null);
+  assert.equal(rename("😀".repeat(120)), null, "characters, not UTF-16 units");
+  assert.equal(rename("가".repeat(121)), "too-long");
+  assert.equal(rename(` ${"가".repeat(120)} `), null, "surrounding spaces do not count");
+  assert.equal(wrong("a".repeat(500)), null);
+  assert.equal(wrong("a".repeat(501)), "too-long");
+  assert.equal(wrong(`　${"가".repeat(500)}　`), null);
+  assert.equal(wrong(`　${"가".repeat(501)}　`), "too-long");
+});
+
+test("blank text matches Rust str::trim: U+0085 is whitespace, U+FEFF is not", () => {
+  const nel = "\u0085";
+  const rename = (name: string) => validateOverride(first, [], { kind: "rename", targetId: "f-pay", seenName: "Payment", name });
+  assert.equal(rename(`${nel}${"a".repeat(120)}${nel}`), null);
+  assert.equal(rename(`${nel}${"a".repeat(121)}${nel}`), "too-long");
+  assert.equal(rename(`${nel} `), "empty-text");
+  assert.equal(rename("\ufeff"), null);
+  assert.equal(validateOverride(first, [], { kind: "wrong", targetId: "f-pay", seenName: "Payment", note: "\ufeff" }), null);
+});
+
 test("only accepted candidates with code evidence feed learning paths", () => {
   assert.equal(item(first, "f-checkout").usableForPath, true);
   assert.equal(item(first, "t-react").status, "candidate");

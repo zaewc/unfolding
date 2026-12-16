@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mergeTargets, textError } from "./inputs.ts";
+import { mergeTargets, textError } from "./input.ts";
 
 test("merge picker keeps same-kind current candidates, without self, hidden or wrong", () => {
   const self = { id: "f-checkout", kind: "feature", status: "candidate" } as const;

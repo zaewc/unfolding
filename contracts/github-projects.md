@@ -399,3 +399,12 @@ App 설정 없이도 route가 열린다. 설치 행과 다른 사용자의 Integ
 
 **[확인]** 2026-11-30 #101 결정(`docs/security/developer-data-privacy.md` #101 절): 연결 해제 시 즉시 접근 차단 후 삭제를 시작하며 주 데이터 삭제 목표는 최대 7일이다.
 **[미결정]** 삭제 구현·캐시 무효화·물리 삭제는 #379/#67 인계 범위다. "즉시 완전 삭제"를 표시하지 않으며 백업은 자체 만료 주기를 따른다.
+
+## #553 연결 상태 조회 `GET /integrations/github`
+
+**[확인]** 2026-12-16 `GET /integrations/github`는 세션 쿠키로 정한 사용자의 Integration 중 `disconnected`가 아닌 것을 최신순(최대 20개)으로 돌려준다.
+응답은 `{integrations:[{integration_id, status, installation_status, account_type, repository_selection}]}`이고 `Cache-Control: no-store`다.
+숫자 installation ID와 다른 사용자의 행은 내보내지 않는다. 세션이 없으면 401, 저장소 오류는 500이다.
+GitHub를 호출하지 않는 저장된 상태이므로 `active`가 현재 접근 권한의 증명은 아니다. 저장소 목록·Project 조회가 접근을 다시 확인한다.
+웹은 이 목록으로 이미 연결한 사용자에게 설치 화면 대신 저장소 선택(`/connect/github/<integration_id>`)을 보여 준다.
+근거: `crates/app/tests/github_disconnect.rs`. App 설정 없이도 route가 열린다.

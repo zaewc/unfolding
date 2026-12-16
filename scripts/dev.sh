@@ -54,14 +54,27 @@ for name in UNFOLDING_DATABASE_URL DATABASE_URL; do
 done
 # The API refuses to start when only one of a pair is set (crates/app/src/config.rs). Report which one.
 pair() {
-  local a="$1" b="$2"
+  local a="$1" b="$2" hint="${3:- (neither is needed for local login)}"
   if [ -n "${!a+x}" ] && [ -z "${!b+x}" ]; then
-    echo "$a is set but $b is not. Set both, or remove $a (neither is needed for local login)." >&2; exit 1
+    echo "$a is set but $b is not. Set both, or remove $a$hint." >&2; exit 1
   elif [ -z "${!a+x}" ] && [ -n "${!b+x}" ]; then
-    echo "$b is set but $a is not. Set both, or remove $b (neither is needed for local login)." >&2; exit 1
+    echo "$b is set but $a is not. Set both, or remove $b$hint." >&2; exit 1
   fi
 }
 pair UNFOLDING_GITHUB_APP_ID UNFOLDING_GITHUB_ENVIRONMENT
+
+# The api encrypts stored credentials with a master key. For local development a throwaway key is
+# created once in the gitignored .dev/ folder and reused; set both variables yourself to override.
+if [ -z "${UNFOLDING_CREDENTIAL_KEYS+x}" ] && [ -z "${UNFOLDING_CREDENTIAL_PRIMARY_KEY_ID+x}" ]; then
+  if [ ! -s .dev/credential-key ]; then
+    mkdir -p .dev && chmod 700 .dev
+    ( umask 077; head -c 32 /dev/urandom | base64 > .dev/credential-key )
+    echo "created a local development credential key in .dev/ (gitignored, not printed)"
+  fi
+  export UNFOLDING_CREDENTIAL_KEYS="dev=$(cat .dev/credential-key)"
+  export UNFOLDING_CREDENTIAL_PRIMARY_KEY_ID=dev
+fi
+pair UNFOLDING_CREDENTIAL_KEYS UNFOLDING_CREDENTIAL_PRIMARY_KEY_ID " (the api needs both)"
 # Compile from the committed .sqlx cache, as CI does, so building needs no database. Running still does.
 export SQLX_OFFLINE=true
 
@@ -99,10 +112,16 @@ echo "migrating..."
 cargo run -q -p unfolding-adapters --example migrate
 
 pids=()
+# Each service is a pipeline in a subshell; killing only the subshell would leave cargo/next running.
+kill_tree() {
+  local child
+  for child in $(pgrep -P "$1" 2>/dev/null); do kill_tree "$child"; done
+  kill "$1" 2>/dev/null || true
+}
 cleanup() {
   trap - EXIT INT TERM
   # Only the processes started here; their children (cargo, next) follow the process group.
-  for pid in "${pids[@]:-}"; do [ -n "$pid" ] && kill "$pid" 2>/dev/null || true; done
+  for pid in "${pids[@]:-}"; do [ -n "$pid" ] && kill_tree "$pid"; done
   wait 2>/dev/null || true
 }
 trap cleanup EXIT INT TERM

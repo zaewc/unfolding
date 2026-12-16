@@ -1277,3 +1277,192 @@ async fn analysis_review_writes_overrides_for_the_owner_only(pool: PgPool) {
         .unwrap();
     assert_eq!(rows, 1);
 }
+
+const FLOW_FEATURE: &str = "feature:00000000-0000-4000-8000-000000000001";
+
+/// Publishes one snapshot with a partial feature whose flow has a step, a gap and a step,
+/// a technology and an insufficient feature (#272, #502 `detail.flow`). Synthetic data only.
+async fn seed_flow(pool: &PgPool, project: &str, sha: char) -> String {
+    use unfolding_adapters::analysis_snapshots::{NewCandidate, NewSnapshot, Publish, publish};
+    use unfolding_domain::analysis::review::{CandidateKind, EvidenceLevel};
+    let id = Uuid::parse_str(project).unwrap();
+    let owner: Uuid = sqlx::query_scalar("SELECT owner_id FROM projects WHERE id = $1")
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    let reference = |path: &str, from: u32, to: u32| json!({"path": path, "blob_sha": "b".repeat(40), "lines": [from, to]});
+    let candidate = |id: &str, kind, evidence, detail| NewCandidate {
+        id: id.into(),
+        kind,
+        name: "Order create".into(),
+        evidence,
+        references: 2,
+        detail,
+    };
+    let flow = json!({
+        "evidence": [reference("src/orders.ts", 1, 40)],
+        "flow": [
+            {"step": "validate request", "evidence": [reference("src/orders.ts", 12, 30)]},
+            null,
+            {"step": "save order", "evidence": [reference("src/db.ts", 3, 9)]},
+        ],
+    });
+    let snapshot = NewSnapshot {
+        project_id: id,
+        generation: 1,
+        target_sha: sha.to_string().repeat(40),
+        analyzer_version: "analysis-v1".into(),
+        config_hash: "0".repeat(64),
+        job: None,
+        results: vec![],
+        candidates: vec![
+            candidate(
+                FLOW_FEATURE,
+                CandidateKind::Feature,
+                EvidenceLevel::Partial,
+                flow,
+            ),
+            candidate(
+                "technology:00000000-0000-4000-8000-000000000002",
+                CandidateKind::Technology,
+                EvidenceLevel::Direct,
+                json!({"evidence": [], "usage": "HTTP server"}),
+            ),
+            candidate(
+                "feature:00000000-0000-4000-8000-000000000003",
+                CandidateKind::Feature,
+                EvidenceLevel::Insufficient,
+                json!({"evidence": [], "flow": []}),
+            ),
+        ],
+    };
+    let Publish::Published(snapshot_id) = publish(pool, owner, &snapshot).await.unwrap() else {
+        panic!("publish fenced");
+    };
+    snapshot_id.to_string()
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn feature_flow_follows_the_contract_for_the_owner_only(pool: PgPool) {
+    let ok = app(&pool, "one").await;
+    let [(a, a_id), (b, _)] = fixture(&pool, [&[1], &[1]]).await;
+    let (_, created) = create(&ok, &a, a_id, 1, "main").await;
+    let project = created["project_id"].as_str().unwrap().to_owned();
+    let base = format!("/projects/{project}/features");
+    let uri = format!("{base}/{FLOW_FEATURE}/flow");
+
+    // Never analyzed: the same 404 as an unknown feature.
+    assert_eq!(get(&ok, Some(&a), &uri).await.0, StatusCode::NOT_FOUND);
+
+    let first = seed_flow(&pool, &project, 'a').await;
+    let response = ok
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(&uri)
+                .header(header::COOKIE, &a)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    let (status, body) = get(&ok, Some(&a), &uri).await;
+    assert_eq!(status, StatusCode::OK);
+    let sha = "a".repeat(40);
+    let step = |order: u32, title: &str, path: &str, from: u32, to: u32| {
+        let step_id = format!("{FLOW_FEATURE}/{order}");
+        json!({
+            "step_id": step_id, "order": order, "kind": "step",
+            "title": title, "evidence": "inferred",
+            "refs": [{"commit_sha": sha, "path": path, "blob_sha": "b".repeat(40),
+                      "start_line": from, "end_line": to, "symbol": null,
+                      "cites_declaration": false, "excerpt": null}],
+            "target_id": step_id,
+            "role": null, "does": null, "inputs": [], "outputs": [], "edge_in": null,
+            "branches": [], "module": null, "async_before": null, "loop": null,
+            "stop_after": null,
+        })
+    };
+    let expected = json!({
+        "contract_version": "code-flow/1",
+        "project_id": project,
+        "feature_id": FLOW_FEATURE,
+        "snapshot": {"snapshot_id": first, "target_sha": sha, "branch": "main", "state": "current"},
+        "feature": {"name": "Order create", "level": "partial"},
+        "coverage": {"state": "partial", "omitted_steps": 1, "dropped_refs": 0,
+                     "scope": "기능 매퍼 입력 한도 안의 파일"},
+        "steps": [
+            step(0, "validate request", "src/orders.ts", 12, 30),
+            {"step_id": format!("{FLOW_FEATURE}/1"), "order": 1, "kind": "gap"},
+            step(2, "save order", "src/db.ts", 3, 9),
+        ],
+    });
+    assert_eq!(body, expected);
+    // The colon may come percent-encoded.
+    let encoded = uri.replace("feature:", "feature%3A");
+    assert_eq!(
+        get(&ok, Some(&a), &encoded).await,
+        (StatusCode::OK, expected)
+    );
+
+    // Malformed, unknown, technology and insufficient ids: one 404 without flow fields.
+    for feature in [
+        "00000000-0000-4000-8000-000000000001",
+        "feature:nope",
+        "feature:00000000-0000-4000-8000-000000000009",
+        "technology:00000000-0000-4000-8000-000000000002",
+        "feature:00000000-0000-4000-8000-000000000003",
+    ] {
+        let (status, body) = get(&ok, Some(&a), &format!("{base}/{feature}/flow")).await;
+        assert_eq!(
+            (status, &body["error"]["code"]),
+            (StatusCode::NOT_FOUND, &json!("not_found")),
+            "{feature}"
+        );
+        assert!(body.get("steps").is_none());
+    }
+    // Query: unknown field or a bad snapshot id is 400; a snapshot of no use is 404.
+    for query in ["?x=1", "?snapshot=nope"] {
+        let bad = get(&ok, Some(&a), &format!("{uri}{query}")).await;
+        assert_eq!(bad.0, StatusCode::BAD_REQUEST, "{query}");
+    }
+    let unknown = format!("{uri}?snapshot=00000000-0000-4000-8000-000000000009");
+    assert_eq!(get(&ok, Some(&a), &unknown).await.0, StatusCode::NOT_FOUND);
+
+    // A newer publication: the old snapshot is served as stale, the default follows the new one.
+    let second = seed_flow(&pool, &project, 'c').await;
+    let (_, old) = get(&ok, Some(&a), &format!("{uri}?snapshot={first}")).await;
+    assert_eq!(
+        (&old["snapshot"]["snapshot_id"], &old["snapshot"]["state"]),
+        (&json!(first), &json!("stale"))
+    );
+    let (_, now) = get(&ok, Some(&a), &uri).await;
+    assert_eq!(
+        (&now["snapshot"]["snapshot_id"], &now["snapshot"]["state"]),
+        (&json!(second), &json!("current"))
+    );
+    assert_eq!(now["steps"][0]["refs"][0]["commit_sha"], "c".repeat(40));
+
+    // Another user: uniform 404. Nobody signed in: 401.
+    let foreign = get(&ok, Some(&b), &uri).await;
+    assert_eq!(foreign.0, StatusCode::NOT_FOUND);
+    assert!(foreign.1.get("steps").is_none());
+    assert_eq!(get(&ok, None, &uri).await.0, StatusCode::UNAUTHORIZED);
+
+    // A user access snapshot older than 5 minutes: 403 with no content.
+    sqlx::query(
+        "UPDATE github_integrations SET verified_at = now() - interval '6 minutes' WHERE id = $1",
+    )
+    .bind(a_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (status, body) = get(&ok, Some(&a), &uri).await;
+    assert_eq!(
+        (status, &body["error"]["code"]),
+        (StatusCode::FORBIDDEN, &json!("forbidden"))
+    );
+    assert!(body.get("steps").is_none());
+}

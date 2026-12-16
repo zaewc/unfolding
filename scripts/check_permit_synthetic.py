@@ -26,14 +26,20 @@ def violations(root: Path) -> list[str]:
     for path in sorted(root.glob("crates/*/src/**/*.rs")):
         rel = path.relative_to(root).as_posix()
         for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            if USE.search(line) and not (rel == DEFINITION and DEF.search(line)):
+            # Drop only the definition token; anything else on that line still counts.
+            if USE.search(DEF.sub("", line) if rel == DEFINITION else line):
                 found.append(f"{rel}:{n}: {line.strip()}")
     return found
 
 
 def self_test() -> None:
     cases = {
-        "crates/domain/src/consent.rs": ("pub const fn permit_synthetic(&self) {}\nlet p = self.permit_synthetic(i);\n", 1),
+        "crates/domain/src/consent.rs": (
+            "pub const fn permit_synthetic(&self) {}\nlet p = self.permit_synthetic(i);\n"
+            "let q = g.permit_synthetic(i); // fn permit_synthetic\n",
+            2,
+        ),
+        "crates/domain/src/gate.rs": ("let p = gate.permit_synthetic(i); // fn permit_synthetic\n", 1),
         "crates/domain/src/lib.rs": ('let u = "https://x"; GATE.permit_synthetic(i);\n// see check_permit_synthetic.py\n', 1),
         "crates/domain/src/ai/mod.rs": ("let p = GATE.permit_synthetic(item);\n", 1),
         "crates/app/src/main.rs": ("/* Gate::permit_synthetic( */\nlet f = Gate::permit_synthetic;\n", 2),
@@ -52,6 +58,7 @@ def self_test() -> None:
             assert len(hits) == want, f"{rel}: want {want}, got {hits}"
         assert "crates/app/src/main.rs:1:" in " ".join(got), got
         assert "crates/domain/src/consent.rs:2:" in " ".join(got), got
+        assert "crates/domain/src/consent.rs:3:" in " ".join(got), got
     print(f"self-test passed: {len(cases)} cases")
 
 

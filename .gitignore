@@ -8,6 +8,7 @@
 .env.*
 !.env.example
 *.pem
+/.dev/
 
 # Build outputs (future apps)
 node_modules/

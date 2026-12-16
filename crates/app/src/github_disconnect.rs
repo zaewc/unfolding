@@ -14,12 +14,13 @@
 //! owner; the service keeps no user OAuth token. Logs carry no ids.
 
 use axum::{
-    Extension, Router,
+    Extension, Json, Router,
     extract::State,
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    routing::post,
+    routing::{get, post},
 };
+use serde::Serialize;
 use unfolding_adapters::db::PgPool;
 use unfolding_adapters::{github_disconnect, sessions};
 
@@ -36,6 +37,7 @@ pub struct DisconnectState {
 
 pub fn routes(state: DisconnectState) -> Router {
     Router::new()
+        .route("/integrations/github", get(list))
         .route("/integrations/github/disconnect", post(disconnect))
         .with_state(state)
 }
@@ -56,4 +58,50 @@ async fn disconnect(
         StatusCode::NO_CONTENT.into_response(),
         vec![clear_cookie(SESSION_COOKIE, "/", secure)],
     ))
+}
+
+#[derive(Serialize)]
+struct IntegrationView {
+    integration_id: String,
+    status: String,
+    installation_status: String,
+    account_type: String,
+    repository_selection: String,
+}
+
+#[derive(Serialize)]
+struct IntegrationList {
+    integrations: Vec<IntegrationView>,
+}
+
+/// `GET /integrations/github`: the signed-in user's own Integrations (not disconnected), from
+/// stored state only, `no-store`. 401 without a session, 500 on a store failure. It does not
+/// prove current access: listing repositories or opening a Project does.
+async fn list(
+    State(state): State<DisconnectState>,
+    Extension(id): Extension<RequestId>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let user = signed_in_user(&state.pool, state.policy, &headers, &id).await?;
+    let rows = unfolding_adapters::github_integrations::list_integrations(&state.pool, user)
+        .await
+        .map_err(|_| ApiError::new(ErrorKind::Internal, id.clone()))?;
+    let body = IntegrationList {
+        integrations: rows
+            .into_iter()
+            .map(|r| IntegrationView {
+                integration_id: r.id.to_string(),
+                status: r.status,
+                installation_status: r.installation_status,
+                account_type: r.account_type,
+                repository_selection: r.repository_selection,
+            })
+            .collect(),
+    };
+    let mut response = Json(body).into_response();
+    response.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store"),
+    );
+    Ok(with_cookies(response, vec![]))
 }

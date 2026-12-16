@@ -242,3 +242,32 @@ pub async fn link_integration(
     tx.commit().await?;
     Ok(linked)
 }
+
+/// One of the user's Integrations as a list screen needs it. The installation id stays inside.
+#[derive(Debug, sqlx::FromRow)]
+pub struct IntegrationSummary {
+    pub id: Uuid,
+    pub status: String,
+    pub installation_status: String,
+    pub account_type: String,
+    pub repository_selection: String,
+}
+
+/// The user's own Integrations except disconnected ones, newest first. Local data only: nothing
+/// asks GitHub, so `active` here is the stored state; repository access is checked when used.
+pub async fn list_integrations(
+    pool: &PgPool,
+    user_id: Uuid,
+) -> Result<Vec<IntegrationSummary>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT g.id, g.status, i.status AS installation_status, i.account_type, i.repository_selection
+         FROM github_integrations g
+         JOIN github_installations i ON i.id = g.installation_id
+         WHERE g.user_id = $1 AND g.status <> 'disconnected'
+         ORDER BY g.created_at DESC, g.id
+         LIMIT 20",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await
+}

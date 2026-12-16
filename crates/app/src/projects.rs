@@ -46,8 +46,8 @@ use unfolding_adapters::github_repositories::{
     ACCESS_FRESH_SECS, DERIVED_ACCESS_FRESH_SECS, Error, Lister, valid_branch,
 };
 use unfolding_adapters::projects::{
-    Access, ConnectionState, Ensured, Listed, NewProject, Project, access_project,
-    ensure_project, list_projects,
+    Access, ConnectionState, Ensured, Listed, NewProject, Project, access_project, ensure_project,
+    list_projects,
 };
 use unfolding_adapters::sessions;
 use unfolding_domain::installation_token::InstallationTokenProvider;

@@ -1480,7 +1480,10 @@ async fn the_list_holds_only_own_projects_and_no_metadata_of_blocked_ones(pool: 
     let app = app(&pool, "one").await;
     let [(a, a_id), (b, b_id)] = fixture(&pool, [&[1, 2], &[1]]).await;
     let empty = json!({"projects": [], "truncated": false});
-    assert_eq!(get(&app, Some(&a), "/projects").await, (StatusCode::OK, empty.clone()));
+    assert_eq!(
+        get(&app, Some(&a), "/projects").await,
+        (StatusCode::OK, empty.clone())
+    );
     let (_, first) = create(&app, &a, a_id, 1, "main").await;
     let (_, second) = create(&app, &a, a_id, 2, "main").await;
     let (_, foreign) = create(&app, &b, b_id, 1, "main").await;
@@ -1491,10 +1494,15 @@ async fn the_list_holds_only_own_projects_and_no_metadata_of_blocked_ones(pool: 
     assert!(listed(&body, &foreign).is_none());
     assert_eq!(
         listed(&body, &first),
-        Some(&json!({"project_id": first["project_id"], "access": "available",
-            "repository_id": 1, "branch": "main", "generation": 1}))
+        Some(
+            &json!({"project_id": first["project_id"], "access": "available",
+            "repository_id": 1, "branch": "main", "generation": 1})
+        )
     );
-    assert_eq!(get(&app, None, "/projects").await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        get(&app, None, "/projects").await.0,
+        StatusCode::UNAUTHORIZED
+    );
 
     // A stored repository denial blocks the first Project; its metadata leaves the list.
     sqlx::query(DENY).bind(1_i64).execute(&pool).await.unwrap();

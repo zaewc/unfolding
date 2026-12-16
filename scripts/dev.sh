@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# Runs the API (127.0.0.1:3001) and the web app (127.0.0.1:3000) together for local development.
+#
+#   pnpm dev:all              migrate, then start api + web
+#   pnpm dev:all --worker     also start the job worker
+#   pnpm dev:all --check      only verify the setup, start nothing
+#
+# Variables come from the gitignored .env.local at the repository root (parsed here, at run
+# time as KEY=VALUE data; this script never prints values). Names it needs: UNFOLDING_DATABASE_URL,
+# UNFOLDING_GITHUB_CLIENT_ID, UNFOLDING_GITHUB_CLIENT_SECRET. DATABASE_URL defaults to
+# UNFOLDING_DATABASE_URL (sqlx compile checks). PostgreSQL itself must already be running.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+worker=0 check=0
+for arg in "$@"; do
+  case "$arg" in
+    --worker) worker=1 ;;
+    --check) check=1 ;;
+    *) echo "unknown option: $arg (use --worker or --check)" >&2; exit 2 ;;
+  esac
+done
+
+# Read KEY=VALUE lines as data (nothing is executed, so spaces in values are fine). Quotes around a
+# value are stripped; blank lines and # comments are skipped. Values are never printed.
+load_env() {
+  local line key value
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}"
+    line="${line#"${line%%[![:space:]]*}"}"
+    case "$line" in ''|'#'*) continue ;; esac
+    line="${line#export }"
+    key="${line%%=*}"; value="${line#*=}"
+    key="${key%"${key##*[![:space:]]}"}"
+    [ "$key" != "$line" ] || continue
+    [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+    value="${value#"${value%%[![:space:]]*}"}"; value="${value%"${value##*[![:space:]]}"}"
+    case "$value" in \"*\") value="${value:1:${#value}-2}" ;; \'*\') value="${value:1:${#value}-2}" ;; esac
+    export "$key=$value"
+  done < "$1"
+}
+if [ -f .env.local ]; then
+  load_env .env.local
+else
+  echo "note: .env.local not found; using variables already exported in this shell" >&2
+fi
+export DATABASE_URL="${DATABASE_URL:-${UNFOLDING_DATABASE_URL:-}}"
+
+missing=()
+for name in UNFOLDING_DATABASE_URL UNFOLDING_GITHUB_CLIENT_ID UNFOLDING_GITHUB_CLIENT_SECRET; do
+  [ -n "${!name:-}" ] || missing+=("$name")
+done
+if [ "${#missing[@]}" -gt 0 ]; then
+  echo "missing variables (set them in .env.local): ${missing[*]}" >&2
+  exit 1
+fi
+
+# Node must match .nvmrc for the web app; load nvm if it is installed and the shell has not.
+if [ -s "${NVM_DIR:-$HOME/.nvm}/nvm.sh" ] && ! node -v 2>/dev/null | grep -q "^v$(cat .nvmrc)"; then
+  # shellcheck disable=SC1091
+  . "${NVM_DIR:-$HOME/.nvm}/nvm.sh" >/dev/null && nvm use >/dev/null
+fi
+
+port_open() { (exec 3<>"/dev/tcp/$1/$2") 2>/dev/null; }
+if ! port_open 127.0.0.1 5432; then
+  echo "PostgreSQL is not reachable on 127.0.0.1:5432. Start it first (for example: brew services start postgresql), then rerun." >&2
+  exit 1
+fi
+for port in 3001 3000; do
+  if port_open 127.0.0.1 "$port"; then
+    echo "port $port is already in use; stop that process first." >&2
+    exit 1
+  fi
+done
+
+echo "setup ok: variables set, PostgreSQL up, ports 3000/3001 free, node $(node -v)"
+[ "$check" -eq 0 ] || exit 0
+
+echo "migrating..."
+cargo run -q -p unfolding-adapters --example migrate
+
+pids=()
+cleanup() {
+  trap - EXIT INT TERM
+  # Only the processes started here; their children (cargo, next) follow the process group.
+  for pid in "${pids[@]:-}"; do [ -n "$pid" ] && kill "$pid" 2>/dev/null || true; done
+  wait 2>/dev/null || true
+}
+trap cleanup EXIT INT TERM
+
+prefix() { awk -v p="[$1] " '{ print p $0; fflush() }'; }
+start() {
+  local name="$1"; shift
+  ( "$@" 2>&1 | prefix "$name" ) &
+  pids+=("$!")
+}
+
+start api cargo run -q -p unfolding-app --locked
+if [ "$worker" -eq 1 ]; then
+  start worker cargo run -q -p unfolding-app --locked -- worker
+fi
+start web pnpm --filter @unfolding/web dev
+
+echo "waiting for the api..."
+for _ in $(seq 1 120); do
+  if curl -fsS http://127.0.0.1:3001/health >/dev/null 2>&1; then break; fi
+  sleep 1
+done
+curl -fsS http://127.0.0.1:3001/health >/dev/null 2>&1 || { echo "api did not become healthy; see [api] logs above" >&2; exit 1; }
+echo "ready: web http://127.0.0.1:3000  api http://127.0.0.1:3001  (Ctrl+C stops everything started here)"
+wait

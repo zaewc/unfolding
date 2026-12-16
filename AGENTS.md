@@ -15,7 +15,8 @@ features start only from an M1-or-later issue. Owner decisions #16–#21 are ans
 Real-data retention and private-code transfer remain gated by #101 and #99.
 
 **Design lock (#170): B. Spatial / Explorative — Unfolding Interface.** Read
-`docs/design/spatial-design-system.md`; full UI requires architecture and prototype review.
+`docs/design/spatial-design-system.md`. No prototype or design-review gate (owner,
+2026-12-16): build UI in the production screen per issue and iterate.
 
 ## Where things are
 

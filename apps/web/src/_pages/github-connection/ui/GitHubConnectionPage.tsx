@@ -3,7 +3,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { InstallForm } from "@/features/github-install";
 import { SignInButton } from "@/features/sign-in";
-import { readSession, SESSION_COOKIE } from "@/shared/api";
+import { listIntegrations, readSession, SESSION_COOKIE } from "@/shared/api";
 import { BrandBar } from "@/widgets/brand-bar";
 import { canonicalPath, pathFor, readIntegration, readResult, viewFor } from "../model/result";
 
@@ -52,6 +52,47 @@ export async function GitHubConnectionPage({
           <p>저장소를 연결하려면 먼저 로그인해야 합니다.</p>
           <p className="action">
             <SignInButton />
+          </p>
+        </main>
+      </>
+    );
+  }
+
+  // Without a result code this is a plain visit: show an existing connection instead of
+  // asking to install again. The list is stored state; the repository page re-checks access.
+  const connected =
+    result === null ? await listIntegrations(jar.get(SESSION_COOKIE)?.value ?? "") : null;
+  const existing =
+    connected?.kind === "ok" ? connected.integrations.filter((i) => i.status !== "pending") : [];
+  if (existing.length > 0) {
+    return (
+      <>
+        <BrandBar>
+          <span className="who">{session.login ?? "로그인됨"}</span>
+        </BrandBar>
+        <main>
+          <h1>GitHub에 연결되어 있습니다</h1>
+          <ul>
+            {existing.map((item) => (
+              <li key={item.id}>
+                {item.accountType === "Organization" ? "조직" : "개인 계정"} ·{" "}
+                {item.repositorySelection === "all" ? "모든 저장소" : "고른 저장소"}
+                {item.status === "suspended" ? " · 일시 중지됨" : ""}{" "}
+                <Link className="button primary" href={`/connect/github/${item.id}`}>
+                  저장소 고르기
+                </Link>
+              </li>
+            ))}
+          </ul>
+          <p className="note">
+            이 목록은 저장된 연결 상태입니다. 저장소 목록을 불러올 때 서버가 GitHub 접근을 다시
+            확인합니다. 새 계정이나 조직을 연결하려면 아래에서 GitHub App을 설치하세요.
+          </p>
+          <div className="action">
+            <InstallForm label="다른 계정 연결" />
+          </div>
+          <p>
+            <Link href="/">처음 화면으로</Link>
           </p>
         </main>
       </>

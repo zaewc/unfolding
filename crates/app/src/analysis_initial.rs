@@ -13,8 +13,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
+use unfolding_adapters::analysis::graph_stage::routes_and_graph;
 use unfolding_adapters::analysis::manifest_stage::{StageError, manifest_stage};
-use unfolding_adapters::analysis::route_stage::{declared_from_manifest, route_stage};
+use unfolding_adapters::analysis::route_stage::declared_from_manifest;
 use unfolding_adapters::analysis_snapshots::{self, JobRef, NewSnapshot, Publish};
 use unfolding_adapters::commit_source::collect_commit_source;
 use unfolding_adapters::db::PgPool;
@@ -161,16 +162,18 @@ impl<L: Locator, S: CommitArchiveSource + Send + Sync> InitialAnalysis<L, S> {
                 StageError::Io => fail("manifest_stage_failed", true),
                 StageError::TooLarge => fail("manifest_result_too_large", false),
             })?;
-        // route 단계는 manifest 단계의 직접 의존성을 `declared`로 받는다.
+        // route 단계는 manifest 단계의 직접 의존성을 `declared`로 받는다. 같은 파싱으로 만든 모듈
+        // 그래프는 저장하지 않는다. 아직 받는 단계가 없어 쓰지 않고(#402·#500 PR B), 게시하지 않는다.
         let declared = declared_from_manifest(&stage.result);
         let root = workspace.path().to_path_buf();
-        let routes = tokio::task::spawn_blocking(move || route_stage(&root, &declared))
-            .await
-            .map_err(|_| fail("route_stage_failed", true))?
-            .map_err(|e| match e {
-                StageError::Io => fail("route_stage_failed", true),
-                StageError::TooLarge => fail("route_result_too_large", false),
-            })?;
+        let (routes, _graph) =
+            tokio::task::spawn_blocking(move || routes_and_graph(&root, &declared))
+                .await
+                .map_err(|_| fail("route_stage_failed", true))?
+                .map_err(|e| match e {
+                    StageError::Io => fail("route_stage_failed", true),
+                    StageError::TooLarge => fail("route_result_too_large", false),
+                })?;
         let snapshot = NewSnapshot {
             project_id,
             generation: payload.generation,

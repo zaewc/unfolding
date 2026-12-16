@@ -46,9 +46,9 @@ describe("parseProjectList", () => {
 describe("fetchProjects", () => {
   it("sends the session cookie without caching", async () => {
     const calls: RequestInit[] = [];
-    mock.method(globalThis, "fetch", async (_: string, init: RequestInit) => {
+    mock.method(globalThis, "fetch", (_: string, init: RequestInit) => {
       calls.push(init);
-      return json({ projects: [], truncated: false });
+      return Promise.resolve(json({ projects: [], truncated: false }));
     });
     assert.deepEqual(await fetchProjects(url, "unfolding_session=tok"), { kind: "listed", projects: [], truncated: false });
     assert.equal(calls[0]?.cache, "no-store");
@@ -58,15 +58,13 @@ describe("fetchProjects", () => {
   const cases: [number, string][] = [[401, "signed-out"], [404, "missing"], [500, "unavailable"], [503, "unavailable"]];
   for (const [status, kind] of cases) {
     it(`maps ${status} to ${kind}`, async () => {
-      mock.method(globalThis, "fetch", async () => json({ error: { code: "x" } }, status));
+      mock.method(globalThis, "fetch", () => Promise.resolve(json({ error: { code: "x" } }, status)));
       assert.deepEqual(await fetchProjects(url, "c"), { kind });
     });
   }
 
   it("treats a network failure as unavailable, never as no projects", async () => {
-    mock.method(globalThis, "fetch", async () => {
-      throw new Error("down");
-    });
+    mock.method(globalThis, "fetch", () => Promise.reject(new Error("down")));
     assert.deepEqual(await fetchProjects(url, "c"), { kind: "unavailable" });
   });
 });

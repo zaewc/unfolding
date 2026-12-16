@@ -42,7 +42,7 @@ export function parseProjectList(body: unknown): ProjectList {
   }
   const projects = v.projects.map(entry);
   return projects.every((p) => p !== null)
-    ? { kind: "listed", projects: projects as ListedProject[], truncated: v.truncated }
+    ? { kind: "listed", projects, truncated: v.truncated }
     : { kind: "unavailable" };
 }
 

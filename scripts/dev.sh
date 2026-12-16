@@ -62,6 +62,16 @@ pair() {
   fi
 }
 pair UNFOLDING_GITHUB_APP_ID UNFOLDING_GITHUB_ENVIRONMENT
+# App id + private key path: both non-empty, or neither (empty counts as unset). Needed to connect repositories;
+# plain GitHub login works without either, so remove both for that.
+app_id="${UNFOLDING_GITHUB_APP_ID:-}" key_path="${UNFOLDING_GITHUB_APP_PRIVATE_KEY_PATH:-}"
+if [ -n "$app_id" ] && [ -z "$key_path" ]; then
+  echo "UNFOLDING_GITHUB_APP_ID is set but UNFOLDING_GITHUB_APP_PRIVATE_KEY_PATH is not (the api exits with \"Incomplete\"). Point it at the GitHub App's .pem file, or remove UNFOLDING_GITHUB_APP_ID and UNFOLDING_GITHUB_ENVIRONMENT for login-only use." >&2; exit 1
+elif [ -z "$app_id" ] && [ -n "$key_path" ]; then
+  echo "UNFOLDING_GITHUB_APP_PRIVATE_KEY_PATH is set but UNFOLDING_GITHUB_APP_ID is not. Set both, or remove the key path." >&2; exit 1
+elif [ -n "$key_path" ] && [ ! -r "$key_path" ]; then
+  echo "UNFOLDING_GITHUB_APP_PRIVATE_KEY_PATH points to a file that does not exist or is not readable." >&2; exit 1
+fi
 
 # The api encrypts stored credentials with a master key. For local development a throwaway key is
 # created once in the gitignored .dev/ folder and reused; set both variables yourself to override.

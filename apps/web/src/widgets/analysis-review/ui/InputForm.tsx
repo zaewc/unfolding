@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import {
   EVIDENCE_LABEL, LIMIT, type InputError, type Override, type ReviewItem, type ReviewSnapshot,
-  inputError, length, mergeTargets, textError, trimLikeServer, validateOverride,
+  inputError, length, mergeTargets, trimLikeServer, validateOverride,
 } from "@/entities/analysis-review";
 import { HELP, type InputKind, LABEL, SECTION, STATUS } from "../model/copy";
 
@@ -29,7 +29,7 @@ export function InputForm({ item, input, items, snapshot, overrides, pending, re
       : input === "wrong" ? { ...seen, kind: "wrong", note: trimLikeServer(text) }
       : { ...seen, kind: "merge", intoId: into };
     // Pre-check only: the API validates again against the snapshot it holds.
-    const found = input === "merge" ? (into === "" ? "no-choice" : null) : textError(input, text);
+    const found = input === "merge" && into === "" ? "no-choice" : null;
     const failed = found ?? validateOverride(snapshot, overrides, next);
     if (failed) {
       setError(failed);

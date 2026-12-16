@@ -4,5 +4,5 @@ export type {
   ReviewItem, ReviewResult, ReviewSnapshot, ReviewStatus,
 } from "./model/review";
 export type { ReviewScreen } from "./model/screen";
-export { LIMIT, inputError, length, mergeTargets, textError, trimLikeServer } from "./model/input";
+export { LIMIT, inputError, length, mergeTargets, trimLikeServer } from "./model/input";
 export type { InputError } from "./model/input";

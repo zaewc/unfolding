@@ -1466,3 +1466,72 @@ async fn feature_flow_follows_the_contract_for_the_owner_only(pool: PgPool) {
     );
     assert!(body.get("steps").is_none());
 }
+
+fn listed<'a>(body: &'a Value, project: &Value) -> Option<&'a Value> {
+    body["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["project_id"] == project["project_id"])
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn the_list_holds_only_own_projects_and_no_metadata_of_blocked_ones(pool: PgPool) {
+    let app = app(&pool, "one").await;
+    let [(a, a_id), (b, b_id)] = fixture(&pool, [&[1, 2], &[1]]).await;
+    let empty = json!({"projects": [], "truncated": false});
+    assert_eq!(get(&app, Some(&a), "/projects").await, (StatusCode::OK, empty.clone()));
+    let (_, first) = create(&app, &a, a_id, 1, "main").await;
+    let (_, second) = create(&app, &a, a_id, 2, "main").await;
+    let (_, foreign) = create(&app, &b, b_id, 1, "main").await;
+
+    let (status, body) = get(&app, Some(&a), "/projects").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["projects"].as_array().unwrap().len(), 2);
+    assert!(listed(&body, &foreign).is_none());
+    assert_eq!(
+        listed(&body, &first),
+        Some(&json!({"project_id": first["project_id"], "access": "available",
+            "repository_id": 1, "branch": "main", "generation": 1}))
+    );
+    assert_eq!(get(&app, None, "/projects").await.0, StatusCode::UNAUTHORIZED);
+
+    // A stored repository denial blocks the first Project; its metadata leaves the list.
+    sqlx::query(DENY).bind(1_i64).execute(&pool).await.unwrap();
+    for (state, access) in [
+        ("deleting", Some("deletion_pending")),
+        ("suspended", Some("blocked")),
+        ("deleted", None),
+    ] {
+        sqlx::query("UPDATE projects SET connection_state = $1, generation = generation + 1 WHERE repository_id = 2")
+            .bind(state)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let body = get(&app, Some(&a), "/projects").await.1;
+        assert_eq!(
+            listed(&body, &first),
+            Some(&json!({"project_id": first["project_id"], "access": "blocked"}))
+        );
+        assert_eq!(
+            listed(&body, &second).map(|entry| entry["access"].clone()),
+            access.map(|access| json!(access)),
+            "{state}"
+        );
+        assert!(listed(&body, &second).is_none_or(|entry| entry.get("branch").is_none()));
+    }
+
+    // A stale user access snapshot blocks the list entry like the single read's 403.
+    let (_, other) = get(&app, Some(&b), "/projects").await;
+    assert_eq!(listed(&other, &foreign).unwrap()["access"], "blocked"); // repository 1 denied
+    sqlx::query("UPDATE github_integrations SET verified_at = now() - interval '16 minutes'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM github_installation_denials")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let body = get(&app, Some(&a), "/projects").await.1;
+    assert_eq!(listed(&body, &first).unwrap()["access"], "blocked");
+}

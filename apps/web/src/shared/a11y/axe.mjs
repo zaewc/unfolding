@@ -13,6 +13,21 @@ const API_PORT = 3112;
 const WEB = `http://127.0.0.1:${WEB_PORT}`;
 const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"];
 
+const REVIEW_PROJECT = "00000000-0000-4000-8000-0000000000aa";
+const REVIEW_PATH = `/projects/${REVIEW_PROJECT}/analysis/review`;
+const REVIEW_CANDIDATES = [
+  { id: "f-login", kind: "feature", name: "로그인", evidence: "direct", references: 6 },
+  { id: "f-session", kind: "feature", name: "세션 유지", evidence: "partial", references: 3 },
+  { id: "t-pg", kind: "technology", name: "pg 드라이버", evidence: "direct", references: 4 },
+  { id: "t-redis", kind: "technology", name: "Redis", evidence: "insufficient", references: 0 },
+];
+// Review decisions live here so the flow check can save and see them again after a refresh.
+const reviewOverrides = [];
+const reviewBody = () => JSON.stringify({
+  contract_version: 1, snapshot_id: "s-1", target_sha: "4f2c9a1e7b3d5c6a8e0f1b2c3d4e5f6a7b8c9d0e",
+  candidates: REVIEW_CANDIDATES, overrides: reviewOverrides,
+});
+
 const SCENES = [
   { name: "signed-out", path: "/" },
   { name: "login-cancelled", path: "/?login=cancelled" },
@@ -32,6 +47,7 @@ const SCENES = [
   { name: "connect-invalid", path: "/connect/github?result=invalid", cookie: "good-token" },
   { name: "connect-app-unavailable", path: "/connect/github?result=app-unavailable", cookie: "good-token" },
   { name: "connect-refused", path: "/connect/github?result=refused", cookie: "good-token" },
+  { name: "review", path: REVIEW_PATH, cookie: "good-token" },
   { name: "connect-connected", path: "/connect/github?result=connected", cookie: "good-token" },
   {
     name: "connect-connected-integration",
@@ -76,6 +92,25 @@ function startFakeApi() {
       } else {
         response.writeHead(303, { location: INSTALL_URL }).end();
       }
+    } else if (session !== undefined && request.url === `/projects/${REVIEW_PROJECT}`) {
+      response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+        project_id: REVIEW_PROJECT, repository_id: 1, branch: "main", generation: 1, connection_state: "active",
+      }));
+    } else if (session !== undefined && request.url === `/projects/${REVIEW_PROJECT}/analysis-review` && request.method === "GET") {
+      response.writeHead(200, { "content-type": "application/json" }).end(reviewBody());
+    } else if (session !== undefined && request.url === `/projects/${REVIEW_PROJECT}/analysis-review/overrides` && request.method === "POST") {
+      let raw = "";
+      request.on("data", (chunk) => { raw += chunk; });
+      request.on("end", () => {
+        const body = JSON.parse(raw);
+        // A note containing REFUSE stands in for any validation the server refuses without a reason.
+        if (body.decision?.note?.includes("REFUSE")) {
+          response.writeHead(400, { "content-type": "application/json" }).end("{}");
+          return;
+        }
+        reviewOverrides.push(body);
+        response.writeHead(200, { "content-type": "application/json" }).end(reviewBody());
+      });
     } else if (request.url === "/auth/session" && token === "boom-token") {
       response.writeHead(500).end();
     } else if (request.url === "/auth/session" && session !== undefined) {
@@ -185,6 +220,53 @@ async function connectionFlow(browser) {
   return failed;
 }
 
+/** Review commands end to end: accept, a refused wrong note, a saved wrong note, and the focus after each. */
+async function reviewFlow(browser) {
+  let failed = 0;
+  const check = (ok, message) => {
+    if (!ok) {
+      failed += 1;
+      write(`FAIL review flow: ${message}`);
+    }
+  };
+  reviewOverrides.length = 0;
+  const context = await browser.newContext({ viewport: { width: 390, height: 800 } });
+  await context.addCookies([{ name: "unfolding_session", value: "good-token", url: WEB }]);
+  const page = await context.newPage();
+  await page.goto(`${WEB}${REVIEW_PATH}`);
+  check((await page.locator("#review-progress").innerText()).includes("4개 중 0개"), "progress does not start at 0 of 4");
+
+  await page.getByRole("button", { name: "맞아요" }).first().click();
+  await page.getByText("맞다고 확인했어요").waitFor({ timeout: 5000 }).catch(() => {});
+  check((await page.locator("[role=status]").allInnerTexts()).join(" ").includes("맞다고 확인했어요"), "accept is not announced");
+  check((await page.locator("#review-progress").innerText()).includes("1개 확인"), "progress did not move after accept");
+  check(await page.evaluate(() => document.activeElement?.id.startsWith("title-") === true), "focus did not land on the changed row");
+
+  await page.locator("[id^=open-wrong-]").first().click();
+  const textarea = page.getByRole("textbox", { name: /어떤 점이 잘못됐나요/ });
+  check(await textarea.evaluate((el) => el === document.activeElement), "the wrong form did not take focus");
+  await page.getByRole("button", { name: "아니라고 저장" }).click();
+  check((await page.locator("form [role=alert]").count()) === 1, "an empty note is not refused inline");
+  check((await textarea.getAttribute("aria-invalid")) === "true", "the empty note field is not marked invalid");
+
+  await textarea.fill("REFUSE");
+  await page.getByRole("button", { name: "아니라고 저장" }).click();
+  await page.getByText("서버가 이 판정을 받아들이지 않았습니다").waitFor({ timeout: 5000 }).catch(() => {});
+  check((await page.locator("form [role=alert]").innerText()).includes("서버가 이 판정을 받아들이지 않았습니다"), "a server refusal is not shown in the form");
+  check(reviewOverrides.length === 1, "a refused decision was stored");
+
+  await textarea.fill("코드에서 쓰지 않아요.");
+  await page.getByRole("button", { name: "아니라고 저장" }).click();
+  await page.getByText("'아니에요' 표시를 저장했어요").waitFor({ timeout: 5000 }).catch(() => {});
+  check(reviewOverrides.length === 2, "the wrong note was not saved");
+  await page.reload();
+  check((await page.locator("#review-progress").innerText()).includes("2개 확인"), "decisions did not survive a reload");
+  check(!(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)), "page scrolls horizontally at 390px");
+  check((await page.evaluate(() => JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage)]))) === "[[],[]]", "browser storage is not empty");
+  await context.close();
+  return failed;
+}
+
 const api = await startFakeApi();
 const web = await startWeb();
 const browser = await chromium.launch(
@@ -232,6 +314,7 @@ try {
     }
   }
   failures += await connectionFlow(browser);
+  failures += await reviewFlow(browser);
 } finally {
   await browser.close();
   web.kill();

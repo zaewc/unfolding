@@ -52,6 +52,16 @@ for name in UNFOLDING_DATABASE_URL DATABASE_URL; do
     *'<'*|*'>'*) echo "$name still contains a <placeholder>; put your PostgreSQL role there (often your macOS user name)." >&2; exit 1 ;;
   esac
 done
+# The API refuses to start when only one of a pair is set (crates/app/src/config.rs). Report which one.
+pair() {
+  local a="$1" b="$2"
+  if [ -n "${!a+x}" ] && [ -z "${!b+x}" ]; then
+    echo "$a is set but $b is not. Set both, or remove $a (neither is needed for local login)." >&2; exit 1
+  elif [ -z "${!a+x}" ] && [ -n "${!b+x}" ]; then
+    echo "$b is set but $a is not. Set both, or remove $b (neither is needed for local login)." >&2; exit 1
+  fi
+}
+pair UNFOLDING_GITHUB_APP_ID UNFOLDING_GITHUB_ENVIRONMENT
 # Compile from the committed .sqlx cache, as CI does, so building needs no database. Running still does.
 export SQLX_OFFLINE=true
 
@@ -113,6 +123,8 @@ start web pnpm --filter @unfolding/web dev
 echo "waiting for the api..."
 for _ in $(seq 1 120); do
   if curl -fsS http://127.0.0.1:3001/health >/dev/null 2>&1; then break; fi
+  # The api pid is the first one started; if it is gone the api exited (bad config, port, database).
+  if ! kill -0 "${pids[0]}" 2>/dev/null; then echo "the api exited; see the [api] lines above. Stopping." >&2; exit 1; fi
   sleep 1
 done
 curl -fsS http://127.0.0.1:3001/health >/dev/null 2>&1 || { echo "api did not become healthy; see [api] logs above" >&2; exit 1; }

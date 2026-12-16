@@ -115,6 +115,19 @@ for port in 3001 3000; do
   fi
 done
 
+# Which GitHub features the api will mount with this configuration (names only, never values).
+missing_of() { local out="" n; for n in "$@"; do [ -n "${!n:-}" ] || out="$out $n"; done; echo "${out# }"; }
+feature() {
+  local label="$1"; shift
+  local gone; gone="$(missing_of "$@")"
+  if [ -z "$gone" ]; then echo "  [on]  $label"; else echo "  [off] $label (needs: $gone)"; fi
+}
+echo "GitHub features:"
+echo "  [on]  login"
+feature "install / connect repository" UNFOLDING_GITHUB_APP_SLUG UNFOLDING_GITHUB_APP_ID UNFOLDING_GITHUB_ENVIRONMENT
+feature "repository list and project creation" UNFOLDING_GITHUB_APP_ID UNFOLDING_GITHUB_APP_PRIVATE_KEY_PATH
+feature "installation webhooks" UNFOLDING_GITHUB_WEBHOOK_SECRET UNFOLDING_GITHUB_APP_ID UNFOLDING_GITHUB_ENVIRONMENT
+
 echo "setup ok: variables set, PostgreSQL up, ports 3000/3001 free, node $(node -v)"
 [ "$check" -eq 0 ] || exit 0
 

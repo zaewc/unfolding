@@ -22,6 +22,21 @@ export const initialOverrides: readonly Override[] = [
   { targetId: "t-redis", seenName: "Redis", kind: "wrong", note: "캐시는 아직 설계만 있고 코드에서 쓰지 않습니다." },
 ];
 
+/** Synthetic code references shown when a user opens "코드 근거 보기" (fixture, not repository data). */
+export const SAMPLE_REFS: Readonly<Record<string, readonly { path: string; lines: string }[]>> = {
+  "f-login": [{ path: "src/auth/login.ts", lines: "12–48" }, { path: "src/auth/password.ts", lines: "5–30" }, { path: "src/routes/login.tsx", lines: "1–64" }],
+  "f-session": [{ path: "src/auth/session.ts", lines: "8–40" }, { path: "src/middleware/session.ts", lines: "3–22" }],
+  "f-checkout": [{ path: "src/orders/checkout.ts", lines: "20–110" }, { path: "src/payments/charge.ts", lines: "4–52" }, { path: "src/routes/checkout.tsx", lines: "1–90" }],
+  "f-admin": [{ path: "src/admin/index.ts", lines: "1–15" }],
+  "f-legacy": [],
+  "t-postgres": [{ path: "src/db/client.ts", lines: "1–25" }, { path: "src/db/migrations/001_init.sql", lines: "1–60" }, { path: "src/orders/repository.ts", lines: "10–80" }],
+  "t-pg": [{ path: "src/db/client.ts", lines: "1–25" }, { path: "src/db/pool.ts", lines: "3–30" }],
+  "t-redis": [],
+};
+
+/** Weakest evidence first, decided from the analysis alone so a button press never moves a row. */
+export const ATTENTION_ORDER = { insufficient: 0, partial: 1, direct: 2 } as const;
+
 export const LIMIT = { rename: 120, wrong: 500 } as const;
 
 /** Errors a form can show: validateOverride's codes, the server limits, and the server's reasonless 400. */

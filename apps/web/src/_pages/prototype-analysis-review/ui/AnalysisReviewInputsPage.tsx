@@ -18,9 +18,15 @@ export async function AnalysisReviewInputsPage({ searchParams }: { searchParams:
       </ContextBar>
       <main>
         <h1>분석 결과 확인</h1>
-        <p className="note">내 수정은 코드 사실이 아닌 주석으로 저장되고 재분석 후에도 유지됩니다.</p>
+        <p className="max-w-xl">
+          분석이 저장소에서 찾은 기능과 기술이에요. 코드와 맞는지 확인해 주세요. <strong>맞다고 확인한 항목만 학습 경로에 쓰입니다.</strong>
+        </p>
+        <p className="note">내가 고친 내용은 코드 사실이 아닌 메모로 저장되고, 다시 분석해도 유지됩니다.</p>
         <ReviewInputs key={state ?? ""} state={state} />
-        <StateSwitcher base={BASE} states={STATES} current={state} />
+        <details className="my-8">
+          <summary className="cursor-pointer note">검토용 상태 전환 (오류 문구 확인)</summary>
+          <StateSwitcher base={BASE} states={STATES} current={state} />
+        </details>
       </main>
     </>
   );

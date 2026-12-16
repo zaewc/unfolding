@@ -177,7 +177,8 @@ impl Gate {
     /// A permit for synthetic, non-user data only (operator evals and tests): the
     /// switches still decide, but no consent record is checked. This bypasses
     /// consent, so production jobs must not call it; never use it for repository
-    /// or user content.
+    /// or user content. CI (`scripts/check_permit_synthetic.py`) fails on any use in
+    /// `crates/*/src`; call it only from `tests/` and eval tools.
     pub const fn permit_synthetic(&self, item: ConsentItem) -> Option<TransferPermit> {
         match item {
             ConsentItem::AiText | ConsentItem::AiImage if self.allows(item) => {

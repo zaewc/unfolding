@@ -28,6 +28,7 @@ Claim markers used in every document: **[확인]** verified (source, date) ·
 | [디자인 원칙](design/design-principles.md) | 공간 탐색 방향으로의 결정 변경, 폰트·팔레트 이력과 Anti-slop 검수 |
 | [정보 구조·화면 명세](design/information-architecture.md) | 화면별 정보·행동·상태, 두 학습 경로와 반응형·접근성 수락 기준 |
 | [공간 디자인 시스템](design/spatial-design-system.md) | Spatial / Explorative 고정 방향, 표면·깊이·화면 역할(구조/프로토타입 검토 게이트는 2026-12-16 폐지) |
+| [UI/UX 리워크 조사](design/ui-ux-rework-research.md) | 제공·추가 웹 자료 19개, 현재 코드 대조, 도메인별 벤치마크·화면/시각 계약·리워크 순서와 검증 한계 |
 | [Knowledge Atlas](design/knowledge-atlas.md) | 관계 의미·점진 공개, 결정적 배치·증분 안정성, React Flow 평가와 AI 경계 |
 | [Code Anatomy](design/code-anatomy.md) | 기능의 정적 실행·데이터 흐름, 단계별 코드 근거·추적 한계와 복구 |
 | [공간 상호작용](design/spatial-interactions.md) | pan·zoom·선택·확장·초점·Trace·검색·복귀·키보드 계약과 Motion 평가 |

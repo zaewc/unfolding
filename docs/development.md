@@ -28,6 +28,8 @@ cargo run -p unfolding-app --locked -- worker        # 작업 큐를 쓸 때만,
 nvm install && nvm use && pnpm install --frozen-lockfile && pnpm dev
 ```
 
+**[확인]** 2026-12-16 위 세 터미널을 한 번에 띄우려면 `pnpm dev:all`을 쓴다([scripts/dev.sh](../scripts/dev.sh)). `.env.local`을 `KEY=VALUE` 데이터로 읽고(값을 출력하지도, 셸로 실행하지도 않는다), `UNFOLDING_DATABASE_URL`·`UNFOLDING_GITHUB_CLIENT_ID`·`UNFOLDING_GITHUB_CLIENT_SECRET`의 존재, PostgreSQL(5432), 포트 3000·3001을 확인한 뒤 마이그레이션을 적용하고 API와 웹을 로그 접두어(`[api]`, `[web]`)와 함께 실행한다. 종료(Ctrl+C)하면 이 스크립트가 띄운 프로세스만 멈춘다. `--worker`는 작업 워커를 함께, `--check`는 설정만 확인한다. PostgreSQL은 미리 켜 두어야 한다.
+
 `.env.local`은 저장소 루트에 직접 만든다. `.gitignore`의 `.env.*`가 커밋을 막는다(`.env.example`만 허용).
 값은 `KEY=value` 한 줄씩이며 공백·`#`이 있으면 따옴표로 감싼다.
 

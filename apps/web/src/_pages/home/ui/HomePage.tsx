@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
+import { readProjects } from "@/entities/project";
 import { readSession, SESSION_COOKIE } from "@/shared/api";
-import { readDashboard } from "../model/dashboard";
+import { dashboardFromList } from "../model/dashboard";
 import { readLoginFailure, readNotice } from "../model/search-params";
 import { Dashboard } from "./Dashboard";
 import { SignIn } from "./SignIn";
@@ -12,12 +13,13 @@ export async function HomePage({
   searchParams: Promise<{ notice?: string | string[]; login?: string | string[] }>;
 }) {
   const jar = await cookies();
-  const session = await readSession(jar.get(SESSION_COOKIE)?.value);
+  const token = jar.get(SESSION_COOKIE)?.value;
+  const session = await readSession(token);
   switch (session.kind) {
     case "signed-in": {
       const { notice } = await searchParams;
-      const dashboard = await readDashboard();
-      return <Dashboard login={session.login} notice={readNotice(notice)} state={dashboard.kind} />;
+      const dashboard = dashboardFromList(await readProjects(token));
+      return <Dashboard login={session.login} notice={readNotice(notice)} dashboard={dashboard} />;
     }
     case "signed-out": {
       const { login } = await searchParams;

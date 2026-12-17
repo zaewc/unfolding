@@ -129,6 +129,7 @@ async fn publish_with(pool: &PgPool, owner: Uuid, project: Uuid, sha: char, c: V
         config_hash: "0".repeat(64),
         job: None,
         results: vec![],
+        code_transfer_consent: None,
         candidates: c,
     };
     assert!(matches!(

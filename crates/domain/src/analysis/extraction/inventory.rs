@@ -637,10 +637,6 @@ mod tests {
         assert!(chunks.len() > 1);
         let joined: String = chunks.iter().map(Masked::as_str).collect();
         assert_eq!(joined, masked.as_str());
-        assert!(
-            chunks
-                .iter()
-                .all(|c| !c.as_str().contains("AKIAABCDEFGHIJKLMNOP"))
-        );
+        assert!(chunks.iter().all(|c| !c.as_str().contains(&key)));
     }
 }

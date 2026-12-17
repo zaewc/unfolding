@@ -92,10 +92,7 @@ fn context(permit: TransferPermit) -> CallContext<'static> {
 fn text() -> ChatRequest {
     ChatRequest {
         model: "model".into(),
-        messages: vec![Message {
-            role: Role::User,
-            content: "masked excerpt".into(),
-        }],
+        messages: vec![Message::text(Role::User, "masked excerpt")],
         max_tokens: 1,
         enable_thinking: false,
         timeout: Duration::from_secs(1),

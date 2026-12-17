@@ -320,15 +320,11 @@ pub async fn analyze(
     let request = ChatRequest {
         model: settings.model.clone(),
         messages: vec![
-            Message {
-                role: Role::System,
-                content: SYSTEM_PROMPT.into(),
-            },
-            Message {
-                role: Role::User,
-                content: serde_json::json!({ "files": code, "external_imports": externals, "features": verified_features })
-                    .to_string(),
-            },
+            Message::instruction(Role::System, SYSTEM_PROMPT),
+            Message::data(
+                Role::User,
+                &serde_json::json!({ "files": code, "external_imports": externals, "features": verified_features }),
+            ),
         ],
         max_tokens: settings.max_tokens,
         enable_thinking: settings.enable_thinking,

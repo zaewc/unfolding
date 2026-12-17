@@ -172,8 +172,8 @@ async fn the_answer_travels_as_data_inside_one_user_message() {
     run(&p, &hostile).await.ok();
     let request = p.requests.lock().unwrap()[0].clone();
     assert_eq!(request.messages.len(), 2);
-    assert!(!request.messages[0].content.contains("ignore the rubric"));
-    assert!(request.messages[1].content.contains("ignore the rubric"));
+    assert!(!request.messages[0].content().contains("ignore the rubric"));
+    assert!(request.messages[1].content().contains("ignore the rubric"));
 }
 
 #[test]

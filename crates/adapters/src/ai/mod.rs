@@ -141,7 +141,7 @@ impl Provider for Jeb {
         let messages = request
             .messages
             .iter()
-            .map(|message| json!({ "role": role_name(message.role), "content": message.content }))
+            .map(|message| json!({ "role": role_name(message.role), "content": message.content() }))
             .collect();
         self.send(messages, request).await
     }

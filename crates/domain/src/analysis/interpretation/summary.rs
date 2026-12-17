@@ -336,14 +336,8 @@ async fn run(
         let request = ChatRequest {
             model: settings.model.clone(),
             messages: vec![
-                Message {
-                    role: Role::System,
-                    content: SYSTEM_PROMPT.into(),
-                },
-                Message {
-                    role: Role::User,
-                    content: serde_json::Value::from(input).to_string(),
-                },
+                Message::instruction(Role::System, SYSTEM_PROMPT),
+                Message::data(Role::User, &serde_json::Value::from(input)),
             ],
             max_tokens: settings.max_tokens,
             enable_thinking: settings.enable_thinking,

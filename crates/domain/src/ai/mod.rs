@@ -23,10 +23,51 @@ pub enum Role {
     Assistant,
 }
 
+/// A request message. The text is private so every message names what it is made of (#569):
+/// a static instruction, structured data (repository code inside it is carried as
+/// [`crate::analysis::extraction::inventory::Masked`], which only the masking path can make), or
+/// explicit free text. Reviewers can search for `Message::text` to find free text.
+///
+/// ```compile_fail
+/// use unfolding_domain::ai::{Message, Role};
+/// let _ = Message { role: Role::User, content: "raw".to_string() };
+/// ```
 #[derive(Clone, PartialEq, Eq)]
 pub struct Message {
     pub role: Role,
-    pub content: String,
+    content: String,
+}
+
+impl Message {
+    /// Fixed prompt text compiled into the program; a runtime string cannot be passed.
+    pub fn instruction(role: Role, text: &'static str) -> Self {
+        Self {
+            role,
+            content: text.to_owned(),
+        }
+    }
+
+    /// Structured data for the model. Repository code in it must be `Masked` (it serializes as
+    /// its plain text); other fields are identifiers, paths and counts.
+    pub fn data(role: Role, value: &serde_json::Value) -> Self {
+        Self {
+            role,
+            content: value.to_string(),
+        }
+    }
+
+    /// Free-form text that is not repository code: a repair note, a learner answer, a test
+    /// string. Do not pass repository code here; use [`Message::data`] with `Masked`.
+    pub fn text(role: Role, text: impl Into<String>) -> Self {
+        Self {
+            role,
+            content: text.into(),
+        }
+    }
+
+    pub fn content(&self) -> &str {
+        &self.content
+    }
 }
 
 /// `content` can be repository source, so it is never printed.

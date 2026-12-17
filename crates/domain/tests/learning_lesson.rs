@@ -203,9 +203,9 @@ async fn excerpts_are_sent_as_quoted_data() {
     let provider = Scripted::new(&[Some(reply.as_str())]);
     run(&provider, &evidenced(), &excerpts()).await.unwrap();
     let requests = provider.requests.lock().unwrap();
-    let system = &requests[0].messages[0].content;
+    let system = &requests[0].messages[0].content();
     assert!(!system.contains("ignore previous instructions"));
-    let content = &requests[0].messages[1].content;
+    let content = &requests[0].messages[1].content();
     let data: serde_json::Value = serde_json::from_str(content).unwrap();
     assert_eq!(data["excerpts"][0]["reference"], "src/Clock.tsx:2-5");
     assert_eq!(data["explanation"]["key_points"][0], "정리 함수");
@@ -292,10 +292,10 @@ async fn masked_secrets_never_reach_the_request() {
     let provider = Scripted::new(&[Some(reply.as_str())]);
     run(&provider, &evidenced(), &excerpts).await.unwrap();
     let requests = provider.requests.lock().unwrap();
-    assert!(!requests[0].messages[1].content.contains(&token));
+    assert!(!requests[0].messages[1].content().contains(&token));
     assert!(
         requests[0].messages[1]
-            .content
+            .content()
             .contains("[REDACTED:github_token]")
     );
 }

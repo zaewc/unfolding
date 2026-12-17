@@ -19,10 +19,7 @@ fn estimate_reserves_uncached_input_full_output_and_margin() {
     };
     let request = ChatRequest {
         model: "synthetic".into(),
-        messages: vec![Message {
-            role: Role::User,
-            content: "가나".into(), // 6바이트
-        }],
+        messages: vec![Message::text(Role::User, "가나")], // 6바이트
         max_tokens: 10,
         enable_thinking: false,
         timeout: Duration::from_secs(1),

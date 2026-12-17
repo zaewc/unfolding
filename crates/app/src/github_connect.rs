@@ -20,6 +20,14 @@
 //!   `cancelled`. State, code, identity or access failures: `invalid`. GitHub or
 //!   store failures: `app-unavailable`.
 //!
+//! - `syncing` (#552): the user authorization finished before the installation webhook was
+//!   recorded. Nothing is bound. A fresh one-use reauthorize state for the same
+//!   installation is kept in an HttpOnly cookie scoped to `/integrations/github`, and
+//!   `GET /integrations/github/reconnect` spends nothing itself: it only redirects to GitHub
+//!   user authorization with that state, so the user can retry without the install page
+//!   (which GitHub skips for an app that is already installed). The installation ID is never
+//!   trusted on its own: the #281 Verifier still checks it with the user's token.
+//!
 //! Targets are fixed: no return path is accepted. Request logs carry the route,
 //! never the query.
 
@@ -39,7 +47,9 @@ use unfolding_adapters::github_oauth::{self, Endpoints, HttpClient, OAuthApp};
 use unfolding_adapters::github_user_access::{self, Authorization, Verifier};
 use unfolding_adapters::sessions;
 
-use crate::auth::{SESSION_COOKIE, cookie_value, require_web_origin, with_cookies};
+use crate::auth::{
+    SESSION_COOKIE, clear_cookie, cookie_value, require_web_origin, set_cookie, with_cookies,
+};
 use crate::error::{ApiError, ErrorKind, RequestId};
 
 #[derive(Clone)]
@@ -64,6 +74,7 @@ pub fn routes(state: ConnectState) -> Router {
         .route("/integrations/github/install", post(install))
         .route("/integrations/github/setup", get(setup))
         .route("/integrations/github/reauthorize", get(reauthorize))
+        .route("/integrations/github/reconnect", get(reconnect))
         .with_state(state)
 }
 
@@ -172,12 +183,38 @@ async fn reauthorize(
     headers: HeaderMap,
     query: Result<Query<ReauthorizeQuery>, QueryRejection>,
 ) -> Response {
-    let result = match bind(&state, &headers, query).await {
+    let mut retry = None;
+    let result = match bind(&state, &headers, query, &mut retry).await {
         Ok(integration) => format!("connected&integration={integration}"),
         Err(code) => code.to_owned(),
     };
+    let secure = state.web_origin.starts_with("https://");
+    let cookie = match retry {
+        Some(token) => set_cookie(RETRY_COOKIE, &token, 600, RETRY_PATH, secure),
+        None => clear_cookie(RETRY_COOKIE, RETRY_PATH, secure),
+    };
     let target = format!("{}/connect/github?result={result}", state.web_origin);
-    with_cookies(Redirect::to(&target).into_response(), vec![])
+    with_cookies(Redirect::to(&target).into_response(), vec![cookie])
+}
+
+const RETRY_COOKIE: &str = "unfolding_reconnect";
+const RETRY_PATH: &str = "/integrations/github";
+
+/// `GET /integrations/github/reconnect`: restarts the GitHub user authorization for the
+/// installation a `syncing` result remembered. Always a redirect; no cookie, no session or a
+/// state that is not this user's ends in `invalid` when it is used at the callback. The cookie is
+/// cleared here: the state now travels in the authorize URL.
+async fn reconnect(State(state): State<ConnectState>, headers: HeaderMap) -> Response {
+    let secure = state.web_origin.starts_with("https://");
+    let clear = clear_cookie(RETRY_COOKIE, RETRY_PATH, secure);
+    let signed_in = matches!(session(&state, &headers).await, Ok(Some(_)));
+    let target = match (signed_in, cookie_value(&headers, RETRY_COOKIE)) {
+        (true, Some(token)) => {
+            github_oauth::authorize_url(&state.reauthorize, &state.endpoints, token)
+        }
+        _ => format!("{}/connect/github?result=invalid", state.web_origin),
+    };
+    with_cookies(Redirect::to(&target).into_response(), vec![clear])
 }
 
 /// Binds the installation carried by the state to this user only after the #281
@@ -186,6 +223,7 @@ async fn bind(
     state: &ConnectState,
     headers: &HeaderMap,
     query: Result<Query<ReauthorizeQuery>, QueryRejection>,
+    retry: &mut Option<String>,
 ) -> Result<uuid::Uuid, &'static str> {
     let unavailable = |step: &'static str| {
         tracing::error!(step, "github_reauthorize_failed");
@@ -222,11 +260,17 @@ async fn bind(
             })?;
     // GitHub's own expiry is not read; Authorization caps the token at 5 minutes.
     let auth = Authorization::new(token, SystemTime::now() + Duration::from_secs(300));
-    let row =
+    let Some(row) =
         github_integrations::installation_from_webhook(&state.pool, state.scope, installation)
             .await
             .map_err(|_| unavailable("installation"))?
-            .ok_or("pending")?;
+    else {
+        // The webhook is late (#552): keep a fresh state so "다시 확인" can finish later.
+        *retry = connection_states::issue(&state.pool, active, Purpose::Reauthorize(installation))
+            .await
+            .map_err(|_| unavailable("reconnect"))?;
+        return Err("syncing");
+    };
     let (integration, _status) =
         github_integrations::link_integration(&state.pool, active.session_id, active.user_id, row)
             .await

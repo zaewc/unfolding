@@ -44,6 +44,7 @@ const SCENES = [
   { name: "connect-not-installed", path: "/connect/github", cookie: "good-token" },
   { name: "connect-linked", path: "/connect/github", cookie: "linked-token" },
   { name: "connect-pending", path: "/connect/github?result=pending", cookie: "good-token" },
+  { name: "connect-syncing", path: "/connect/github?result=syncing", cookie: "good-token" },
   { name: "connect-cancelled", path: "/connect/github?result=cancelled", cookie: "good-token" },
   { name: "connect-invalid", path: "/connect/github?result=invalid", cookie: "good-token" },
   { name: "connect-app-unavailable", path: "/connect/github?result=app-unavailable", cookie: "good-token" },

@@ -168,6 +168,10 @@ async fn project_create_and_repository_list_are_limited_per_user(pool: PgPool) {
         web_origin: WEB.into(),
         lister: lister(&pool),
         limit: clock.limiter(),
+        gate: unfolding_app::consent::Gate {
+            external_ai_enabled: false,
+            external_image_enabled: false,
+        },
     }));
     limited_then_recovers(&create, &clock, || {
         Request::post("/projects")

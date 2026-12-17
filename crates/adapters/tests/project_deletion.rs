@@ -57,6 +57,7 @@ async fn populate(pool: &PgPool, owner: Uuid, id: Uuid) {
             result: json!({}),
         }],
         candidates: vec![],
+        code_transfer_consent: None,
     };
     let Publish::Published(snapshot_id) = publish(pool, owner, &snapshot).await.unwrap() else {
         panic!("publish fenced");
@@ -70,6 +71,8 @@ async fn populate(pool: &PgPool, owner: Uuid, id: Uuid) {
         "INSERT INTO file_summaries (key_hash, project, key_id, wrapped_key, ciphertext)
          VALUES (sha256($2::text::bytea), $2, 'k', '\\x00', '\\x00')",
         "INSERT INTO jobs (kind, project_id) VALUES ('analysis', $2)",
+        "INSERT INTO project_code_transfer_consents (project_id, user_id, granted, notice_version)
+         VALUES ($2, $3, false, 1)",
     ];
     for sql in statements {
         sqlx::query(sql)
@@ -111,7 +114,7 @@ async fn completing_erases_everything_the_project_owns_and_only_that(pool: PgPoo
     let (other_owner, other) = project(&pool, 2).await;
     populate(&pool, owner, id).await;
     populate(&pool, other_owner, other).await;
-    assert_eq!(residual(&pool, id).await, 7);
+    assert_eq!(residual(&pool, id).await, 8);
     let kept = residual(&pool, other).await;
     start(&pool, owner, id).await;
 
@@ -131,7 +134,7 @@ async fn only_deleting_projects_are_touched(pool: PgPool) {
     let (owner, id) = project(&pool, 1).await;
     populate(&pool, owner, id).await;
     assert!(!complete(&pool, id).await.unwrap());
-    assert_eq!(residual(&pool, id).await, 7);
+    assert_eq!(residual(&pool, id).await, 8);
 
     let change = ConnectionTransition {
         project_id: id,
@@ -141,7 +144,7 @@ async fn only_deleting_projects_are_touched(pool: PgPool) {
     };
     assert!(transition_connection(&pool, &change).await.unwrap());
     assert_eq!(sweep(&pool, 10).await.unwrap(), (0, 0));
-    assert_eq!(residual(&pool, id).await, 7);
+    assert_eq!(residual(&pool, id).await, 8);
     assert_eq!(state(&pool, id).await.0, "disconnected");
 }
 

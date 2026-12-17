@@ -375,3 +375,52 @@ async fn a_fence_between_fetch_and_publish_prevents_the_publish(pool: PgPool) {
     assert_eq!(current(&pool, owner, id).await.unwrap(), None);
     assert_eq!(entries(&base), 0, "workspace must be removed");
 }
+
+async fn recorded_consent(pool: &PgPool, id: Uuid, sha: &str) -> Option<i64> {
+    sqlx::query_scalar(
+        "SELECT code_transfer_consent_seq FROM analysis_snapshots
+         WHERE project_id = $1 AND target_sha = $2",
+    )
+    .bind(id)
+    .bind(sha)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+async fn consent_row(pool: &PgPool, owner: Uuid, id: Uuid, granted: bool) -> i64 {
+    sqlx::query_scalar(
+        "INSERT INTO project_code_transfer_consents
+           (project_id, user_id, granted, notice_version, user_ai_text_revision)
+         VALUES ($1, $2, $3, 1, CASE WHEN $3 THEN 1 END) RETURNING seq",
+    )
+    .bind(id)
+    .bind(owner)
+    .bind(granted)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn the_snapshot_records_the_consent_that_held_when_the_analysis_started(pool: PgPool) {
+    let base = workspace_base();
+    let (owner, id) = project(&pool).await;
+
+    // Never consented: the AI-free stages still run and the snapshot records none.
+    let claimed = enqueue_and_claim(&pool, owner, id, 1, SHA_A).await;
+    job(&pool, &base).run(claimed).await.unwrap();
+    assert_eq!(recorded_consent(&pool, id, SHA_A).await, None);
+
+    let granted = consent_row(&pool, owner, id, true).await;
+    let claimed = enqueue_and_claim(&pool, owner, id, 1, SHA_B).await;
+    job(&pool, &base).run(claimed).await.unwrap();
+    assert_eq!(recorded_consent(&pool, id, SHA_B).await, Some(granted));
+
+    // A withdrawal is the newest row, so a later analysis records none again.
+    consent_row(&pool, owner, id, false).await;
+    let sha_c = "cccccccccccccccccccccccccccccccccccccccc";
+    let claimed = enqueue_and_claim(&pool, owner, id, 1, sha_c).await;
+    job(&pool, &base).run(claimed).await.unwrap();
+    assert_eq!(recorded_consent(&pool, id, sha_c).await, None);
+}

@@ -24,7 +24,8 @@ pub async fn residual_rows(conn: &mut PgConnection, project: Uuid) -> Result<i64
               + (SELECT count(*) FROM learning_paths WHERE project_id = $1)
               + (SELECT count(*) FROM lesson_progress WHERE project_id = $1)
               + (SELECT count(*) FROM review_overrides WHERE project_id = $1)
-              + (SELECT count(*) FROM file_summaries WHERE project = $1)",
+              + (SELECT count(*) FROM file_summaries WHERE project = $1)
+              + (SELECT count(*) FROM project_code_transfer_consents WHERE project_id = $1)",
     )
     .bind(project)
     .fetch_one(conn)
@@ -68,6 +69,7 @@ pub async fn complete(pool: &PgPool, project: Uuid) -> Result<bool, Failure> {
         "DELETE FROM lesson_progress WHERE project_id = $1",
         "DELETE FROM review_overrides WHERE project_id = $1",
         "DELETE FROM file_summaries WHERE project = $1",
+        "DELETE FROM project_code_transfer_consents WHERE project_id = $1",
     ] {
         sqlx::query(statement)
             .bind(project)

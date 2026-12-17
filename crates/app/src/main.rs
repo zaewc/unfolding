@@ -195,6 +195,10 @@ async fn serve_api(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                                 api_base: "https://api.github.com".into(),
                             },
                             limit: github_limit,
+                            gate: unfolding_app::consent::Gate {
+                                external_ai_enabled: config.external_ai_transfer_enabled,
+                                external_image_enabled: config.external_image_transfer_enabled,
+                            },
                         },
                     ));
                 }

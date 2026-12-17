@@ -55,6 +55,8 @@ pub struct ProjectState<P> {
     pub lister: Lister<P>,
     /// `POST /projects` per user (#509): each one asks GitHub to verify the selection.
     pub limit: Arc<crate::rate_limit::Limiter<Uuid>>,
+    /// External transfer switches (#511); granting a Project's code transfer consent needs them open.
+    pub gate: crate::consent::Gate,
 }
 
 pub fn routes<P>(state: ProjectState<P>) -> Router
@@ -64,6 +66,10 @@ where
     Router::new()
         .route("/projects", post(create::<P>))
         .route("/projects/{project_id}", get(read::<P>))
+        .route(
+            "/projects/{project_id}/code-transfer-consent",
+            post(set_code_transfer_consent::<P>),
+        )
         .route(
             "/projects/{project_id}/learning-paths",
             get(crate::learning_paths::read::<P>),
@@ -94,6 +100,22 @@ struct CreateBody {
     integration_id: String,
     repository_id: i64,
     branch: String,
+    /// The user confirmed the C3 notice for this Project (#558). Absent: no consent is recorded.
+    #[serde(default)]
+    code_transfer_consent: Option<NoticeBody>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NoticeBody {
+    notice_version: i32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConsentBody {
+    granted: bool,
+    notice_version: i32,
 }
 
 #[derive(Serialize)]
@@ -147,8 +169,15 @@ async fn create<P: InstallationTokenProvider + Send + Sync + 'static>(
     let body: CreateBody = body
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .filter(|b: &CreateBody| b.repository_id > 0 && valid_branch(&b.branch))
+        .filter(|b: &CreateBody| {
+            b.repository_id > 0
+                && valid_branch(&b.branch)
+                && b.code_transfer_consent
+                    .as_ref()
+                    .is_none_or(|c| c.notice_version > 0)
+        })
         .ok_or_else(|| fail(ErrorKind::InvalidRequest))?;
+    let consent = body.code_transfer_consent;
     let integration =
         Uuid::parse_str(&body.integration_id).map_err(|_| fail(ErrorKind::InvalidRequest))?;
     match state
@@ -183,11 +212,88 @@ async fn create<P: InstallationTokenProvider + Send + Sync + 'static>(
         Ensured::Created(project) => (StatusCode::CREATED, project),
         Ensured::Existing(project) | Ensured::Reactivated(project) => (StatusCode::OK, project),
     };
+    // Recorded after the Project exists. Without the user's own AI-text consent the Project
+    // stays and the request fails, so repeating it (200, existing) can finish the grant.
+    if let Some(notice) = consent {
+        record_consent(&state, project.id, user, true, notice.notice_version)
+            .await
+            .map_err(fail)?;
+    }
     let mut response = (status, Json(ProjectView::from(project))).into_response();
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     Ok(with_cookies(response, vec![]))
+}
+
+async fn record_consent<P>(
+    state: &ProjectState<P>,
+    project: Uuid,
+    user: Uuid,
+    granted: bool,
+    notice_version: i32,
+) -> Result<(), ErrorKind> {
+    use unfolding_adapters::project_code_consent::{ConsentRecordError, record};
+    record(
+        &state.pool,
+        &state.gate,
+        project,
+        user,
+        granted,
+        notice_version,
+    )
+    .await
+    .map_err(|error| match error {
+        ConsentRecordError::UserConsentMissing => ErrorKind::ConsentRequired,
+        ConsentRecordError::Unavailable => ErrorKind::Internal,
+    })
+}
+
+/// `POST /projects/{id}/code-transfer-consent` (#558): the owner grants or withdraws the
+/// Project's consent to send its code to the external AI. Same Origin and owner rules as
+/// the other Project writes. A grant needs the user's own AI-text consent to be usable now
+/// (403 `code_transfer_consent_required`); a withdrawal always works. 204, `no-store`.
+async fn set_code_transfer_consent<P: InstallationTokenProvider + Send + Sync + 'static>(
+    State(state): State<Arc<ProjectState<P>>>,
+    Extension(id): Extension<RequestId>,
+    Path(project): Path<String>,
+    headers: HeaderMap,
+    body: Result<Bytes, BytesRejection>,
+) -> Response {
+    let fail = |kind| ApiError::new(kind, id.clone()).into_response();
+    if let Err(error) = require_web_origin(&headers, &state.web_origin, &id) {
+        return error.into_response();
+    }
+    let body: Option<ConsentBody> = body
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .filter(|b: &ConsentBody| b.notice_version > 0);
+    let Some(body) = body else {
+        return fail(ErrorKind::InvalidRequest);
+    };
+    let project = match owned_project(&state, &id, &headers, &project).await {
+        Ok(project) => project,
+        Err(response) => return *response,
+    };
+    // `owned_project` already established the session; the owner is the Project's owner.
+    match record_consent(
+        &state,
+        project.id,
+        project.owner_id,
+        body.granted,
+        body.notice_version,
+    )
+    .await
+    {
+        Ok(()) => {
+            let mut response = StatusCode::NO_CONTENT.into_response();
+            response
+                .headers_mut()
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            with_cookies(response, vec![])
+        }
+        Err(kind) => fail(kind),
+    }
 }
 
 /// Owner check shared by every Project read (#287): session, owner-only `guard_project`

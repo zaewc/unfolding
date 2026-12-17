@@ -592,6 +592,11 @@ mod tests {
         assert!(!glob_match("*.pem", "server.pem.txt"));
     }
 
+    /// Built at run time so the source file itself holds no credential-shaped string.
+    fn fake_key() -> String {
+        format!("AKIA{}", "ABCDEFGHIJKLMNOP")
+    }
+
     fn included(content: &str) -> Masked {
         let entry = Entry {
             path: "src/config.js",
@@ -607,8 +612,9 @@ mod tests {
 
     #[test]
     fn masked_text_is_only_produced_by_masking_and_round_trips() {
-        let masked = included("const k = 'AKIAABCDEFGHIJKLMNOP';\nok();\n");
-        assert!(!masked.as_str().contains("AKIAABCDEFGHIJKLMNOP"));
+        let key = fake_key();
+        let masked = included(&format!("const k = '{key}';\nok();\n"));
+        assert!(!masked.as_str().contains(&key));
         assert!(masked.as_str().contains("[REDACTED:"));
         // Serialization is the plain string, so it can go straight into a request JSON.
         assert_eq!(
@@ -622,10 +628,11 @@ mod tests {
 
     #[test]
     fn numbering_and_chunking_keep_the_text_masked() {
-        let masked = included("a();\nconst k = 'AKIAABCDEFGHIJKLMNOP';\nb();\n");
+        let key = fake_key();
+        let masked = included(&format!("a();\nconst k = '{key}';\nb();\n"));
         let numbered = masked.numbered();
         assert!(numbered.as_str().starts_with("1| a();\n2| "));
-        assert!(!numbered.as_str().contains("AKIAABCDEFGHIJKLMNOP"));
+        assert!(!numbered.as_str().contains(&key));
         let chunks = masked.chunks(12);
         assert!(chunks.len() > 1);
         let joined: String = chunks.iter().map(Masked::as_str).collect();

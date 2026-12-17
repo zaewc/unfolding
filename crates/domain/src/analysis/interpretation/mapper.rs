@@ -83,14 +83,6 @@ fn validate(reply: &Reply) -> Result<(), String> {
     Ok(())
 }
 
-fn numbered(content: &str) -> String {
-    content
-        .lines()
-        .enumerate()
-        .map(|(index, line)| format!("{}| {line}\n", index + 1))
-        .collect()
-}
-
 pub(super) struct Packed<'a> {
     pub code: Vec<serde_json::Value>,
     pub excerpts: Vec<Excerpt<'a>>,
@@ -136,10 +128,10 @@ pub(super) fn pack<'a>(
         )
     });
     for file in ordered {
-        if file.masked_content().trim().is_empty() {
+        if file.masked_content().as_str().trim().is_empty() {
             continue;
         }
-        let text = numbered(file.masked_content());
+        let text = file.masked_content().numbered();
         match room.checked_sub(file.path().len() + text.len()) {
             Some(left) => {
                 room = left;
@@ -148,7 +140,7 @@ pub(super) fn pack<'a>(
                     path: file.path(),
                     blob_sha: file.blob_sha(),
                     first_line: 1,
-                    content: file.masked_content(),
+                    content: file.masked_content().as_str(),
                 });
             }
             None => omitted.push(file.path().to_string()),

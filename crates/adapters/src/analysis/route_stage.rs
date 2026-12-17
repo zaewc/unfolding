@@ -87,7 +87,7 @@ pub(super) fn extract_sources(
             content: Some(&text),
         };
         if let Outcome::Include { masked_content, .. } = inventory(&entry, &cfg)
-            && let Some(extracted) = extract_all(&path, &masked_content, Limits::default())
+            && let Some(extracted) = extract_all(&path, masked_content.as_str(), Limits::default())
         {
             files.push(extracted);
         }

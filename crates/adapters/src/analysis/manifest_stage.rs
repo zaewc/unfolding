@@ -146,7 +146,9 @@ pub fn manifest_stage(root: &Path) -> Result<StageResult, StageError> {
             content: content.as_deref(),
         };
         match inventory(&entry, &cfg) {
-            Outcome::Include { masked_content, .. } => contents.push((path, masked_content)),
+            Outcome::Include { masked_content, .. } => {
+                contents.push((path, masked_content.as_str().to_owned()))
+            }
             Outcome::Exclude(ExcludeReason::VendorDir | ExcludeReason::Generated) => {}
             Outcome::Exclude(reason) => {
                 let detail = format!("excluded: {reason:?}");

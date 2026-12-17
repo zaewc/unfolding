@@ -74,6 +74,7 @@ impl Excerpt {
         }
         let count = (end - start + 1) as usize;
         let taken: Vec<&str> = masked_content
+            .as_str()
             .lines()
             .skip(start as usize - 1)
             .take(count)

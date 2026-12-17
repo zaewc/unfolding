@@ -3,6 +3,73 @@
 //! 순수 함수만 둔다. 파일 시스템, 네트워크, 외부 크레이트를 쓰지 않는다.
 //! 계약과 기대값은 `tests/fixtures/analysis/inventory/`에 있다.
 
+/// 마스킹을 통과한 저장소 코드 텍스트(#531). 이 모듈의 `mask`만 만들 수 있다: 필드가 비공개고
+/// `From<String>`이나 `Default`가 없어서 다른 모듈에서 `Masked(text)`나 `"..".into()`는 컴파일되지 않는다.
+/// 외부 AI로 보내는 저장소 코드 텍스트는 이 타입으로만 들고 다닌다(#99 승인 범위는 마스킹된 발췌뿐).
+/// `Debug`는 내용을 찍지 않고 `Serialize`는 문자열 그대로라 `json!`에 바로 넣을 수 있다.
+///
+/// ```compile_fail
+/// use unfolding_domain::analysis::extraction::inventory::Masked;
+/// let _ = Masked("raw repository text".to_string());
+/// ```
+///
+/// ```compile_fail
+/// use unfolding_domain::analysis::extraction::inventory::Masked;
+/// let _: Masked = "raw repository text".to_string().into();
+/// ```
+#[derive(Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(transparent)]
+pub struct Masked(String);
+
+impl std::fmt::Debug for Masked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Masked({} bytes)", self.0.len())
+    }
+}
+
+impl Masked {
+    /// 파서·검증처럼 외부로 보내지 않는 읽기에 쓴다. 보내는 쪽은 `Masked` 자체를 넘긴다.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// 줄 번호를 붙인다. 마스킹된 텍스트에 줄 번호만 더하므로 결과도 마스킹된 텍스트다.
+    pub fn numbered(&self) -> Self {
+        Self(
+            self.0
+                .lines()
+                .enumerate()
+                .map(|(index, line)| format!("{}| {line}\n", index + 1))
+                .collect(),
+        )
+    }
+
+    /// 줄 경계를 우선해 `max` 바이트 이하로 나눈다. 조각도 마스킹된 텍스트다.
+    pub fn chunks(&self, max: usize) -> Vec<Self> {
+        let mut chunks = Vec::new();
+        let mut text = self.0.as_str();
+        while text.len() > max {
+            let mut end = max;
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            let end = text[..end].rfind('\n').map_or(end, |newline| newline + 1);
+            chunks.push(Self(text[..end].to_owned()));
+            text = &text[end..];
+        }
+        chunks.push(Self(text.to_owned()));
+        chunks
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntryType {
     File,
@@ -68,7 +135,7 @@ pub enum Outcome {
         kind: Kind,
         language: Option<&'static str>,
         findings: Vec<Finding>,
-        masked_content: String,
+        masked_content: Masked,
     },
 }
 
@@ -130,6 +197,7 @@ pub fn inventory(entry: &Entry, cfg: &Config) -> Outcome {
         (Kind::Source, language_of(base))
     };
     let (masked_content, findings) = mask(content);
+    let masked_content = Masked(masked_content);
     Outcome::Include {
         kind,
         language,
@@ -488,9 +556,9 @@ mod tests {
                     let got_f: Vec<(&str, usize)> =
                         findings.iter().map(|f| (f.rule, f.line)).collect();
                     assert_eq!(got_f, ef, "case {} findings", case.id);
-                    assert_eq!(masked_content, masked, "case {} masked", case.id);
+                    assert_eq!(masked_content.as_str(), masked, "case {} masked", case.id);
                     assert!(
-                        !masked_content.contains("0000000"),
+                        !masked_content.as_str().contains("0000000"),
                         "case {} leaked secret text",
                         case.id
                     );
@@ -522,5 +590,50 @@ mod tests {
         assert!(glob_match("*.min.js", "x/app.min.js"));
         assert!(glob_match(".env*", ".env"));
         assert!(!glob_match("*.pem", "server.pem.txt"));
+    }
+
+    fn included(content: &str) -> Masked {
+        let entry = Entry {
+            path: "src/config.js",
+            size_bytes: content.len() as u64,
+            entry_type: EntryType::File,
+            content: Some(content),
+        };
+        match inventory(&entry, &config()) {
+            Outcome::Include { masked_content, .. } => masked_content,
+            other => panic!("expected include, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn masked_text_is_only_produced_by_masking_and_round_trips() {
+        let masked = included("const k = 'AKIAABCDEFGHIJKLMNOP';\nok();\n");
+        assert!(!masked.as_str().contains("AKIAABCDEFGHIJKLMNOP"));
+        assert!(masked.as_str().contains("[REDACTED:"));
+        // Serialization is the plain string, so it can go straight into a request JSON.
+        assert_eq!(
+            serde_json::to_value(&masked).unwrap(),
+            serde_json::Value::String(masked.as_str().to_owned())
+        );
+        // Debug never prints the text.
+        let debug = format!("{masked:?}");
+        assert!(!debug.contains("ok()") && debug.contains("bytes"));
+    }
+
+    #[test]
+    fn numbering_and_chunking_keep_the_text_masked() {
+        let masked = included("a();\nconst k = 'AKIAABCDEFGHIJKLMNOP';\nb();\n");
+        let numbered = masked.numbered();
+        assert!(numbered.as_str().starts_with("1| a();\n2| "));
+        assert!(!numbered.as_str().contains("AKIAABCDEFGHIJKLMNOP"));
+        let chunks = masked.chunks(12);
+        assert!(chunks.len() > 1);
+        let joined: String = chunks.iter().map(Masked::as_str).collect();
+        assert_eq!(joined, masked.as_str());
+        assert!(
+            chunks
+                .iter()
+                .all(|c| !c.as_str().contains("AKIAABCDEFGHIJKLMNOP"))
+        );
     }
 }

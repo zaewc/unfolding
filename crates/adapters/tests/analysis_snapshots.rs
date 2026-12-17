@@ -305,3 +305,106 @@ async fn deleting_the_project_cascades_to_every_snapshot_row(pool: PgPool) {
         assert_eq!(count(&pool, table).await, 0, "{table}");
     }
 }
+
+async fn derived_rows(pool: &PgPool, id: Uuid) -> (i64, i64) {
+    (
+        sqlx::query_scalar("SELECT count(*) FROM file_summaries WHERE project = $1")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap(),
+        sqlx::query_scalar("SELECT count(*) FROM review_overrides WHERE project_id = $1")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap(),
+    )
+}
+
+async fn seed_derived(pool: &PgPool, owner: Uuid, id: Uuid) {
+    sqlx::query(
+        "INSERT INTO file_summaries (key_hash, project, key_id, wrapped_key, ciphertext)
+         VALUES (sha256($1::text::bytea), $1, 'k1', '\\x01', '\\x02')",
+    )
+    .bind(id)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO review_overrides (project_id, author_id, target, seen_name, decision)
+         VALUES ($1, $2, 'f-login', 'Login', '{\"kind\":\"hide\"}')",
+    )
+    .bind(id)
+    .bind(owner)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn blocked_summaries_and_overrides_are_purged_after_the_retention_only(pool: PgPool) {
+    use ConnectionState::*;
+    let week = Duration::from_secs(7 * 24 * 60 * 60);
+    let (s_owner, suspended) = published(&pool).await;
+    let (r_owner, reactivated) = published(&pool).await;
+    let (q_owner, reblocked) = published(&pool).await;
+    let (a_owner, active) = published(&pool).await;
+    for (owner, id) in [
+        (s_owner, suspended),
+        (r_owner, reactivated),
+        (q_owner, reblocked),
+        (a_owner, active),
+    ] {
+        seed_derived(&pool, owner, id).await;
+    }
+    move_to(&pool, s_owner, suspended, 1, Suspended).await;
+    move_to(&pool, r_owner, reactivated, 1, Suspended).await;
+    move_to(&pool, q_owner, reblocked, 1, Suspended).await;
+
+    // Right after the block nothing is deleted.
+    let before = (
+        unfolding_adapters::ai::summary_cache::purge_blocked(&pool, week)
+            .await
+            .unwrap(),
+        unfolding_adapters::review_overrides::purge_blocked(&pool, week)
+            .await
+            .unwrap(),
+    );
+    assert_eq!(before, (0, 0));
+    backdate(
+        &pool,
+        "UPDATE analysis_publications SET blocked_since = now() - interval '8 days'
+         WHERE blocked_since IS NOT NULL",
+    )
+    .await;
+    // A transition between blocked states keeps the clock; reactivation clears it and a
+    // re-block starts a new one.
+    move_to(&pool, s_owner, suspended, 2, Disconnected).await;
+    move_to(&pool, r_owner, reactivated, 2, Active).await;
+    move_to(&pool, q_owner, reblocked, 2, Active).await;
+    move_to(&pool, q_owner, reblocked, 3, Suspended).await;
+
+    assert_eq!(
+        unfolding_adapters::ai::summary_cache::purge_blocked(&pool, week)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        unfolding_adapters::review_overrides::purge_blocked(&pool, week)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(derived_rows(&pool, suspended).await, (0, 0));
+    for id in [reactivated, reblocked, active] {
+        assert_eq!(derived_rows(&pool, id).await, (1, 1));
+    }
+    // Idempotent.
+    assert_eq!(
+        unfolding_adapters::review_overrides::purge_blocked(&pool, week)
+            .await
+            .unwrap(),
+        0
+    );
+}

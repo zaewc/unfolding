@@ -19,6 +19,7 @@ use unfolding_adapters::analysis_snapshots::{self, JobRef, NewSnapshot, Publish}
 use unfolding_adapters::commit_source::collect_commit_source;
 use unfolding_adapters::db::PgPool;
 use unfolding_adapters::jobs::{Claimed, NewJob};
+use unfolding_adapters::project_code_consent;
 use unfolding_domain::source::{
     CommitArchiveSource, CommitRef, InstallationToken, SourceFailure, SourceLimits,
 };
@@ -139,6 +140,11 @@ impl<L: Locator, S: CommitArchiveSource + Send + Sync> InitialAnalysis<L, S> {
             Some(_) => return Err(fail("project_fenced", false)),
             None => {}
         }
+        // 이 분석이 시작될 때의 코드 전송 동의 행을 snapshot에 남긴다(#558). 기록일 뿐이고,
+        // AI 호출은 호출 직전에 `project_code_consent::permit`으로 다시 확인해야 한다.
+        let consent = project_code_consent::current_grant(&self.pool, project_id)
+            .await
+            .map_err(|_| fail("publish_unavailable", true))?;
         let (commit, token) = self.locator.locate(project_id, &payload.sha).await?;
         if commit.sha() != payload.sha {
             return Err(fail("bad_payload", false));
@@ -179,6 +185,7 @@ impl<L: Locator, S: CommitArchiveSource + Send + Sync> InitialAnalysis<L, S> {
             config_hash: EMPTY_CONFIG_HASH.into(),
             job: Some(job),
             results: vec![stage, routes],
+            code_transfer_consent: consent,
             candidates: Vec::new(),
         };
         let published = analysis_snapshots::publish(&self.pool, owner_id, &snapshot).await;

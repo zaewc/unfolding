@@ -38,6 +38,10 @@ pub struct NewSnapshot {
     /// 취소 요청이 없는지 확인한다.
     pub job: Option<JobRef>,
     pub results: Vec<StageResult>,
+    /// job 시작 시점의 프로젝트 코드 전송 동의 행(`project_code_transfer_consents.seq`, #558).
+    /// 부여 사실의 증빙일 뿐 권한이 아니다. 호출 직전 확인은 `project_code_consent::permit`이 한다.
+    /// 동의가 없었으면 `None`.
+    pub code_transfer_consent: Option<i64>,
     /// 기능·기술 후보(#301). snapshot과 함께 저장하고 바꾸지 않는다.
     pub candidates: Vec<NewCandidate>,
 }
@@ -147,8 +151,9 @@ pub async fn publish(
     }
     let inserted: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO analysis_snapshots
-             (project_id, target_sha, analyzer_version, config_hash, generation, job_id)
-         VALUES ($1, $2, $3, $4, $5, $6)
+             (project_id, target_sha, analyzer_version, config_hash, generation, job_id,
+              code_transfer_consent_seq)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
          ON CONFLICT (project_id, target_sha, analyzer_version, config_hash) DO NOTHING
          RETURNING id",
     )
@@ -158,6 +163,7 @@ pub async fn publish(
     .bind(&snapshot.config_hash)
     .bind(snapshot.generation)
     .bind(snapshot.job.map(|job| job.id))
+    .bind(snapshot.code_transfer_consent)
     .fetch_optional(&mut *tx)
     .await?;
     let id = match inserted {

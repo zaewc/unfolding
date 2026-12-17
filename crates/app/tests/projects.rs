@@ -868,6 +868,7 @@ async fn seed_learning(pool: &PgPool, project: &str) {
         config_hash: "0".repeat(64),
         job: None,
         results: vec![],
+        code_transfer_consent: None,
         candidates: vec![],
     };
     let Publish::Published(snapshot_id) = publish(pool, owner, &snapshot).await.unwrap() else {
@@ -1175,6 +1176,7 @@ async fn analysis_review_reads_for_the_owner_only(pool: PgPool) {
         config_hash: "0".repeat(64),
         job: None,
         results: vec![],
+        code_transfer_consent: None,
         candidates: vec![NewCandidate {
             id: "f-login".into(),
             kind: CandidateKind::Feature,
@@ -1250,6 +1252,7 @@ async fn analysis_review_writes_overrides_for_the_owner_only(pool: PgPool) {
         config_hash: "0".repeat(64),
         job: None,
         results: vec![],
+        code_transfer_consent: None,
         candidates: vec![candidate("f-login"), candidate("f-signin")],
     };
     publish(&pool, owner, &snapshot).await.unwrap();
@@ -1320,6 +1323,7 @@ async fn seed_flow(pool: &PgPool, project: &str, sha: char) -> String {
         config_hash: "0".repeat(64),
         job: None,
         results: vec![],
+        code_transfer_consent: None,
         candidates: vec![
             candidate(
                 FLOW_FEATURE,

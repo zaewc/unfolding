@@ -324,6 +324,14 @@ repo 해제 시 해당 코드·근거·캐시·관련 파생 학습을 제거/�
 **[제안]** 수락 기준 4개(동의 없는 거부, snapshot 기록, 철회 뒤 job 중단, 관계 문서화)는 (1)~(3)으로 채운다. 이 절이 마지막 항목(관계 문서화)의 첫 기록이다.
 **[미결정]** 선택 화면의 C3 고지문과 체크 UI(별도 이슈), `notice_version` 값 체계, #101 종료 전 AI 호출 단계 착수 여부(AGENTS.md 게이트는 그대로 유효).
 
+## 저장소 코드 텍스트의 마스킹 증명 타입 (#531)
+
+**[확인]** 2026-12-17 `analysis::extraction::inventory::Masked`는 secret 마스킹(`mask`)을 통과한 저장소 코드 텍스트만 담는다. 필드가 비공개이고 `From<String>`·`Default`가 없어 다른 모듈에서 `Masked(text)`나 `.into()`로 만들면 컴파일되지 않는다(`compile_fail` doctest 2개). `Debug`는 내용을 찍지 않는다.
+`Outcome::Include.masked_content`, `SourceFile`(파일 요약), 기능 매퍼의 코드 입력, 요약 배치의 조각(`Masked::chunks`)과 줄 번호 붙이기(`Masked::numbered`)가 모두 이 타입을 쓰며, 요청 JSON에는 `Serialize`로 그대로 들어간다. 근거: `crates/domain/src/analysis/extraction/inventory.rs` 테스트, 전체 워크스페이스 컴파일.
+**[확인]** 범위 한계: 이 타입은 코드 텍스트가 **만들어지고 분석기 입력으로 운반되는** 경로를 막는다. `ai::Message.content`는 아직 공개 `String`이라, 새 호출 코드가 날 문자열을 직접 넣는 것까지 컴파일러가 막지는 못한다.
+**[제안]** 후속: `Message` 필드를 비공개로 하고 정적 지시문·`Masked`를 담는 생성자로만 만들게 한다(테스트·학습 모듈 호출부 변경 필요).
+**[확인]** 이 이슈(#531)가 닫히기 전에는 실제 저장소를 대상으로 외부 전송 스위치(`UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED`)를 켜지 않는다. #500 PR B(첫 호출부)도 같은 조건을 따른다.
+
 ## 소유자 결정 (2026-12-01)
 
 **[확인]** 2026-12-01 소유자가 대화 응답으로 알렸다(#178, #101). 법률 검토를 거치지 않았다.

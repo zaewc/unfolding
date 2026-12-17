@@ -83,6 +83,7 @@ fn validate(reply: &Reply) -> Result<(), String> {
 fn excerpt(file: &SourceFile, (start, end): (u32, u32)) -> Option<String> {
     let lines: Vec<_> = file
         .masked_content()
+        .as_str()
         .lines()
         .skip(start.checked_sub(1)? as usize)
         .take((end - start) as usize + 1)

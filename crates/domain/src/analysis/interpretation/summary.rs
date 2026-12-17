@@ -15,7 +15,7 @@ use crate::ai::{
     CallContext, ChatRequest, ErrorKind, GatewayError, Message, Provider, ProviderError, Role,
     UsageLedger,
 };
-use crate::analysis::extraction::inventory::{Kind, Outcome};
+use crate::analysis::extraction::inventory::{Kind, Masked, Outcome};
 
 /// 지시문이나 출력 형식을 바꾸면 올린다.
 pub const SUMMARY_VERSION: &str = "file-summary-v1";
@@ -33,7 +33,7 @@ and 300 characters, and states only what the content shows.";
 pub struct SourceFile {
     path: String,
     blob_sha: String,
-    masked_content: String,
+    masked_content: Masked,
 }
 
 impl SourceFile {
@@ -61,7 +61,7 @@ impl SourceFile {
         &self.blob_sha
     }
 
-    pub(crate) fn masked_content(&self) -> &str {
+    pub(crate) fn masked_content(&self) -> &Masked {
         &self.masked_content
     }
 }
@@ -191,27 +191,10 @@ struct ReplyFile {
 }
 
 /// 보낼 단위 하나. 파일 전체이거나 청크다.
-struct Unit<'a> {
-    content: &'a str,
+struct Unit {
+    content: Masked,
     lines: (usize, usize),
     key: SummaryKey,
-}
-
-/// `max` 바이트 이하로 나눈다. 줄 경계를 우선하고, 한 줄이 더 길면 글자 경계에서 자른다.
-/// `max`는 가장 긴 UTF-8 글자(4바이트) 이상이어야 한다.
-fn split(mut text: &str, max: usize) -> Vec<&str> {
-    let mut chunks = Vec::new();
-    while text.len() > max {
-        let mut end = max;
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        let end = text[..end].rfind('\n').map_or(end, |newline| newline + 1);
-        chunks.push(&text[..end]);
-        text = &text[end..];
-    }
-    chunks.push(text);
-    chunks
 }
 
 fn validate(reply: &Reply, count: usize) -> Result<(), String> {
@@ -276,7 +259,7 @@ async fn run(
     files: &[SourceFile],
     report: &mut Report,
 ) -> Result<(), SummaryError> {
-    let mut batches: Vec<Vec<Unit<'_>>> = Vec::new();
+    let mut batches: Vec<Vec<Unit>> = Vec::new();
     let mut bytes = 0;
     for file in files {
         let room = settings.max_batch_bytes.saturating_sub(file.path.len());
@@ -287,20 +270,20 @@ async fn run(
         }
         let mut line = 1;
         // shortcut: 파일이 바뀌면 모든 청크를 다시 요약한다. 비용이 문제면 키에서 blob SHA를 뺀다.
-        for content in split(&file.masked_content, room) {
-            let newlines = content.matches('\n').count();
+        for content in file.masked_content.chunks(room) {
+            let newlines = content.as_str().matches('\n').count();
             let first = line;
             line += newlines;
-            if content.trim().is_empty() {
+            if content.as_str().trim().is_empty() {
                 continue;
             }
-            let lines = (first, line - usize::from(content.ends_with('\n')));
+            let lines = (first, line - usize::from(content.as_str().ends_with('\n')));
             let key = SummaryKey {
                 project: scope.project.into(),
                 access_generation: scope.access_generation,
                 blob_sha: file.blob_sha.clone(),
                 path: file.path.clone(),
-                input_sha256: Sha256::digest(content.as_bytes()).into(),
+                input_sha256: Sha256::digest(content.as_str().as_bytes()).into(),
                 version: SUMMARY_VERSION,
                 model: settings.model.clone(),
                 enable_thinking: settings.enable_thinking,

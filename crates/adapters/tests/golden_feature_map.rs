@@ -92,7 +92,7 @@ impl Provider for Fixed {
         self.requests
             .lock()
             .expect("요청 목록")
-            .push(request.messages[1].content.clone());
+            .push(request.messages[1].content().to_owned());
         Ok(Completion {
             content: self.replies.lock().expect("응답 목록").remove(0),
             usage: Usage {

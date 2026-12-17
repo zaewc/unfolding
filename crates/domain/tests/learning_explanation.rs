@@ -131,7 +131,7 @@ async fn run(
 #[test]
 fn input_holds_only_catalog_fields() {
     let request = request(&settings(), &subject(Some(18)));
-    let content = &request.messages[1].content;
+    let content = &request.messages[1].content();
     let input: serde_json::Value = serde_json::from_str(content).unwrap();
     assert_eq!(
         input,
@@ -161,8 +161,8 @@ async fn repository_text_never_reaches_the_model() {
     .unwrap();
     for request in provider.requests.lock().unwrap().iter() {
         for message in &request.messages {
-            assert!(!message.content.contains(REPO_CANARY));
-            assert!(!message.content.contains("job-"));
+            assert!(!message.content().contains(REPO_CANARY));
+            assert!(!message.content().contains("job-"));
         }
     }
 }

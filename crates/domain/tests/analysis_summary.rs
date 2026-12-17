@@ -21,10 +21,10 @@ struct Echo {
 impl Provider for Echo {
     async fn complete(&self, request: &ChatRequest) -> Result<Completion, ProviderError> {
         let mut requests = self.requests.lock().unwrap();
-        let input = &request.messages[1].content;
+        let input = request.messages[1].content();
         let files: Vec<serde_json::Value> = serde_json::from_str(input).unwrap();
         let skip = usize::from(self.drop_first && requests.is_empty());
-        requests.push(input.clone());
+        requests.push(input.to_owned());
         if let Some(&kind) = self.errors.get(&(requests.len() - 1)) {
             return Err(ProviderError {
                 kind,

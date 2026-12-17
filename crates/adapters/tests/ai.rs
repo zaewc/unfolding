@@ -123,10 +123,7 @@ async fn fake_jeb() -> Jeb {
 fn request(scenario: &str) -> ChatRequest {
     ChatRequest {
         model: "flash-next".into(),
-        messages: vec![Message {
-            role: Role::User,
-            content: scenario.into(),
-        }],
+        messages: vec![Message::text(Role::User, scenario)],
         max_tokens: 256,
         enable_thinking: false,
         timeout: Duration::from_secs(2),

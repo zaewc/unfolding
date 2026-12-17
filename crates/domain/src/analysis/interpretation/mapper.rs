@@ -216,15 +216,11 @@ pub async fn map_features(
     let request = ChatRequest {
         model: settings.model.clone(),
         messages: vec![
-            Message {
-                role: Role::System,
-                content: SYSTEM_PROMPT.into(),
-            },
-            Message {
-                role: Role::User,
-                content: serde_json::json!({ "files": code, "imports": imports, "summaries": context_only })
-                    .to_string(),
-            },
+            Message::instruction(Role::System, SYSTEM_PROMPT),
+            Message::data(
+                Role::User,
+                &serde_json::json!({ "files": code, "imports": imports, "summaries": context_only }),
+            ),
         ],
         max_tokens: settings.max_tokens,
         enable_thinking: settings.enable_thinking,

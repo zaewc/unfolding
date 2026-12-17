@@ -3,7 +3,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { InstallForm } from "@/features/github-install";
 import { SignInButton } from "@/features/sign-in";
-import { listIntegrations, readSession, SESSION_COOKIE } from "@/shared/api";
+import { apiOrigin, listIntegrations, readSession, SESSION_COOKIE } from "@/shared/api";
 import { BrandBar } from "@/widgets/brand-bar";
 import { canonicalPath, pathFor, readIntegration, readResult, viewFor } from "../model/result";
 
@@ -119,6 +119,14 @@ export async function GitHubConnectionPage({
             <Link className="button primary" href={`/connect/github/${integration}`}>
               저장소 고르기
             </Link>
+          </p>
+        )}
+        {view.reconnect === undefined ? null : (
+          <p className="action">
+            {/* A plain anchor on purpose: the API redirects the browser to GitHub's authorization. */}
+            <a className="button primary" href={`${apiOrigin()}/integrations/github/reconnect`}>
+              {view.reconnect}
+            </a>
           </p>
         )}
         {view.action === null ? null : (

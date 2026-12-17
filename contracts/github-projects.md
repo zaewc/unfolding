@@ -224,7 +224,7 @@ webhook 범위(`UNFOLDING_GITHUB_APP_ID`·`UNFOLDING_GITHUB_ENVIRONMENT`)도 있
 
 **[확인]** 설치 행이 없으면 같은 App·환경·설치의 가장 최근 webhook 관찰값(#280, HMAC 검증)으로 pending 행을 만들고
 `verify_installation`으로 활성화한다(필수 읽기 권한·차단 없음 조건). 기존 행은 최신 관찰값의 두 읽기 권한만 갱신하므로 나중에 권한을 허용하면 연결할 수 있다. 상태는 여기서 낮추지 않는다. active 행에서 권한이 줄어든 관찰값은 반영하지 않고 #287이 처리할 때까지 active로 남는다. 그동안에도 GitHub가 설치 토큰의 읽기를 거부하므로 저장소 내용을 읽을 수 없다(#279 CHECK 제약상 active 행은 두 읽기 권한이 필요하다). 관찰값이 없으면
-(callback이 webhook보다 먼저) 아무것도 만들지 않고 `pending`이다. 이후 사용자는 다시 연결해야 한다.
+(callback이 webhook보다 먼저) 아무것도 만들지 않고 결과 코드 `syncing`이다(#552, 2026-12-17부터. 이전에는 `pending`이었고 `pending`은 이제 조직 관리자 승인 대기 `setup_action=request`만이다).
 그다음 로그인 GitHub ID로 pending Integration을 만들거나 기존 것을 재사용하고 #281 Verifier로 활성화한다.
 성공은 `connected&integration=<uuid>`다. #284부터 이미 active인 같은 사용자의 Integration도 Verifier로 다시 검증해 접근 스냅샷을 갱신한다(실패하면 위 매핑, 상태는 낮추지 않음).
 Verifier의 `InvalidRequest`·`Unauthorized`·`Forbidden`(위조 설치 ID, 다른 사용자, 중지, 차단)은 `invalid`,
@@ -419,3 +419,11 @@ GitHub를 호출하지 않는 저장된 상태이므로 `active`가 현재 접�
 - 응답 본문에는 동의 상태를 싣지 않는다(읽기 API는 후속). 호출 직전 확인은 `project_code_consent::permit`이다.
 - 근거: `crates/app/tests/projects.rs`(`code_transfer_consent_*`, `a_project_can_be_created_with_the_consent_in_one_request`).
 - **[확인]** 2026-12-17 3단계: `analysis_initial` job은 시작할 때(펜스 확인 직후, 소스 요청 전) 그 프로젝트의 최신 동의 행이 부여이면 그 `seq`를, 아니면(없음·철회) `NULL`을 `analysis_snapshots.code_transfer_consent_seq`에 남긴다. 부여 사실의 증빙일 뿐 권한이 아니며, AI를 부르는 단계는 호출 직전에 `permit`을 다시 받아야 한다(철회하면 큐의 job은 provider 요청과 예산 예약 없이 멈춘다). 지금 job에는 AI 호출이 없어 막을 호출부가 아직 없다(#500 PR B). 같은 SHA의 기존 snapshot은 다시 쓰지 않으므로 처음 만든 때의 값이 남는다. 근거: `crates/app/tests/analysis_initial.rs`.
+
+## #552 webhook이 늦은 재연결
+
+**[확인]** 2026-12-17 사용자 인증이 webhook 관찰보다 먼저 끝나면(`syncing`) reauthorize callback은 같은 설치에 대한 새 일회용 reauthorize state를 발급해 `unfolding_reconnect` 쿠키(HttpOnly, SameSite=Lax, `Path=/integrations/github`, 10분)에 둔다. 다른 결과에서는 이 쿠키를 지운다.
+`GET /integrations/github/reconnect`는 세션이 있고 쿠키가 있을 때만 그 state로 GitHub 사용자 인증 URL로 303한다(쿠키는 이때 지운다). 세션이나 쿠키가 없으면 `invalid`다. 이 라우트는 state를 소비하지 않고 아무것도 묶지 않는다.
+이미 설치된 App은 GitHub가 설치 화면에서 setup URL을 부르지 않으므로, 이 경로가 설치 삭제 없이 이어 가는 유일한 방법이다.
+설치 ID는 여전히 단독으로 신뢰하지 않는다. 이어진 callback은 같은 사용자·세션의 state를 소비하고 #281 Verifier가 사용자 토큰으로 접근을 확인한다. 사용자가 볼 수 없는 설치(위조·타인)는 `invalid`다.
+근거: `crates/app/tests/github_connect.rs`(`a_late_webhook_can_be_finished_by_reconnecting_without_the_install_page`, `a_remembered_installation_the_user_cannot_see_is_still_invalid`). 웹은 `syncing`에서 "다시 확인" 링크를 보여 준다.

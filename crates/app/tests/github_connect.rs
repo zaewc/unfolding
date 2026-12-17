@@ -333,13 +333,13 @@ async fn reauthorize_binds_only_verified_installations_of_the_signed_in_user(poo
         format!("/integrations/github/reauthorize?code={code}&state={state}")
     };
 
-    // Callback before the webhook: nothing bound, the user is told to wait.
+    // Callback before the webhook: nothing bound, the user is told to check again (#552).
     let state = reauthorize_state(&app, &cookie, 20).await;
     assert_eq!(
         call(&app, "GET", &back(&state, "good"), Some(&cookie), None)
             .await
             .1,
-        result("pending")
+        result("syncing")
     );
     assert_eq!(
         sqlx::query_scalar::<_, i64>("SELECT count(*) FROM github_integrations")
@@ -474,4 +474,122 @@ async fn later_grants_connect_and_reductions_never_break_an_active_row(pool: PgP
             .unwrap()
             .is_some()
     );
+}
+
+/// Location and the `unfolding_reconnect` cookie value (empty when cleared) of a GET.
+async fn get_with_retry_cookie(
+    app: &axum::Router,
+    uri: &str,
+    cookies: &str,
+) -> (String, Option<String>) {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(uri)
+                .header(header::COOKIE, cookies)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let location = response.headers()[header::LOCATION]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let retry = response
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find_map(|c| c.strip_prefix("unfolding_reconnect="))
+        .map(|rest| {
+            assert!(rest.contains("HttpOnly") && rest.contains("Path=/integrations/github"));
+            rest.split(';').next().unwrap().to_owned()
+        });
+    (location, retry)
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn a_late_webhook_can_be_finished_by_reconnecting_without_the_install_page(pool: PgPool) {
+    let app = app_at(&pool, &github().await);
+    let user = unfolding_adapters::identities::user_for_github(&pool, 40, "octo")
+        .await
+        .unwrap();
+    let cookie = session(&pool, Some(user)).await;
+    let back = |state: &str| format!("/integrations/github/reauthorize?code=good&state={state}");
+
+    // The authorization comes back first: nothing is created and a retry state is kept.
+    let state = reauthorize_state(&app, &cookie, 20).await;
+    let (location, retry) = get_with_retry_cookie(&app, &back(&state), &cookie).await;
+    assert_eq!(location, result("syncing"));
+    let retry = retry.expect("a retry state is remembered");
+    assert!(!retry.is_empty());
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM github_integrations")
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        0
+    );
+
+    // No cookie, or no session: nothing to continue.
+    let (nothing, cleared) =
+        get_with_retry_cookie(&app, "/integrations/github/reconnect", &cookie).await;
+    assert_eq!(nothing, result("invalid"));
+    assert_eq!(cleared.as_deref(), Some(""));
+    let stranger = session(&pool, None).await;
+    let (location, _) = get_with_retry_cookie(
+        &app,
+        "/integrations/github/reconnect",
+        &format!("{stranger}; unfolding_reconnect={retry}"),
+    )
+    .await;
+    assert!(location.starts_with("https://github.com/login/oauth/authorize"));
+    // ... and another user's session cannot spend it: the callback says invalid.
+    let (location, _) = get_with_retry_cookie(
+        &app,
+        &format!("/integrations/github/reauthorize?code=good&state={retry}"),
+        &stranger,
+    )
+    .await;
+    assert_eq!(location, result("invalid"));
+
+    // The webhook arrives later; the same user continues from the remembered state.
+    webhook(&pool, 20, (40, "User"), true).await;
+    let (location, cleared) = get_with_retry_cookie(
+        &app,
+        "/integrations/github/reconnect",
+        &format!("{cookie}; unfolding_reconnect={retry}"),
+    )
+    .await;
+    assert_eq!(cleared.as_deref(), Some(""));
+    let state = location
+        .rsplit_once("state=")
+        .expect("authorize URL")
+        .1
+        .to_owned();
+    assert_eq!(state, retry);
+    let (location, cleared) = get_with_retry_cookie(&app, &back(&state), &cookie).await;
+    assert!(location.starts_with(&result("connected")), "{location}");
+    assert_eq!(cleared.as_deref(), Some(""));
+    assert_eq!(active_links(&pool).await, 1);
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn a_remembered_installation_the_user_cannot_see_is_still_invalid(pool: PgPool) {
+    let app = app_at(&pool, &github().await);
+    let user = unfolding_adapters::identities::user_for_github(&pool, 40, "octo")
+        .await
+        .unwrap();
+    let cookie = session(&pool, Some(user)).await;
+    // Installation 21 is forged: GitHub does not list it for this user.
+    let state = reauthorize_state(&app, &cookie, 21).await;
+    let back = |state: &str| format!("/integrations/github/reauthorize?code=good&state={state}");
+    let (_, retry) = get_with_retry_cookie(&app, &back(&state), &cookie).await;
+    let retry = retry.unwrap();
+    webhook(&pool, 21, (41, "User"), true).await;
+    let (location, _) = get_with_retry_cookie(&app, &back(&retry), &cookie).await;
+    assert_eq!(location, result("invalid"));
+    assert_eq!(active_links(&pool).await, 0);
 }

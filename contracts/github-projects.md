@@ -427,3 +427,13 @@ GitHub를 호출하지 않는 저장된 상태이므로 `active`가 현재 접�
 이미 설치된 App은 GitHub가 설치 화면에서 setup URL을 부르지 않으므로, 이 경로가 설치 삭제 없이 이어 가는 유일한 방법이다.
 설치 ID는 여전히 단독으로 신뢰하지 않는다. 이어진 callback은 같은 사용자·세션의 state를 소비하고 #281 Verifier가 사용자 토큰으로 접근을 확인한다. 사용자가 볼 수 없는 설치(위조·타인)는 `invalid`다.
 근거: `crates/app/tests/github_connect.rs`(`a_late_webhook_can_be_finished_by_reconnecting_without_the_install_page`, `a_remembered_installation_the_user_cannot_see_is_still_invalid`). 웹은 `syncing`에서 "다시 확인" 링크를 보여 준다.
+
+## #559 프로젝트 삭제 요청 `DELETE /projects/{project_id}`
+
+**[확인]** 2026-12-17 소유자가 자기 Project의 삭제를 요청한다. Origin·세션 규칙은 `DELETE /account`와 같다(403 Origin, 401 세션).
+- 소유자의 `active`·`suspended`·`disconnected` Project는 한 트랜잭션에서 `deleting`으로 바뀌고 generation이 1 오른다. 대기 중인 job은 `cancelled`, 실행 중인 job은 취소 요청이 걸린다. 응답은 202 `{"state":"deleting"}`와 `no-store`다.
+- 이미 `deleting`이면 아무것도 바꾸지 않고 같은 202다(멱등).
+- 다른 사용자의 Project, 없는 ID, 형식이 잘못된 ID, `deleted`는 구분되지 않는 같은 404다. 응답과 로그에 저장소 이름·ID를 싣지 않는다.
+- GitHub 접근을 다시 확인하지 않는다. 저장소 접근을 잃은 소유자도 삭제할 수 있다.
+- 요청 즉시 모든 Project 읽기는 `deleting`을 거부한다(503 `deletion_pending`). 소유 데이터 삭제와 `deleted` 전환은 worker sweep(#67)의 일이며 목표는 #101의 7일이다. 이 PR은 sweep을 포함하지 않는다.
+근거: `crates/app/tests/projects.rs`(`the_owner_starts_deletion_and_access_stops_at_once`, `an_owner_who_lost_repository_access_can_still_delete`).

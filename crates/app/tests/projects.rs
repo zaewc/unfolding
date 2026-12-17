@@ -1631,3 +1631,172 @@ async fn a_project_can_be_created_with_the_consent_in_one_request(pool: PgPool) 
         StatusCode::BAD_REQUEST
     );
 }
+
+async fn delete_project(
+    app: &axum::Router,
+    cookie: Option<&str>,
+    origin: Option<&str>,
+    project: &str,
+) -> (StatusCode, Option<String>, Value) {
+    let mut request = Request::builder()
+        .method("DELETE")
+        .uri(format!("/projects/{project}"));
+    if let Some(cookie) = cookie {
+        request = request.header(header::COOKIE, cookie);
+    }
+    if let Some(origin) = origin {
+        request = request.header(header::ORIGIN, origin);
+    }
+    let response = app
+        .clone()
+        .oneshot(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let cache = response
+        .headers()
+        .get(header::CACHE_CONTROL)
+        .map(|v| v.to_str().unwrap().to_owned());
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    (
+        status,
+        cache,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn the_owner_starts_deletion_and_access_stops_at_once(pool: PgPool) {
+    let app = app(&pool, "one").await;
+    let [(a, a_id), (b, _)] = fixture(&pool, [&[1, 2], &[1]]).await;
+    let (_, first) = create(&app, &a, a_id, 1, "main").await;
+    let (_, other) = create(&app, &a, a_id, 2, "main").await;
+    let project = first["project_id"].as_str().unwrap().to_owned();
+    let other = other["project_id"].as_str().unwrap().to_owned();
+    let id = Uuid::parse_str(&project).unwrap();
+    let job = |state: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query(
+                "INSERT INTO jobs (kind, project_id, state, lease_until)
+                 VALUES ('analysis_initial', $1, $2, CASE WHEN $2 = 'running' THEN now() + interval '1 minute' END)",
+            )
+            .bind(id)
+            .bind(state)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+    };
+    job("queued").await;
+    job("running").await;
+
+    // Origin and session first; another user and unknown ids look the same.
+    assert_eq!(
+        delete_project(&app, Some(&a), None, &project).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        delete_project(&app, None, Some(ORIGIN), &project).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let foreign = delete_project(&app, Some(&b), Some(ORIGIN), &project).await;
+    let unknown = delete_project(&app, Some(&b), Some(ORIGIN), &Uuid::new_v4().to_string()).await;
+    let malformed = delete_project(&app, Some(&a), Some(ORIGIN), "not-a-uuid").await;
+    assert_eq!(foreign.0, StatusCode::NOT_FOUND);
+    let shape = |r: &(StatusCode, Option<String>, Value)| {
+        (
+            r.0,
+            r.2["error"]["code"].clone(),
+            r.2["error"]["message"].clone(),
+        )
+    };
+    assert_eq!(shape(&unknown), shape(&foreign));
+    assert_eq!(shape(&malformed), shape(&foreign));
+    let state = |id: String| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_as::<_, (String, i64)>(
+                "SELECT connection_state, generation FROM projects WHERE id = $1",
+            )
+            .bind(Uuid::parse_str(&id).unwrap())
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(state(project.clone()).await, ("active".into(), 1));
+
+    // The owner: 202 deleting, generation up, jobs stopped, reads refused with the pending code.
+    let (status, cache, body) = delete_project(&app, Some(&a), Some(ORIGIN), &project).await;
+    assert_eq!(
+        (status, cache.as_deref(), &body),
+        (
+            StatusCode::ACCEPTED,
+            Some("no-store"),
+            &json!({"state": "deleting"})
+        )
+    );
+    assert_eq!(state(project.clone()).await, ("deleting".into(), 2));
+    let jobs: Vec<(String, bool)> = sqlx::query_as(
+        "SELECT state, cancel_requested FROM jobs WHERE project_id = $1 ORDER BY state",
+    )
+    .bind(id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        jobs,
+        vec![("cancelled".into(), true), ("running".into(), true)]
+    );
+    let (status, read) = get(&app, Some(&a), &format!("/projects/{project}")).await;
+    assert_eq!(
+        (status, &read["error"]["code"]),
+        (StatusCode::SERVICE_UNAVAILABLE, &json!("deletion_pending"))
+    );
+
+    // Repeating is idempotent: same answer, no second generation bump.
+    let again = delete_project(&app, Some(&a), Some(ORIGIN), &project).await;
+    assert_eq!(
+        (again.0, &again.2),
+        (StatusCode::ACCEPTED, &json!({"state": "deleting"}))
+    );
+    assert_eq!(state(project.clone()).await, ("deleting".into(), 2));
+    // The other Project is untouched.
+    assert_eq!(state(other).await, ("active".into(), 1));
+
+    // Once the sweep marks it deleted, the owner sees the same 404 as anyone.
+    sqlx::query("UPDATE projects SET connection_state = 'deleted' WHERE id = $1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let gone = delete_project(&app, Some(&a), Some(ORIGIN), &project).await;
+    assert_eq!(shape(&gone), shape(&foreign));
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn an_owner_who_lost_repository_access_can_still_delete(pool: PgPool) {
+    let app = app(&pool, "one").await;
+    let [(a, a_id), _] = fixture(&pool, [&[1], &[1]]).await;
+    let (_, created) = create(&app, &a, a_id, 1, "main").await;
+    let project = created["project_id"].as_str().unwrap().to_owned();
+    sqlx::query(DENY).bind(0_i64).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE projects SET connection_state = 'suspended', generation = generation + 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        delete_project(&app, Some(&a), Some(ORIGIN), &project)
+            .await
+            .0,
+        StatusCode::ACCEPTED
+    );
+    let state: String = sqlx::query_scalar("SELECT connection_state FROM projects")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(state, "deleting");
+}

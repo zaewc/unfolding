@@ -408,3 +408,13 @@ App 설정 없이도 route가 열린다. 설치 행과 다른 사용자의 Integ
 GitHub를 호출하지 않는 저장된 상태이므로 `active`가 현재 접근 권한의 증명은 아니다. 저장소 목록·Project 조회가 접근을 다시 확인한다.
 웹은 이 목록으로 이미 연결한 사용자에게 설치 화면 대신 저장소 선택(`/connect/github/<integration_id>`)을 보여 준다.
 근거: `crates/app/tests/github_disconnect.rs`. App 설정 없이도 route가 열린다.
+
+## #558 프로젝트 단위 코드 전송 동의 API
+
+**[확인]** 2026-12-17 설계는 `docs/security/developer-data-privacy.md`의 "프로젝트 단위 코드 전송 동의 설계 (#558)", 저장은 `project_code_transfer_consents`(append-only, 최신 행이 현재 상태)다.
+
+- `POST /projects/{project_id}/code-transfer-consent` 본문 `{"granted": bool, "notice_version": int>0}`(다른 필드는 400). Origin 검사와 소유자 확인(`owned_project`)은 다른 Project 쓰기와 같다. 성공은 204와 `no-store`, 소유자가 아니면 404, 형식 오류는 400.
+- 부여(`granted: true`)는 사용자 본인의 `AiText` 동의(선행 체인과 전송 스위치 포함)가 지금 쓸 수 있을 때만 받는다. 아니면 403 `code_transfer_consent_required`이며 아무것도 기록하지 않는다. 원인(사용자 동의 없음·스위치 꺼짐)은 구분해 알리지 않는다. 철회(`false`)는 항상 받는다.
+- `POST /projects`의 선택 필드 `code_transfer_consent: {"notice_version": int>0}`: Project를 만든 뒤 부여를 기록한다. 사용자 동의가 없으면 Project는 남고 요청은 403이다. 사용자 동의를 한 뒤 같은 요청을 다시 보내면 200(기존 Project)과 함께 부여가 기록된다. 필드가 없으면 아무것도 기록하지 않는다.
+- 응답 본문에는 동의 상태를 싣지 않는다(읽기 API는 후속). 호출 직전 확인(`project_code_consent::permit`)과 분석 snapshot 기록은 #558 3단계다.
+- 근거: `crates/app/tests/projects.rs`(`code_transfer_consent_*`, `a_project_can_be_created_with_the_consent_in_one_request`).

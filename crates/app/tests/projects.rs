@@ -93,6 +93,10 @@ async fn app(pool: &PgPool, mode: &'static str) -> axum::Router {
             api_base,
         },
         limit: unfolding_app::rate_limit::Limiter::unlimited(),
+        gate: unfolding_app::consent::Gate {
+            external_ai_enabled: true,
+            external_image_enabled: false,
+        },
     }))
 }
 
@@ -1465,4 +1469,161 @@ async fn feature_flow_follows_the_contract_for_the_owner_only(pool: PgPool) {
         (StatusCode::FORBIDDEN, &json!("forbidden"))
     );
     assert!(body.get("steps").is_none());
+}
+
+async fn grant_user_consents(pool: &PgPool, integration: Uuid) {
+    use unfolding_adapters::consent_store::PgConsentStore;
+    use unfolding_domain::consent::{Attestations, ConsentItem::*, ConsentStore};
+    let user: Uuid = sqlx::query_scalar("SELECT user_id FROM github_integrations WHERE id = $1")
+        .bind(integration)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    let store = PgConsentStore::new(pool.clone());
+    store
+        .grant_attested(user, Storage, "kr", 1, Attestations::BOTH)
+        .await
+        .unwrap();
+    store.grant(user, Analysis, "local", 1).await.unwrap();
+    store.grant(user, AiText, "provider", 1).await.unwrap();
+}
+
+async fn consent_call(
+    app: &axum::Router,
+    cookie: Option<&str>,
+    origin: Option<&str>,
+    project: &str,
+    body: Value,
+) -> (StatusCode, Value) {
+    let mut request = Request::builder()
+        .method("POST")
+        .uri(format!("/projects/{project}/code-transfer-consent"))
+        .header(header::CONTENT_TYPE, "application/json");
+    if let Some(cookie) = cookie {
+        request = request.header(header::COOKIE, cookie);
+    }
+    if let Some(origin) = origin {
+        request = request.header(header::ORIGIN, origin);
+    }
+    let response = app
+        .clone()
+        .oneshot(request.body(Body::from(body.to_string())).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+async fn consent_rows(pool: &PgPool) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM project_code_transfer_consents")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn code_transfer_consent_is_set_by_the_owner_and_needs_the_users_own_consent(pool: PgPool) {
+    let app = app(&pool, "one").await;
+    let [(a, a_id), (b, _)] = fixture(&pool, [&[1], &[1]]).await;
+    let (_, created) = create(&app, &a, a_id, 1, "main").await;
+    let project = created["project_id"].as_str().unwrap().to_owned();
+    let grant = json!({"granted": true, "notice_version": 1});
+
+    // Origin, session and body are checked first; a non-owner sees a uniform not found.
+    assert_eq!(
+        consent_call(&app, Some(&a), None, &project, grant.clone())
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        consent_call(&app, None, Some(ORIGIN), &project, grant.clone())
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    for bad in [
+        json!({"granted": true}),
+        json!({"granted": true, "notice_version": 0}),
+        json!({"granted": true, "notice_version": 1, "extra": 1}),
+    ] {
+        assert_eq!(
+            consent_call(&app, Some(&a), Some(ORIGIN), &project, bad)
+                .await
+                .0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    assert_eq!(
+        consent_call(&app, Some(&b), Some(ORIGIN), &project, grant.clone())
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(consent_rows(&pool).await, 0);
+
+    // Without the user's own AI-text consent a grant is refused with the stable code.
+    let (status, body) = consent_call(&app, Some(&a), Some(ORIGIN), &project, grant.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body["error"]["code"], "code_transfer_consent_required");
+    assert_eq!(consent_rows(&pool).await, 0);
+
+    grant_user_consents(&pool, a_id).await;
+    let (status, _) = consent_call(&app, Some(&a), Some(ORIGIN), &project, grant).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(consent_rows(&pool).await, 1);
+
+    // A withdrawal is always accepted and kept as history.
+    let (status, _) = consent_call(
+        &app,
+        Some(&a),
+        Some(ORIGIN),
+        &project,
+        json!({"granted": false, "notice_version": 1}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(consent_rows(&pool).await, 2);
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn a_project_can_be_created_with_the_consent_in_one_request(pool: PgPool) {
+    let app = app(&pool, "one").await;
+    let [(a, a_id), _] = fixture(&pool, [&[1, 2], &[1]]).await;
+    let with = |repo: i64| {
+        let mut body: Value = serde_json::from_str(&request(a_id, repo, "main")).unwrap();
+        body["code_transfer_consent"] = json!({"notice_version": 1});
+        body.to_string()
+    };
+
+    // No user consent: the Project exists, the grant is refused, nothing is recorded.
+    let (status, _, body) = post(&app, Some(&a), Some(ORIGIN), &with(1)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body["error"]["code"], "code_transfer_consent_required");
+    assert_eq!(count(&pool).await, (1, 1));
+    assert_eq!(consent_rows(&pool).await, 0);
+
+    // After the user consents, repeating the request returns the Project and records the grant.
+    grant_user_consents(&pool, a_id).await;
+    let (status, _, _) = post(&app, Some(&a), Some(ORIGIN), &with(1)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(consent_rows(&pool).await, 1);
+    // A request without the field records nothing; a bad version is a 400.
+    assert_eq!(
+        create(&app, &a, a_id, 2, "main").await.0,
+        StatusCode::CREATED
+    );
+    assert_eq!(consent_rows(&pool).await, 1);
+    let mut bad: Value = serde_json::from_str(&request(a_id, 2, "main")).unwrap();
+    bad["code_transfer_consent"] = json!({"notice_version": 0});
+    assert_eq!(
+        post(&app, Some(&a), Some(ORIGIN), &bad.to_string()).await.0,
+        StatusCode::BAD_REQUEST
+    );
 }

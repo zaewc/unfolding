@@ -65,7 +65,7 @@ where
 {
     Router::new()
         .route("/projects", post(create::<P>))
-        .route("/projects/{project_id}", get(read::<P>))
+        .route("/projects/{project_id}", get(read::<P>).delete(remove::<P>))
         .route(
             "/projects/{project_id}/code-transfer-consent",
             post(set_code_transfer_consent::<P>),
@@ -224,6 +224,42 @@ async fn create<P: InstallationTokenProvider + Send + Sync + 'static>(
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     Ok(with_cookies(response, vec![]))
+}
+
+/// `DELETE /projects/{id}` (#559): the owner asks to delete a Project. Same Origin and
+/// session rules as `DELETE /account`. 202 `{"state":"deleting"}` for a started or repeated
+/// request; 404 for another user's, a missing or an already deleted Project, all the same
+/// body. Access stops at once (every read refuses `deleting`); the worker removes the owned
+/// data and finishes (#67, retention target 7 days, #101). No repository identity in the
+/// response or logs, and no live GitHub check.
+async fn remove<P: InstallationTokenProvider + Send + Sync + 'static>(
+    State(state): State<Arc<ProjectState<P>>>,
+    Extension(id): Extension<RequestId>,
+    Path(project): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    use unfolding_adapters::projects::{DeletionRequest, request_deletion};
+    let fail = |kind| ApiError::new(kind, id.clone());
+    require_web_origin(&headers, &state.web_origin, &id)?;
+    let user = signed_in_user(&state.pool, state.policy, &headers, &id).await?;
+    let project = Uuid::parse_str(&project).map_err(|_| fail(ErrorKind::NotFound))?;
+    match request_deletion(&state.pool, user, project)
+        .await
+        .map_err(|_| fail(ErrorKind::Internal))?
+    {
+        DeletionRequest::NotFound => Err(fail(ErrorKind::NotFound)),
+        DeletionRequest::Started | DeletionRequest::AlreadyDeleting => {
+            let mut response = (
+                StatusCode::ACCEPTED,
+                Json(serde_json::json!({ "state": "deleting" })),
+            )
+                .into_response();
+            response
+                .headers_mut()
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            Ok(with_cookies(response, vec![]))
+        }
+    }
 }
 
 async fn record_consent<P>(

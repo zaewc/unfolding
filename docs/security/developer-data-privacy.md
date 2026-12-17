@@ -305,6 +305,25 @@ repo 해제 시 해당 코드·근거·캐시·관련 파생 학습을 제거/�
 - **구현:** **[확인]** 2026-12-15 #504: 파생 데이터 route(학습 경로 읽기, Analysis Review, lesson progress)는 `owned_derived_project`로 5분 창(`DERIVED_ACCESS_FRESH_SECS`)을 쓰고, `GET /projects/{project_id}`는 `owned_project`로 15분(`ACCESS_FRESH_SECS`)을 유지한다. 테스트: `derived_data_reads_need_a_fresher_user_access_snapshot_than_the_status_read`(`crates/app/tests/projects.rs`). 아직 route가 없는 lessons·code-flow 계약도 5분으로 적었다. 학습 경로를 저장하는 production 경로가 없어(`save_paths`는 테스트에서만 호출) 지금 노출되는 데이터는 없다.
 - **[미결정]** 5분이 적절한지는 운영 후 재인증 빈도로 확인한다. GitHub가 사용자 단위 회수를 알려 주는 이벤트가 있는지, 사용자 토큰 만료·갱신 규칙은 공식 문서로 확인하지 않았다. 사용자 토큰 저장(C)이 필요해지면 별도 보안 검토 이슈로 다룬다.
 
+## 프로젝트 단위 코드 전송 동의 설계 (#558)
+
+**[확인]** 2026-12-17 코드 기준: 동의는 사용자 단위뿐이다(`crates/domain/src/consent.rs`, `consent_records` append-only). 프로젝트 만들기(`crates/app/src/projects.rs`)와 `analysis_initial` job에는 코드 전송 동의를 받거나 확인하는 곳이 없다.
+**[제안]** 아래는 구현 전 합의용 설계다. migration·API·계약 변경은 이 설계가 합의된 뒤 별도 PR로 한다(#114 규칙). 법적 문구와 고지문 확정은 **[미결정]**이며 오너 판단이다.
+
+| 결정점 | 제안 |
+| --- | --- |
+| 저장 | 새 append-only 표 `project_code_transfer_consents(id, project_id, user_id, granted, notice_version, user_ai_text_revision, created_at)`. 최신 행이 현재 상태이고 행은 고치거나 지우지 않는다. 자유 텍스트·저장소 내용은 넣지 않는다 |
+| 사용자 동의와의 관계 | **둘 다 필요**하다. 프로젝트 동의는 만들 때 사용자의 `AiText`(와 선행 `Analysis`)가 현재 부여 상태일 때만 받고, `user_ai_text_revision`으로 어느 사용자 동의 위에 있었는지 남긴다. 사용자 동의를 철회하면 프로젝트 동의가 남아 있어도 전송은 막힌다 |
+| 받는 곳 | 프로젝트 만들기 요청의 선택 필드 `code_transfer_consent: {notice_version}`. 없으면 프로젝트는 만들어지지만(AI 없는 분석은 가능) AI 전송 단계는 거부된다. 이미 만든 프로젝트는 `POST /projects/{id}/code-transfer-consent`로 부여·철회한다 |
+| snapshot 기록 | 분석 job이 시작할 때 그 시점의 최신 동의 행 id를 `analysis_snapshots`에 남긴다(부여 사실의 증빙). 동의가 없으면 `null` |
+| 확인 시점 | 동의 상태는 provider 호출 직전에 다시 읽는다(snapshot 값이 아니라 현재 값). 철회 뒤 큐에 있던 job은 provider 요청과 예산 예약 없이 멈춘다. #511 게이트(`UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED`)는 그대로 먼저 적용한다 |
+| 오류 | 안정 코드 `code_transfer_consent_required`. 원인(프로젝트 동의 없음, 사용자 동의 없음, 철회)은 로그와 응답에서 구분하지 않거나 값 없이 종류만 남긴다 |
+| 철회 | 즉시 이후 전송을 막는다. 이미 보낸 데이터의 공급자 쪽 삭제는 별도 요청이고 파생 데이터 삭제는 #67 범위다. 고지에 이 사실을 쓴다 |
+
+**[제안]** 구현 순서: (1) 표·도메인 판정 함수·확인 게이트 + 단위 테스트, (2) 프로젝트 만들기·동의 API와 계약, (3) job snapshot 기록과 호출 직전 확인. 각 PR은 400줄 안쪽으로 나눈다.
+**[제안]** 수락 기준 4개(동의 없는 거부, snapshot 기록, 철회 뒤 job 중단, 관계 문서화)는 (1)~(3)으로 채운다. 이 절이 마지막 항목(관계 문서화)의 첫 기록이다.
+**[미결정]** 선택 화면의 C3 고지문과 체크 UI(별도 이슈), `notice_version` 값 체계, #101 종료 전 AI 호출 단계 착수 여부(AGENTS.md 게이트는 그대로 유효).
+
 ## 소유자 결정 (2026-12-01)
 
 **[확인]** 2026-12-01 소유자가 대화 응답으로 알렸다(#178, #101). 법률 검토를 거치지 않았다.

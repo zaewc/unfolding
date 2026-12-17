@@ -3,6 +3,8 @@
 //! 행은 `projects`를 FK로 가리켜 Project가 지워지면 함께 지워진다(#379). 그래서 `Scope::project`는
 //! `projects.id`여야 하고, UUID가 아니면 저장하지 않고 `CacheError`를 낸다.
 
+use std::time::Duration;
+
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use sqlx::types::Uuid;
@@ -111,4 +113,24 @@ impl SummaryCache for PgSummaryCache<'_> {
         .map_err(unavailable)?;
         Ok(())
     }
+}
+
+/// 차단된(활성이 아닌) 프로젝트의 파일 요약 캐시를 지운다(#560, #101 기한). 기한은 게시 snapshot과 같은
+/// 차단 시계(`analysis_publications.blocked_since`)를 쓰고 `learning_paths::purge_blocked`와
+/// 같은 규칙이다: 차단이 `after`보다 오래되었거나 게시가 이미 지워졌으면 지운다. 활성·재활성
+/// 프로젝트와 기한 전 차단은 건드리지 않는다. 차단인데 시계가 비어 있는 게시는 지우지 않는다.
+/// 한 문장이라 여러 worker가 함께 돌려도 안전하다.
+pub async fn purge_blocked(pool: &PgPool, after: Duration) -> Result<u64, sqlx::Error> {
+    let done = sqlx::query(
+        "DELETE FROM file_summaries t USING projects p
+         WHERE p.id = t.project AND p.connection_state <> 'active'
+           AND NOT EXISTS (SELECT 1 FROM analysis_publications a
+               WHERE a.project_id = p.id
+                 AND (a.blocked_since IS NULL
+                      OR a.blocked_since >= now() - make_interval(secs => $1)))",
+    )
+    .bind(after.as_secs_f64())
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected())
 }

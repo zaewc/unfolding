@@ -16,6 +16,7 @@ use unfolding_adapters::account_deletion;
 use unfolding_adapters::db::PgPool;
 use unfolding_adapters::document_store;
 use unfolding_adapters::jobs::{self, Claimed, Lease};
+use unfolding_adapters::project_deletion;
 
 /// A handler failure: a short stable code and whether a retry can help.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,6 +110,12 @@ pub async fn run(
             Ok((_, 0)) => {}
             Ok((_, failed)) => tracing::warn!(failed, "worker_account_deletion_retry_pending"),
             Err(error) => tracing::warn!(error = %error, "worker_account_deletion_sweep_failed"),
+        }
+        // Erase `deleting` projects and mark them `deleted` once nothing is left (#67).
+        match project_deletion::sweep(&pool, 20).await {
+            Ok((_, 0)) => {}
+            Ok((_, failed)) => tracing::warn!(failed, "worker_project_deletion_retry_pending"),
+            Err(error) => tracing::warn!(error = %error, "worker_project_deletion_sweep_failed"),
         }
         // Delete unreviewed documents past their retention (#257). Always on: with
         // upload disabled it deletes nothing new but lets leftovers expire. Logs a

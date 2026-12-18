@@ -87,7 +87,8 @@ DB 복구 시 삭제 tombstone과 취소 generation을 재적용하고 오래된
 JSON 로그로 낸다. 값은 kind·서비스 이름·수치뿐이며 사용자·프로젝트·계정 ID와 오류 원문은 없다(값은 코드 검토로 확인).
 `crates/app/tests/log_fields.rs`는 tracing 필드 **이름**에 토큰·세션·본문류 단어가 없는지만 검사한다.
 **[확인]** 스냅샷 창 조건용 부분 인덱스(`jobs_finished_at_idx`, `jobs_live_idx`, `ai_usage_window_idx`)를 추가했다(#456). 합성 20만 행 EXPLAIN에서 `jobs`·`ai_usage` 모두 Seq Scan이 인덱스 스캔으로 바뀌었다. 출처: PR #456 본문의 로컬 Postgres 18 측정, 확인일 2026-12-13.
-**[미결정]** 지표 저장소·대시보드·알림 채널·경보 임계값은 후속 이슈에서 정한다.
+**[확인]** 2026-12-18 소유자 위임으로 #455를 정했다. (1) 지표 백엔드: 새 의존성 없이 위 JSON 로그를 그대로 원천으로 쓰고, 프로세스 안에 `/metrics` 엔드포인트를 두지 않는다(수집기는 배포 환경이 정해진 뒤 로그를 읽는다). (2) 경보: 스냅샷마다 임계값을 넘으면 `ops_alert` 경고 로그를 `code`와 kind·서비스 이름만 담아 낸다. 코드는 `job_queue_stalled`(가장 오래된 대기 작업 600초 이상), `job_failure_rate_high`·`ai_failure_rate_high`(완료 5건 이상에서 실패 50% 이상), `ai_cost_unconfirmed`(비용 미확정 호출 존재). 값은 `crates/app/src/ops_metrics.rs` 상수다. 수집기는 `code`로만 매칭한다.
+**[미결정]** 대시보드 호스트와 알림 수신 채널·수신자는 배포 환경(#71 비공개 베타 준비)에서 정한다. micro-credit 소진 속도 경보는 일일 예산 설정을 스냅샷이 알지 못해 이번에 넣지 않았다.
 
 ## M1 진입 기준
 

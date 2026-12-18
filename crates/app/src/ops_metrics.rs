@@ -40,6 +40,9 @@ pub async fn emit_once(pool: &PgPool, window: Duration) {
                     p95_ms = s.p95_ms.unwrap_or(0.0),
                     "job_queue_snapshot"
                 );
+                for code in job_alerts(&s) {
+                    tracing::warn!(code, kind = %s.kind, "ops_alert");
+                }
             }
         }
         Err(_) => tracing::warn!(code = "job_snapshot_failed", "ops_snapshot_failed"),
@@ -57,10 +60,45 @@ pub async fn emit_once(pool: &PgPool, window: Duration) {
                     micro_credits_per_hour = per_hour(s.micro_credits, window),
                     "ai_spend_snapshot"
                 );
+                for code in ai_alerts(&s) {
+                    tracing::warn!(code, service = %s.service, "ops_alert");
+                }
             }
         }
         Err(_) => tracing::warn!(code = "ai_snapshot_failed", "ops_snapshot_failed"),
     }
+}
+
+/// A queue whose oldest due job has waited this long is stuck or under-provisioned.
+pub const ALERT_OLDEST_QUEUED_SECS: f64 = 600.0;
+/// Failed share of finished jobs (or AI calls) that raises an alert.
+pub const ALERT_FAILURE_RATE: f64 = 0.5;
+/// Fewer finished jobs or calls than this in the window are too few to judge a rate.
+pub const ALERT_MIN_SAMPLES: i64 = 5;
+
+/// Stable alert codes; a collector matches on `code`, never on free text.
+pub fn job_alerts(s: &ops_metrics::JobKindStats) -> Vec<&'static str> {
+    let mut codes = Vec::new();
+    if s.oldest_queued_secs.unwrap_or(0.0) >= ALERT_OLDEST_QUEUED_SECS {
+        codes.push("job_queue_stalled");
+    }
+    let finished = s.succeeded + s.failed;
+    if finished >= ALERT_MIN_SAMPLES && failure_rate(s.failed, finished) >= ALERT_FAILURE_RATE {
+        codes.push("job_failure_rate_high");
+    }
+    codes
+}
+
+/// Alert codes for one AI service's spend window.
+pub fn ai_alerts(s: &ops_metrics::AiServiceSpend) -> Vec<&'static str> {
+    let mut codes = Vec::new();
+    if s.calls >= ALERT_MIN_SAMPLES && failure_rate(s.failed_calls, s.calls) >= ALERT_FAILURE_RATE {
+        codes.push("ai_failure_rate_high");
+    }
+    if s.unconfirmed_calls > 0 {
+        codes.push("ai_cost_unconfirmed");
+    }
+    codes
 }
 
 /// Failed share of finished jobs; 0 when nothing finished. Cancellations are left
@@ -107,6 +145,46 @@ mod tests {
     fn failure_rate_ignores_empty_windows() {
         assert_eq!(failure_rate(0, 0), 0.0);
         assert_eq!(failure_rate(1, 4), 0.25);
+    }
+
+    fn job(oldest: Option<f64>, ok: i64, failed: i64) -> ops_metrics::JobKindStats {
+        ops_metrics::JobKindStats {
+            kind: "k".into(),
+            queued: 0,
+            oldest_queued_secs: oldest,
+            running: 0,
+            succeeded: ok,
+            failed,
+            cancelled: 0,
+            p50_ms: None,
+            p95_ms: None,
+        }
+    }
+
+    #[test]
+    fn job_alerts_need_a_stall_or_enough_failures() {
+        assert!(job_alerts(&job(Some(5.0), 10, 1)).is_empty());
+        assert_eq!(job_alerts(&job(Some(600.0), 0, 0)), ["job_queue_stalled"]);
+        assert_eq!(job_alerts(&job(None, 2, 3)), ["job_failure_rate_high"]);
+        // Too few finished jobs to call a rate.
+        assert!(job_alerts(&job(None, 0, 4)).is_empty());
+    }
+
+    #[test]
+    fn ai_alerts_flag_failures_and_unconfirmed_costs() {
+        let s = |calls, failed, unconfirmed| ops_metrics::AiServiceSpend {
+            service: "s".into(),
+            calls,
+            failed_calls: failed,
+            unconfirmed_calls: unconfirmed,
+            micro_credits: 0,
+        };
+        assert!(ai_alerts(&s(10, 1, 0)).is_empty());
+        assert_eq!(
+            ai_alerts(&s(10, 5, 1)),
+            ["ai_failure_rate_high", "ai_cost_unconfirmed"]
+        );
+        assert!(ai_alerts(&s(3, 3, 0)).is_empty());
     }
 
     #[test]

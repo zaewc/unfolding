@@ -1,11 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DASHBOARD_COPY, dashboardState, readDashboard } from "./dashboard.ts";
+import { DASHBOARD_COPY, dashboardFromList, dashboardState } from "./dashboard.ts";
 
-test("an unavailable data source is not presented as a first visit", async () => {
-  const result = await readDashboard();
-  assert.equal(result.kind, "not-connected");
-  assert.notEqual(result.kind, "first-visit");
+test("only an empty project list is a first visit", () => {
+  assert.equal(dashboardFromList({ kind: "listed", projects: [], truncated: false }).kind, "first-visit");
+  const project = { id: "11111111-2222-4333-8444-555555555555", access: "blocked" } as const;
+  const result = dashboardFromList({ kind: "listed", projects: [project], truncated: true });
+  assert.deepEqual(result, { kind: "projects", projects: [project], truncated: true });
+});
+
+test("a missing or failed source is never presented as a first visit", () => {
+  assert.equal(dashboardFromList({ kind: "missing" }).kind, "not-connected");
+  assert.equal(dashboardFromList({ kind: "unavailable" }).kind, "error");
+  assert.equal(dashboardFromList({ kind: "signed-out" }).kind, "error");
 });
 
 test("first visit means no project; empty means nothing to start yet", () => {

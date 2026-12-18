@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { LogoutForm } from "@/features/logout";
 import { BrandBar } from "@/widgets/brand-bar";
-import { DASHBOARD_COPY, type DashboardState } from "../model/dashboard";
+import type { ListedProject } from "@/entities/project";
+import { DASHBOARD_COPY, type DashboardResult, type DashboardState } from "../model/dashboard";
 
 export type Notice = "logout-failed" | "logout-refused" | null;
 
@@ -30,21 +31,50 @@ function Action({ state }: { state: DashboardState }) {
       // A plain anchor so the session and data are read again on a full reload.
       // eslint-disable-next-line @next/next/no-html-link-for-pages
       return <a className="button" href="/">다시 시도</a>;
+    case "projects":
+      return (
+        <Link className="button" href="/connect/github">
+          다른 저장소 연결
+        </Link>
+      );
     case "pending":
     case "no-recommendation":
       return null;
   }
 }
 
+// Repository names are not stored (contracts/github-projects.md #59), so the numeric ID labels it.
+function ProjectEntry({ project }: { project: ListedProject }) {
+  const href = `/projects/${encodeURIComponent(project.id)}`;
+  switch (project.access) {
+    case "available":
+      return (
+        <Link href={href}>
+          저장소 #{project.repositoryId} · <code>{project.branch}</code>
+        </Link>
+      );
+    case "blocked":
+      return (
+        <>
+          <Link href={href}>접근 권한을 확인할 프로젝트</Link>{" "}
+          <span className="note">저장소 연결 또는 권한을 다시 확인해야 열 수 있습니다.</span>
+        </>
+      );
+    case "deletion_pending":
+      return <span className="note">삭제 진행 중인 프로젝트</span>;
+  }
+}
+
 export function Dashboard({
   login,
   notice,
-  state,
+  dashboard,
 }: {
   login: string | null;
   notice: Notice;
-  state: DashboardState;
+  dashboard: DashboardResult;
 }) {
+  const state = dashboard.kind;
   const copy = DASHBOARD_COPY[state];
   return (
     <>
@@ -66,6 +96,16 @@ export function Dashboard({
         >
           <h1 id="dashboard-status">{copy.title}</h1>
           <p>{copy.body}</p>
+          {dashboard.projects.length > 0 ? (
+            <ul aria-label="프로젝트 목록">
+              {dashboard.projects.map((project) => (
+                <li key={project.id}>
+                  <ProjectEntry project={project} />
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {dashboard.truncated ? <p className="note">최근 프로젝트 100개까지만 표시합니다.</p> : null}
           {state === "pending" || state === "no-recommendation" ? null : (
             <p className="action">
               <Action state={state} />

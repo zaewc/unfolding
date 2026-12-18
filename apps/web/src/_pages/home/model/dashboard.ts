@@ -1,8 +1,11 @@
-// #59 Dashboard states. Only real data decides the state: until a project list API
-// exists the source is "not-connected", which never claims the account is empty.
+// #59 Dashboard states. Only real data decides the state: the project list (GET /projects)
+// tells a first visit from an account with Projects. A server without that route is
+// "not-connected" and a failed read is "error"; neither claims the account is empty.
+import type { ListedProject, ProjectList } from "@/entities/project";
 
 export type DashboardState =
   | "first-visit"
+  | "projects"
   | "pending"
   | "no-recommendation"
   | "not-connected"
@@ -24,6 +27,10 @@ export const DASHBOARD_COPY = {
   "first-visit": {
     title: "아직 연결한 프로젝트가 없습니다",
     body: "GitHub 저장소를 연결하면 코드를 근거로 기능·기술 학습 경로를 만듭니다. 연결은 권한과 코드 전송에 동의하는 별도 단계에서 진행합니다.",
+  },
+  projects: {
+    title: "연결한 프로젝트",
+    body: "프로젝트를 열면 분석 상태와 학습 경로를 확인할 수 있습니다. 이어 배우기와 추천은 학습 데이터가 연결되면 여기에 표시합니다.",
   },
   pending: {
     title: "분석이 끝나면 첫 학습을 추천합니다",
@@ -59,8 +66,22 @@ export function dashboardState(facts: DashboardFacts): DashboardState | "ready" 
 
 export interface DashboardResult {
   readonly kind: DashboardState;
+  readonly projects: readonly ListedProject[];
+  readonly truncated: boolean;
 }
 
-export function readDashboard(): Promise<DashboardResult> {
-  return Promise.resolve({ kind: "not-connected" });
+/** Analysis and recommendation facts are not served yet, so Projects are listed as they are. */
+export function dashboardFromList(list: ProjectList): DashboardResult {
+  const none = { projects: [], truncated: false };
+  switch (list.kind) {
+    case "listed":
+      return list.projects.length === 0
+        ? { kind: "first-visit", ...none }
+        : { kind: "projects", projects: list.projects, truncated: list.truncated };
+    case "missing":
+      return { kind: "not-connected", ...none };
+    case "signed-out":
+    case "unavailable":
+      return { kind: "error", ...none };
+  }
 }

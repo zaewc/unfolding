@@ -1768,11 +1768,18 @@ async fn the_owner_starts_deletion_and_access_stops_at_once(pool: PgPool) {
     assert_eq!(state(other).await, ("active".into(), 1));
 
     // Once the sweep marks it deleted, the owner sees the same 404 as anyone.
-    sqlx::query("UPDATE projects SET connection_state = 'deleted' WHERE id = $1")
-        .bind(id)
-        .execute(&pool)
+    let (done, failed) = unfolding_adapters::project_deletion::sweep(&pool, 10)
         .await
         .unwrap();
+    assert_eq!((done, failed), (1, 0));
+    assert_eq!(state(project.clone()).await.0, "deleted");
+    let mut conn = pool.acquire().await.unwrap();
+    assert_eq!(
+        unfolding_adapters::project_deletion::residual_rows(&mut conn, id)
+            .await
+            .unwrap(),
+        0
+    );
     let gone = delete_project(&app, Some(&a), Some(ORIGIN), &project).await;
     assert_eq!(shape(&gone), shape(&foreign));
 }

@@ -44,7 +44,7 @@
 - **골든셋**: 고정 SHA 저장소의 기대 기능·기술과 채점 규칙은 [분석 골든셋](../tests/fixtures/golden/README.md)이다. `python3 scripts/eval_golden.py --self-test`로 채점기를 확인하고, 실제 분석 결과 채점 방법은 같은 문서의 "실행" 절을 따른다. 모델을 부르는 측정 테스트는 외부 전송이므로 별도 승인 후 실행한다([#47](https://github.com/zaewc/unfolding/issues/47), [#439](https://github.com/zaewc/unfolding/issues/439)).
 - **카세트 리플레이**: `python3 scripts/replay_ai.py`와 `--self-test`는 네트워크 없이 CI(`ai-replay` job)에서 돈다. **[확인]** 현재 카세트는 손으로 쓴 합성 응답이라 모델 품질이나 주입 방어를 검증하지 않는다([AI 카세트 리플레이](../tests/fixtures/ai-cassettes/README.md)). 프롬프트·입력이 바뀌면 `re-record needed`로 실패한다.
 - **출력 검증**: 모델 출력은 파서·참조 검사를 통과해야 하고 1회 수리 재시도만 한다. 테스트는 `crates/domain/tests/ai_output.rs`.
-- **[미결정]** 모델·프롬프트를 바꿀 때 골든셋으로 회귀를 비교하는 절차는 문서화돼 있지 않다. 이 공백이 첫 장기 과제 후보다(6절).
+- **[미결정]** 모델·프롬프트를 바꿀 때 골든셋으로 회귀를 비교하는 절차는 문서화돼 있지 않다. 이 공백은 [#579](https://github.com/zaewc/unfolding/issues/579)로 올렸다(6절).
 
 ## 5. 비용·운영
 
@@ -59,8 +59,8 @@
 | 후보 | 성격 | 메모 |
 | --- | --- | --- |
 | [#69](https://github.com/zaewc/unfolding/issues/69) 사용자별 AI 상한과 운영 비용 보기 | 설계·검증 | 원장 판정은 이미 있다. 첫 AI job 전에는 실측 비용이 없다 |
-| 모델·프롬프트 변경 시 골든셋 회귀 비교 절차 | 새 이슈 필요 | 4절의 미결정 항목 |
-| AI 채점 일관성 검증 | 새 이슈 필요 | 채점 흐름은 [#56](https://github.com/zaewc/unfolding/issues/56), [#382](https://github.com/zaewc/unfolding/issues/382) |
+| [#579](https://github.com/zaewc/unfolding/issues/579) 모델·프롬프트 변경 시 골든셋 회귀 비교 | 평가 | 4절의 미결정 항목 |
+| [#580](https://github.com/zaewc/unfolding/issues/580) AI 채점 일관성·편향 측정 | 평가 | 채점 흐름은 [#56](https://github.com/zaewc/unfolding/issues/56), [#382](https://github.com/zaewc/unfolding/issues/382) |
 | 관측성 마무리 [#68](https://github.com/zaewc/unfolding/issues/68) | 운영 | 대시보드·알림 채널은 배포 환경 결정 뒤 |
 | 묶음 [#113](https://github.com/zaewc/unfolding/issues/113) | 조율 | AI 해석·검증·평가 파이프라인 작업의 전체 목록 |
 

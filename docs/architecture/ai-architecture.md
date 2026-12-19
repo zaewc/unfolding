@@ -147,11 +147,11 @@ lane 사용 중·원장 오류로 구분한다. 한도·여유율·단가는 호
 설정값은 계정 설정 `Limits.user_daily_micro_credits`(micro-credit)이고 다른 한도처럼 호출자가 전달한다. 플랫폼 체험 계정 값은
 `Config.ai_platform_limits`가 `UNFOLDING_AI_*` 설정(제안 기본값)에서 만든다. 사용자 위임 계정(DataGSM 등)은
 `None`으로 두고, `None`이면 사용자별 상한 없이 계정 예산만 본다. 상한이 있는데 호출이 사용자를 모르면(`user_id` 없음)
-2026-12-19부터 예약 없이 `Refusal::UserRequired`로 거절하고(fail closed), `GatewayError::blocked`는 이를 사유 `ai_user_required`의 포기로 바꾼다.
+2026-12-19부터 계정 상태 검사와 예약 전에 `Refusal::UserRequired`로 거절하고(fail closed), `GatewayError::blocked`는 이를 사유 `ai_user_required`의 포기로 바꾼다.
 원장은 예약 전에 그 사용자가 그 계정의 모든 서비스에서 오늘(KST) 쓴 금액(미정산 예약 포함)을 합쳐 판정하고, 넘으면
 `Refusal::UserCapReached`로 거절한다. `GatewayError::blocked`는 이를 사유 `ai_user_cap_reached`와 계정 예산과 같은 KST 자정까지의 대기로 바꾼다.
 상한보다 큰 호출 한 건은 기다려도 시작할 수 없어 `ai_budget_too_small`로 포기한다.
-**[미결정]** 상한 수치는 [#40](https://github.com/zaewc/unfolding/issues/40)에서 정한다. 정해질 때까지 값을 넣지 않으며, 이 값을 읽는 환경 변수도 아직 없다.
+**[미결정]** 상한 수치는 [#40](https://github.com/zaewc/unfolding/issues/40)에서 정한다. 정해질 때까지 `UNFOLDING_AI_USER_DAILY_MICRO_CREDITS`의 **[제안]** 기본값(2천 크레딧)을 쓴다.
 **[확인]** 2026-12-10 AI를 호출하는 job·API가 아직 없어 실제 `user_id`를 넘기는 호출자와 사용자 화면 안내는 연결하지 않았다. **[제안]** 첫 AI job이
 `CallContext.user_id`를 채우고, 대기 사유(`last_error`)와 재개 시각(`run_at`)으로 "오늘 사용자별 한도에 도달했고 자정(KST)에 초기화된다"고 안내한다.
 

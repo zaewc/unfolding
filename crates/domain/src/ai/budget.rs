@@ -83,6 +83,8 @@ pub enum Refusal {
     QuotaExhausted { until: SystemTime },
     /// 이 사용자의 오늘 사용자별 상한이 찼다(#69). `until`에 초기화된다.
     UserCapReached { until: SystemTime },
+    /// 사용자별 상한이 있는 계정인데 호출이 사용자를 모른다(#69). 상한을 우회하지 않도록 거절한다.
+    UserRequired,
     /// 하루 상한보다 커서 기다려도 시작할 수 없다.
     ExceedsDailyLimit,
 }
@@ -103,6 +105,7 @@ pub fn admit(daily_limit: u64, used: u64, estimate: u64, now: SystemTime) -> Res
 
 /// 사용자별 일일 상한(#69) 판정. `used`는 그 사용자가 이 계정에서 오늘 쓴 금액이다.
 /// 계정 예산과 같은 KST 자정에 초기화되고, 상한이 없으면(`None`) 항상 통과한다.
+/// 상한이 있는데 사용자를 모르는 호출은 원장이 `Refusal::UserRequired`로 먼저 거절한다.
 pub fn admit_user(
     cap: Option<u64>,
     used: u64,

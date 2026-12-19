@@ -111,8 +111,11 @@ impl UsageLedger for PgLedger {
                 },
             }
         };
-        // 사용자별 상한(#69): 상한이 있는 계정에서 사용자를 아는 호출만 본다. 한 사용자의
-        // 사용액은 계정의 모든 서비스를 합치므로 lane 잠금과 별도로 사용자 잠금을 잡는다.
+        // 사용자별 상한(#69): 상한이 있는 계정은 사용자를 모르는 호출을 거절한다(fail closed).
+        // 한 사용자의 사용액은 계정의 모든 서비스를 합치므로 lane 잠금과 별도로 사용자 잠금을 잡는다.
+        if limits.user_daily_micro_credits.is_some() && call.user_id.is_none() {
+            return Err(BeginError::Refused(Refusal::UserRequired));
+        }
         if let (Some(_), Some(user)) = (limits.user_daily_micro_credits, &call.user_id) {
             sqlx::query(
                 "SELECT pg_advisory_xact_lock(hashtextextended($1, hashtextextended($2, 1)))",

@@ -432,9 +432,14 @@ async fn a_user_cap_refuses_only_that_user_until_the_reset(pool: PgPool) {
         ledger.begin(&third, capped).await,
         Err(BeginError::Refused(Refusal::UserCapReached { .. }))
     ));
-    // 다른 사용자, 사용자를 모르는 호출, 다른 계정은 막지 않는다.
+    // 다른 사용자, 다른 계정은 막지 않는다.
     ledger.begin(&by("c4", &other), capped).await.unwrap();
-    ledger.begin(&call("c5", "c5"), capped).await.unwrap();
+    // 상한이 있는 계정에서 사용자를 모르는 호출은 예약 없이 거절하고, 상한이 없으면 통과한다.
+    assert!(matches!(
+        ledger.begin(&call("c5", "c5"), capped).await,
+        Err(BeginError::Refused(Refusal::UserRequired))
+    ));
+    ledger.begin(&call("c5", "c5"), OPEN).await.unwrap();
     let mut away = by("c6", &user);
     away.account = "acct-2".into();
     ledger.begin(&away, capped).await.unwrap();

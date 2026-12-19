@@ -346,6 +346,15 @@ provider_unavailable/503이고 rate limit만 `Retry-After: 60`을 붙인다. 저
 (1) worker·source fetch·publish 경로의 `guard_project` 연결과 stale job 거부, ~~(2) 정지 해제·저장소 재추가 후 재활성화 흐름과 non-active Project의 재생성 규칙~~(#378 절에서 구현),
 (3) 캐시 무효화와 #34/#67 삭제 인계(캐시 목록과 요약 캐시 삭제는 아래 #379 절, 삭제 실행은 #67). route는 #286과 같은 조건(GitHub 로그인 + App 자격 증명 설정)에서만 열린다. #287 이슈는 이 후속이 끝나기 전까지 실제 데이터 사용을 위한 활성화를 막으라고 하므로(#287 Dependencies), 후속 완료 전에는 실제 사용자 데이터로 켜지 않는다. 별도 `type:decision` 이슈는 없다. 조회의 현재 접근 재확인은 위와 같이 들어갔지만, worker·source fetch·publish 경로(1)에는 아직 guard가 없어 지연된 job이 차단 뒤에도 결과를 게시할 수 있다([추론] 이 간극은 합성 데이터 M1 개발 단계에서만 허용된다).
 
+## #59 내 Project 목록
+
+**[추론]** 2026-12-16 근거: `crates/adapters/src/projects.rs`(`list_projects`), `crates/app/src/projects.rs`(`list`), `crates/app/tests/projects.rs`(`the_list_holds_only_own_projects_and_no_metadata_of_blocked_ones`). 로컬에 cargo가 없어 CI 통과 전까지는 검증되지 않은 동작이다.
+`GET /projects`(세션 쿠키, Origin 불필요한 읽기)는 호출한 사용자가 owner인 Project 중 `deleted`를 뺀 것을 최신순으로 최대 100개 돌려준다. 200 본문은 `{"projects":[...],"truncated":bool}`와 `Cache-Control: no-store`다.
+항목은 `{"project_id","access"}`이고 `access`는 `available`·`blocked`·`deletion_pending` 중 하나다. `available`일 때만 `repository_id`·`branch`·`generation`을 더한다.
+`available`은 `read_project`와 같은 저장 조건(active Project·Integration·설치, 읽기 권한, 저장소·설치 차단 없음)에 더해 사용자 접근 스냅샷(#281)이 15분 이내이고 그 스냅샷에 저장소가 있어야 한다.
+그 밖의 정지·해제·차단·스냅샷 만료는 `blocked`, `deleting`은 `deletion_pending`이며 둘 다 메타데이터가 없다(단건 조회의 403·503과 같은 정보량). 세션 없음은 unauthorized/401, DB 실패는 internal_error/500이다.
+**[제안]** 목록은 저장된 상태만 보고 GitHub를 호출하지 않는다. Project를 열 때 단건 조회가 현재 설치 저장소 목록을 다시 확인하므로, 목록의 `available`은 "열어 볼 수 있음"의 근거가 아니라 안내다. 저장소 이름은 저장하지 않으므로 목록에도 없다(이름 표시는 [미결정], #101 보관 기준과 함께 정한다).
+
 ## #379 Project 캐시 무효화와 삭제 인계
 
 **[확인]** 2026-12-09 코드 기준 Project 내용이나 그 파생물을 다시 내줄 수 있는 캐시와 무효화 방식이다.

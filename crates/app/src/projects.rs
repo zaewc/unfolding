@@ -23,6 +23,13 @@
 //! `provider_unavailable` (`Retry-After` only for a rate limit) while GitHub cannot answer.
 //! `GET /projects/{project_id}/learning-paths` and `POST /projects/{project_id}/progress`
 //! (#434) pass the same checks first.
+//!
+//! `GET /projects` (#59): session cookie, the caller's own Projects except `deleted`, newest
+//! first, at most `LIST_LIMIT`: `{projects: [...], truncated}` with `Cache-Control: no-store`.
+//! Each entry is `{project_id, access}`; only `access: "available"` adds `repository_id`,
+//! `branch` and `generation`. `blocked` and `deletion_pending` carry no metadata, like the
+//! 403/503 of the single read. Stored state only, no GitHub call: opening a Project still
+//! runs the single read's live recheck. 401 no session, 500 store failure.
 use std::sync::Arc;
 
 use axum::{
@@ -39,7 +46,8 @@ use unfolding_adapters::github_repositories::{
     ACCESS_FRESH_SECS, DERIVED_ACCESS_FRESH_SECS, Error, Lister, valid_branch,
 };
 use unfolding_adapters::projects::{
-    Access, ConnectionState, Ensured, NewProject, Project, access_project, ensure_project,
+    Access, ConnectionState, Ensured, Listed, NewProject, Project, access_project, ensure_project,
+    list_projects,
 };
 use unfolding_adapters::sessions;
 use unfolding_domain::installation_token::InstallationTokenProvider;
@@ -64,7 +72,7 @@ where
     P: InstallationTokenProvider + Send + Sync + 'static,
 {
     Router::new()
-        .route("/projects", post(create::<P>))
+        .route("/projects", post(create::<P>).get(list::<P>))
         .route("/projects/{project_id}", get(read::<P>).delete(remove::<P>))
         .route(
             "/projects/{project_id}/code-transfer-consent",
@@ -143,6 +151,74 @@ impl From<Project> for ProjectView {
             generation: project.generation,
         }
     }
+}
+
+/// Most Projects one `GET /projects` returns.
+pub const LIST_LIMIT: i64 = 100;
+
+#[derive(Serialize)]
+struct ListedView {
+    project_id: String,
+    access: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    repository_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    branch: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    generation: Option<i64>,
+}
+
+impl From<(Project, Listed)> for ListedView {
+    fn from((project, listed): (Project, Listed)) -> Self {
+        let id = project.id.to_string();
+        match listed {
+            Listed::Available => Self {
+                project_id: id,
+                access: "available",
+                repository_id: Some(project.repository_id),
+                branch: Some(project.selected_branch),
+                generation: Some(project.generation),
+            },
+            Listed::Blocked | Listed::DeletionPending => Self {
+                project_id: id,
+                access: if listed == Listed::Blocked {
+                    "blocked"
+                } else {
+                    "deletion_pending"
+                },
+                repository_id: None,
+                branch: None,
+                generation: None,
+            },
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct ListView {
+    projects: Vec<ListedView>,
+    truncated: bool,
+}
+
+async fn list<P: InstallationTokenProvider + Send + Sync + 'static>(
+    State(state): State<Arc<ProjectState<P>>>,
+    Extension(id): Extension<RequestId>,
+    headers: HeaderMap,
+) -> Response {
+    let user = match signed_in_user(&state.pool, state.policy, &headers, &id).await {
+        Ok(user) => user,
+        Err(error) => return error.into_response(),
+    };
+    let Ok(mut rows) = list_projects(&state.pool, user, ACCESS_FRESH_SECS, LIST_LIMIT + 1).await
+    else {
+        return ApiError::new(ErrorKind::Internal, id).into_response();
+    };
+    let truncated = rows.len() > LIST_LIMIT as usize;
+    rows.truncate(LIST_LIMIT as usize);
+    no_store(ListView {
+        projects: rows.into_iter().map(ListedView::from).collect(),
+        truncated,
+    })
 }
 
 fn rate_limited(error: ApiError) -> Response {

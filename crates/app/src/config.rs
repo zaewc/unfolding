@@ -292,7 +292,11 @@ fn ai_platform_limits(
         raw.parse::<u64>()
             .ok()
             .filter(|n| range.contains(n))
-            .ok_or(format!("{name} must be {} to {}", range.start(), range.end()))
+            .ok_or(format!(
+                "{name} must be {} to {}",
+                range.start(),
+                range.end()
+            ))
     };
     Ok(unfolding_domain::ai::budget::Limits {
         daily_micro_credits: number(

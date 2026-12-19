@@ -313,11 +313,9 @@ impl GatewayError {
                 wait(until_reset(until), "ai_user_cap_reached")
             }
             // 호출부 버그라 기다려도 풀리지 않는다.
-            Self::NotStarted(BeginError::Refused(Refusal::UserRequired)) => {
-                Some(Blocked::GiveUp {
-                    code: "ai_user_required",
-                })
-            }
+            Self::NotStarted(BeginError::Refused(Refusal::UserRequired)) => Some(Blocked::GiveUp {
+                code: "ai_user_required",
+            }),
             Self::NotStarted(BeginError::Refused(Refusal::ExceedsDailyLimit)) => {
                 Some(Blocked::GiveUp {
                     code: "ai_budget_too_small",

@@ -37,7 +37,7 @@ pub(crate) fn evidence_text(level: EvidenceLevel) -> &'static str {
 
 type CandidateRow = (String, String, String, String, i32);
 
-async fn candidates(
+pub(crate) async fn candidates(
     tx: &mut Transaction<'static, Postgres>,
     project_id: Uuid,
 ) -> Result<Option<(Uuid, String, Vec<Candidate>)>, sqlx::Error> {

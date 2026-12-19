@@ -1884,3 +1884,94 @@ async fn the_list_holds_only_own_projects_and_no_metadata_of_blocked_ones(pool: 
     let body = get(&app, Some(&a), "/projects").await.1;
     assert_eq!(listed(&body, &first).unwrap()["access"], "blocked");
 }
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn the_overview_joins_candidates_and_paths_of_one_publication_for_the_owner_only(
+    pool: PgPool,
+) {
+    let ok = app(&pool, "one").await;
+    let [(a, a_id), (b, _)] = fixture(&pool, [&[1], &[1]]).await;
+    let (_, created) = create(&ok, &a, a_id, 1, "main").await;
+    let project = created["project_id"].as_str().unwrap().to_owned();
+    let uri = format!("/projects/{project}/overview");
+
+    let (status, empty) = get(&ok, Some(&a), &uri).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        (&empty["nodes"], &empty["edges"], &empty["coverage"]),
+        (&json!([]), &json!([]), &Value::Null)
+    );
+    assert_eq!(empty["display_name"], Value::Null);
+
+    seed_learning(&pool, &project).await;
+    sqlx::query(
+        "INSERT INTO analysis_candidates (snapshot_id, candidate_id, kind, name, evidence, \"references\")
+         SELECT snapshot_id, c.id, c.kind, c.name, 'direct', 3 FROM analysis_publications,
+         (VALUES ('login', 'feature', 'Login'), ('react', 'technology', 'React')) AS c(id, kind, name)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (status, body) = get(&ok, Some(&a), &uri).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["coverage"], "partial");
+    assert_eq!(body["contract_version"], 1);
+    let nodes: Vec<(&str, &str)> = body["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| (n["kind"].as_str().unwrap(), n["id"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        nodes,
+        [
+            ("feature", "login"),
+            ("technology", "react"),
+            ("module", "react.effects"),
+            ("module", "react.state")
+        ]
+    );
+    assert_eq!(body["nodes"][0]["name"], "Login");
+    assert_eq!(body["nodes"][0]["references"], 3);
+    assert_eq!(body["nodes"][2]["evidence"], "insufficient");
+    assert!(
+        body["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|e| e["verified"] == false)
+    );
+    assert!(
+        body["edges"]
+            .as_array()
+            .unwrap()
+            .contains(&json!({"from": "react.state", "to": "react.effects",
+                "relation": "prerequisite", "verified": false}))
+    );
+    // Evidence references and progress stay in their own contracts.
+    let text = body.to_string();
+    assert!(!text.contains("login.tsx") && !text.contains("completed"));
+
+    let response = ok
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(&uri)
+                .header(header::COOKIE, &a)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    // Another user and a signed-out caller get the same refusals as the other reads.
+    let (status, foreign) = get(&ok, Some(&b), &uri).await;
+    assert_eq!(
+        (status, &foreign["error"]["code"]),
+        (StatusCode::NOT_FOUND, &json!("not_found"))
+    );
+    assert!(foreign.get("nodes").is_none());
+    assert_eq!(get(&ok, None, &uri).await.0, StatusCode::UNAUTHORIZED);
+    let bad = get(&ok, Some(&a), "/projects/not-a-uuid/overview").await;
+    assert_eq!(bad.0, StatusCode::BAD_REQUEST);
+}

@@ -79,6 +79,10 @@ where
             post(set_code_transfer_consent::<P>),
         )
         .route(
+            "/projects/{project_id}/overview",
+            get(crate::project_overview::get::<P>),
+        )
+        .route(
             "/projects/{project_id}/learning-paths",
             get(crate::learning_paths::read::<P>),
         )

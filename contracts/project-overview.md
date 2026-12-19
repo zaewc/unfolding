@@ -41,6 +41,13 @@
 
 **[확인]** 2026-12-10 `overview.ts`는 아직 `not-connected`를 반환한다. `widgets/knowledge-atlas/model/graph.ts`는 합성 그래프를 쓰는 프로토타입이다. 실제 화면의 근거 enum과 표시 한도는 `view.ts`에 있다. **[확인]** 40/80 등 화면 표시 한도로 응답 그래프를 자르지 않는다.
 
+**[확인]** 2026-12-19 서버 route를 구현했다(`crates/app/src/project_overview.rs`, 읽기는 `adapters::project_overview::read`). 후보와 경로를 `guard_project` 아래 한 트랜잭션에서 읽어 같은 게시본으로 묶는다. 현재 구현의 범위는 다음과 같다. 범위 밖은 그 입력이 저장되기 전에는 값을 만들지 않는 규칙을 따른다.
+- 노드: 게시된 후보(기능·기술)와 경로에 나온 모듈. 후보에는 override를 적용하지 않는다(검토 결과는 analysis-review 계약의 몫). 모듈 노드는 `insufficient`·0, 설명은 빈 문자열.
+- 관계: `learns`(경로 주제→모듈)와 `prerequisite`뿐이며 모두 `verified: false`다. `uses`는 저장된 근거가 없어 보내지 않는다.
+- `coverage`: 게시본이 있으면 `partial`, 없으면 `null`. 최신 대상과의 비교(`stale`)와 `complete` 판정은 단계 완료·누락 기록이 저장된 뒤에 한다.
+- `display_name`: 이름 저장(koreahghg, #286 생성 경로)이 머지되기 전까지 `null`.
+- 노드 ID가 종류 사이에서 겹치면 게시 결과 손상으로 보고 500으로 닫는다.
+
 ## 오류와 정보 보호
 
 **[확인]** 모든 성공·실패 응답에 `Cache-Control: no-store`를 붙인다. 실패 시 공통 `ApiError`만 반환한다. 오류 코드와 화면 상태는 [#287](github-projects.md)과 [#404 대응표](learning-paths.md)를 따른다.

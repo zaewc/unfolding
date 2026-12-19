@@ -29,6 +29,7 @@ pub mod pdf_ocr;
 pub mod pdf_parser;
 pub mod project_code_consent;
 pub mod project_deletion;
+pub mod project_overview;
 pub mod projects;
 pub mod review_overrides;
 pub mod sessions;

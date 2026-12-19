@@ -17,6 +17,7 @@ pub mod lesson_progress;
 pub mod ops_metrics;
 pub mod panic_hook;
 pub mod preview;
+pub mod project_overview;
 pub mod projects;
 pub mod purge;
 pub mod rate_limit;

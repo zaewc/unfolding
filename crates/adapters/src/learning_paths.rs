@@ -124,6 +124,32 @@ fn restore(
         .ok_or_else(|| sqlx::Error::Protocol("invalid lesson_progress row".into()))
 }
 
+/// snapshot 하나의 기능·기술 경로. 각각 `subject` 오름차순이다.
+pub(crate) async fn paths_in(
+    tx: &mut Transaction<'static, Postgres>,
+    snapshot_id: Uuid,
+) -> Result<(Vec<FeaturePath>, Vec<TechnologyPath>), sqlx::Error> {
+    let mut features = Vec::new();
+    let mut technologies = Vec::new();
+    let rows: Vec<(String, Json<serde_json::Value>)> = sqlx::query_as(
+        "SELECT kind, path FROM learning_paths WHERE snapshot_id = $1 ORDER BY kind, subject",
+    )
+    .bind(snapshot_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    for (kind, Json(path)) in rows {
+        // 값을 되울리는 serde 메시지는 싣지 않는다.
+        let decode =
+            |_: serde_json::Error| sqlx::Error::Protocol("invalid learning_paths row".into());
+        if kind == "feature" {
+            features.push(serde_json::from_value(path).map_err(decode)?);
+        } else {
+            technologies.push(serde_json::from_value(path).map_err(decode)?);
+        }
+    }
+    Ok((features, technologies))
+}
+
 /// 현재 게시 snapshot의 경로와 세션 사용자의 진척. 가드에 막히면 `None`이다.
 pub async fn read(
     pool: &PgPool,
@@ -141,26 +167,10 @@ pub async fn read(
     .bind(project_id)
     .fetch_optional(&mut *tx)
     .await?;
-    let mut features = Vec::new();
-    let mut technologies = Vec::new();
-    if let Some((snapshot_id, _)) = &snapshot {
-        let rows: Vec<(String, Json<serde_json::Value>)> = sqlx::query_as(
-            "SELECT kind, path FROM learning_paths WHERE snapshot_id = $1 ORDER BY kind, subject",
-        )
-        .bind(snapshot_id)
-        .fetch_all(&mut *tx)
-        .await?;
-        for (kind, Json(path)) in rows {
-            // 값을 되울리는 serde 메시지는 싣지 않는다.
-            let decode =
-                |_: serde_json::Error| sqlx::Error::Protocol("invalid learning_paths row".into());
-            if kind == "feature" {
-                features.push(serde_json::from_value(path).map_err(decode)?);
-            } else {
-                technologies.push(serde_json::from_value(path).map_err(decode)?);
-            }
-        }
-    }
+    let (features, technologies) = match &snapshot {
+        Some((snapshot_id, _)) => paths_in(&mut tx, *snapshot_id).await?,
+        None => (Vec::new(), Vec::new()),
+    };
     let rows: Vec<(String, String, Option<String>, Option<String>)> = sqlx::query_as(
         "SELECT concept, stage, version, last_verified FROM lesson_progress
          WHERE project_id = $1 AND user_id = $2",

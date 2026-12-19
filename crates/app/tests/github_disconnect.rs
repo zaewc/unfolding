@@ -112,3 +112,74 @@ async fn disconnects_only_the_signed_in_user_and_ends_the_session(pool: PgPool) 
     let (status, _) = call(&app, Some(&other_cookie), Some(WEB)).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
 }
+
+async fn link(pool: &PgPool, user: Uuid, installation: i64, status: &str, account: &str) -> Uuid {
+    let row: Uuid = sqlx::query_scalar(
+        "INSERT INTO github_installations
+           (app_id, environment, installation_id, account_id, account_type, repository_selection,
+            contents_read, metadata_read, status, verified_at)
+         VALUES (1, 'development', $1, $1, $2, 'selected', true, true, 'active', now()) RETURNING id",
+    )
+    .bind(installation)
+    .bind(account)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    sqlx::query_scalar(
+        "INSERT INTO github_integrations (user_id, installation_id, github_user_id, status, verified_at)
+         VALUES ($1, $2, $3, $4, CASE WHEN $4 = 'active' THEN now() END) RETURNING id",
+    )
+    .bind(user)
+    .bind(row)
+    .bind(installation)
+    .bind(status)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+async fn list(app: &axum::Router, cookie: Option<&str>) -> (StatusCode, Option<String>, String) {
+    let mut request = Request::builder().method("GET").uri("/integrations/github");
+    if let Some(cookie) = cookie {
+        request = request.header(header::COOKIE, cookie);
+    }
+    let response = app
+        .clone()
+        .oneshot(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let cache = response
+        .headers()
+        .get(header::CACHE_CONTROL)
+        .map(|v| v.to_str().unwrap().to_owned());
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (status, cache, String::from_utf8(bytes.to_vec()).unwrap())
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn lists_only_the_signed_in_users_connected_integrations(pool: PgPool) {
+    let app = app(&pool);
+    let (user, cookie) = signed_in(&pool).await;
+    let (other, _) = signed_in(&pool).await;
+    let mine = link(&pool, user, 11, "active", "User").await;
+    link(&pool, user, 12, "disconnected", "User").await;
+    let theirs = link(&pool, other, 13, "active", "Organization").await;
+
+    assert_eq!(list(&app, None).await.0, StatusCode::UNAUTHORIZED);
+
+    let (status, cache, body) = list(&app, Some(&cookie)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(cache.as_deref(), Some("no-store"));
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let items = json["integrations"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["integration_id"], mine.to_string());
+    assert_eq!(items[0]["status"], "active");
+    assert_eq!(items[0]["account_type"], "User");
+    assert_eq!(items[0]["repository_selection"], "selected");
+    assert!(!body.contains(&theirs.to_string()));
+    assert!(!body.contains("installation_id"));
+}

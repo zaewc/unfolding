@@ -28,7 +28,7 @@ pub fn estimate(pricing: Pricing, request: &ChatRequest, margin_percent: u32) ->
     let prompt_tokens = request
         .messages
         .iter()
-        .map(|message| message.content.len() as u64 + MESSAGE_OVERHEAD_TOKENS)
+        .map(|message| message.content().len() as u64 + MESSAGE_OVERHEAD_TOKENS)
         .fold(0, u64::saturating_add);
     let cost = pricing.micro_credits(Usage {
         prompt_tokens,

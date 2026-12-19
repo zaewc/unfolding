@@ -224,7 +224,7 @@ webhook 범위(`UNFOLDING_GITHUB_APP_ID`·`UNFOLDING_GITHUB_ENVIRONMENT`)도 있
 
 **[확인]** 설치 행이 없으면 같은 App·환경·설치의 가장 최근 webhook 관찰값(#280, HMAC 검증)으로 pending 행을 만들고
 `verify_installation`으로 활성화한다(필수 읽기 권한·차단 없음 조건). 기존 행은 최신 관찰값의 두 읽기 권한만 갱신하므로 나중에 권한을 허용하면 연결할 수 있다. 상태는 여기서 낮추지 않는다. active 행에서 권한이 줄어든 관찰값은 반영하지 않고 #287이 처리할 때까지 active로 남는다. 그동안에도 GitHub가 설치 토큰의 읽기를 거부하므로 저장소 내용을 읽을 수 없다(#279 CHECK 제약상 active 행은 두 읽기 권한이 필요하다). 관찰값이 없으면
-(callback이 webhook보다 먼저) 아무것도 만들지 않고 `pending`이다. 이후 사용자는 다시 연결해야 한다.
+(callback이 webhook보다 먼저) 아무것도 만들지 않고 결과 코드 `syncing`이다(#552, 2026-12-17부터. 이전에는 `pending`이었고 `pending`은 이제 조직 관리자 승인 대기 `setup_action=request`만이다).
 그다음 로그인 GitHub ID로 pending Integration을 만들거나 기존 것을 재사용하고 #281 Verifier로 활성화한다.
 성공은 `connected&integration=<uuid>`다. #284부터 이미 active인 같은 사용자의 Integration도 Verifier로 다시 검증해 접근 스냅샷을 갱신한다(실패하면 위 매핑, 상태는 낮추지 않음).
 Verifier의 `InvalidRequest`·`Unauthorized`·`Forbidden`(위조 설치 ID, 다른 사용자, 중지, 차단)은 `invalid`,
@@ -408,3 +408,41 @@ App 설정 없이도 route가 열린다. 설치 행과 다른 사용자의 Integ
 
 **[확인]** 2026-11-30 #101 결정(`docs/security/developer-data-privacy.md` #101 절): 연결 해제 시 즉시 접근 차단 후 삭제를 시작하며 주 데이터 삭제 목표는 최대 7일이다.
 **[미결정]** 삭제 구현·캐시 무효화·물리 삭제는 #379/#67 인계 범위다. "즉시 완전 삭제"를 표시하지 않으며 백업은 자체 만료 주기를 따른다.
+
+## #553 연결 상태 조회 `GET /integrations/github`
+
+**[확인]** 2026-12-16 `GET /integrations/github`는 세션 쿠키로 정한 사용자의 Integration 중 `disconnected`가 아닌 것을 최신순(최대 20개)으로 돌려준다.
+응답은 `{integrations:[{integration_id, status, installation_status, account_type, repository_selection}]}`이고 `Cache-Control: no-store`다.
+숫자 installation ID와 다른 사용자의 행은 내보내지 않는다. 세션이 없으면 401, 저장소 오류는 500이다.
+GitHub를 호출하지 않는 저장된 상태이므로 `active`가 현재 접근 권한의 증명은 아니다. 저장소 목록·Project 조회가 접근을 다시 확인한다.
+웹은 이 목록으로 이미 연결한 사용자에게 설치 화면 대신 저장소 선택(`/connect/github/<integration_id>`)을 보여 준다.
+근거: `crates/app/tests/github_disconnect.rs`. App 설정 없이도 route가 열린다.
+
+## #558 프로젝트 단위 코드 전송 동의 API
+
+**[확인]** 2026-12-17 설계는 `docs/security/developer-data-privacy.md`의 "프로젝트 단위 코드 전송 동의 설계 (#558)", 저장은 `project_code_transfer_consents`(append-only, 최신 행이 현재 상태)다.
+
+- `POST /projects/{project_id}/code-transfer-consent` 본문 `{"granted": bool, "notice_version": int>0}`(다른 필드는 400). Origin 검사와 소유자 확인(`owned_project`)은 다른 Project 쓰기와 같다. 성공은 204와 `no-store`, 소유자가 아니면 404, 형식 오류는 400.
+- 부여(`granted: true`)는 사용자 본인의 `AiText` 동의(선행 체인과 전송 스위치 포함)가 지금 쓸 수 있을 때만 받는다. 아니면 403 `code_transfer_consent_required`이며 아무것도 기록하지 않는다. 원인(사용자 동의 없음·스위치 꺼짐)은 구분해 알리지 않는다. 철회(`false`)는 항상 받는다.
+- `POST /projects`의 선택 필드 `code_transfer_consent: {"notice_version": int>0}`: Project를 만든 뒤 부여를 기록한다. 사용자 동의가 없으면 Project는 남고 요청은 403이다. 사용자 동의를 한 뒤 같은 요청을 다시 보내면 200(기존 Project)과 함께 부여가 기록된다. 필드가 없으면 아무것도 기록하지 않는다.
+- 응답 본문에는 동의 상태를 싣지 않는다(읽기 API는 후속). 호출 직전 확인은 `project_code_consent::permit`이다.
+- 근거: `crates/app/tests/projects.rs`(`code_transfer_consent_*`, `a_project_can_be_created_with_the_consent_in_one_request`).
+- **[확인]** 2026-12-17 3단계: `analysis_initial` job은 시작할 때(펜스 확인 직후, 소스 요청 전) 그 프로젝트의 최신 동의 행이 부여이면 그 `seq`를, 아니면(없음·철회) `NULL`을 `analysis_snapshots.code_transfer_consent_seq`에 남긴다. 부여 사실의 증빙일 뿐 권한이 아니며, AI를 부르는 단계는 호출 직전에 `permit`을 다시 받아야 한다(철회하면 큐의 job은 provider 요청과 예산 예약 없이 멈춘다). 지금 job에는 AI 호출이 없어 막을 호출부가 아직 없다(#500 PR B). 같은 SHA의 기존 snapshot은 다시 쓰지 않으므로 처음 만든 때의 값이 남는다. 근거: `crates/app/tests/analysis_initial.rs`.
+
+## #552 webhook이 늦은 재연결
+
+**[확인]** 2026-12-17 사용자 인증이 webhook 관찰보다 먼저 끝나면(`syncing`) reauthorize callback은 같은 설치에 대한 새 일회용 reauthorize state를 발급해 `unfolding_reconnect` 쿠키(HttpOnly, SameSite=Lax, `Path=/integrations/github`, 10분)에 둔다. 다른 결과에서는 이 쿠키를 지운다.
+`GET /integrations/github/reconnect`는 세션이 있고 쿠키가 있을 때만 그 state로 GitHub 사용자 인증 URL로 303한다(쿠키는 이때 지운다). 세션이나 쿠키가 없으면 `invalid`다. 이 라우트는 state를 소비하지 않고 아무것도 묶지 않는다.
+이미 설치된 App은 GitHub가 설치 화면에서 setup URL을 부르지 않으므로, 이 경로가 설치 삭제 없이 이어 가는 유일한 방법이다.
+설치 ID는 여전히 단독으로 신뢰하지 않는다. 이어진 callback은 같은 사용자·세션의 state를 소비하고 #281 Verifier가 사용자 토큰으로 접근을 확인한다. 사용자가 볼 수 없는 설치(위조·타인)는 `invalid`다.
+근거: `crates/app/tests/github_connect.rs`(`a_late_webhook_can_be_finished_by_reconnecting_without_the_install_page`, `a_remembered_installation_the_user_cannot_see_is_still_invalid`). 웹은 `syncing`에서 "다시 확인" 링크를 보여 준다.
+
+## #559 프로젝트 삭제 요청 `DELETE /projects/{project_id}`
+
+**[확인]** 2026-12-17 소유자가 자기 Project의 삭제를 요청한다. Origin·세션 규칙은 `DELETE /account`와 같다(403 Origin, 401 세션).
+- 소유자의 `active`·`suspended`·`disconnected` Project는 한 트랜잭션에서 `deleting`으로 바뀌고 generation이 1 오른다. 대기 중인 job은 `cancelled`, 실행 중인 job은 취소 요청이 걸린다. 응답은 202 `{"state":"deleting"}`와 `no-store`다.
+- 이미 `deleting`이면 아무것도 바꾸지 않고 같은 202다(멱등).
+- 다른 사용자의 Project, 없는 ID, 형식이 잘못된 ID, `deleted`는 구분되지 않는 같은 404다. 응답과 로그에 저장소 이름·ID를 싣지 않는다.
+- GitHub 접근을 다시 확인하지 않는다. 저장소 접근을 잃은 소유자도 삭제할 수 있다.
+- 요청 즉시 모든 Project 읽기는 `deleting`을 거부한다(503 `deletion_pending`). 소유 데이터 삭제와 `deleted` 전환은 worker sweep(#67)의 일이며 목표는 #101의 7일이다. 이 PR은 sweep을 포함하지 않는다.
+근거: `crates/app/tests/projects.rs`(`the_owner_starts_deletion_and_access_stops_at_once`, `an_owner_who_lost_repository_access_can_still_delete`).

@@ -13,12 +13,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
+use unfolding_adapters::analysis::graph_stage::routes_and_graph;
 use unfolding_adapters::analysis::manifest_stage::{StageError, manifest_stage};
-use unfolding_adapters::analysis::route_stage::{declared_from_manifest, route_stage};
+use unfolding_adapters::analysis::route_stage::declared_from_manifest;
 use unfolding_adapters::analysis_snapshots::{self, JobRef, NewSnapshot, Publish};
 use unfolding_adapters::commit_source::collect_commit_source;
 use unfolding_adapters::db::PgPool;
 use unfolding_adapters::jobs::{Claimed, NewJob};
+use unfolding_adapters::project_code_consent;
 use unfolding_domain::source::{
     CommitArchiveSource, CommitRef, InstallationToken, SourceFailure, SourceLimits,
 };
@@ -139,6 +141,11 @@ impl<L: Locator, S: CommitArchiveSource + Send + Sync> InitialAnalysis<L, S> {
             Some(_) => return Err(fail("project_fenced", false)),
             None => {}
         }
+        // 이 분석이 시작될 때의 코드 전송 동의 행을 snapshot에 남긴다(#558). 기록일 뿐이고,
+        // AI 호출은 호출 직전에 `project_code_consent::permit`으로 다시 확인해야 한다.
+        let consent = project_code_consent::current_grant(&self.pool, project_id)
+            .await
+            .map_err(|_| fail("publish_unavailable", true))?;
         let (commit, token) = self.locator.locate(project_id, &payload.sha).await?;
         if commit.sha() != payload.sha {
             return Err(fail("bad_payload", false));
@@ -161,16 +168,18 @@ impl<L: Locator, S: CommitArchiveSource + Send + Sync> InitialAnalysis<L, S> {
                 StageError::Io => fail("manifest_stage_failed", true),
                 StageError::TooLarge => fail("manifest_result_too_large", false),
             })?;
-        // route 단계는 manifest 단계의 직접 의존성을 `declared`로 받는다.
+        // route 단계는 manifest 단계의 직접 의존성을 `declared`로 받는다. 같은 파싱으로 만든 모듈
+        // 그래프는 저장하지 않는다. 아직 받는 단계가 없어 쓰지 않고(#402·#500 PR B), 게시하지 않는다.
         let declared = declared_from_manifest(&stage.result);
         let root = workspace.path().to_path_buf();
-        let routes = tokio::task::spawn_blocking(move || route_stage(&root, &declared))
-            .await
-            .map_err(|_| fail("route_stage_failed", true))?
-            .map_err(|e| match e {
-                StageError::Io => fail("route_stage_failed", true),
-                StageError::TooLarge => fail("route_result_too_large", false),
-            })?;
+        let (routes, _graph) =
+            tokio::task::spawn_blocking(move || routes_and_graph(&root, &declared))
+                .await
+                .map_err(|_| fail("route_stage_failed", true))?
+                .map_err(|e| match e {
+                    StageError::Io => fail("route_stage_failed", true),
+                    StageError::TooLarge => fail("route_result_too_large", false),
+                })?;
         let snapshot = NewSnapshot {
             project_id,
             generation: payload.generation,
@@ -179,6 +188,7 @@ impl<L: Locator, S: CommitArchiveSource + Send + Sync> InitialAnalysis<L, S> {
             config_hash: EMPTY_CONFIG_HASH.into(),
             job: Some(job),
             results: vec![stage, routes],
+            code_transfer_consent: consent,
             candidates: Vec::new(),
         };
         let published = analysis_snapshots::publish(&self.pool, owner_id, &snapshot).await;

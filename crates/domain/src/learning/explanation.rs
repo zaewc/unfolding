@@ -147,14 +147,8 @@ pub fn request(settings: &Settings, subject: &Subject) -> ChatRequest {
     ChatRequest {
         model: settings.model.clone(),
         messages: vec![
-            Message {
-                role: Role::System,
-                content: SYSTEM_PROMPT.into(),
-            },
-            Message {
-                role: Role::User,
-                content: input.to_string(),
-            },
+            Message::instruction(Role::System, SYSTEM_PROMPT),
+            Message::data(Role::User, &input),
         ],
         max_tokens: settings.max_tokens,
         enable_thinking: settings.enable_thinking,

@@ -34,9 +34,6 @@ export async function PrototypeIndexPage() {
           <Link className="text-primary underline" href="/prototype/timeline">
             경험 시간축(Experience Timeline)
           </Link>
-          <Link className="text-primary underline" href="/prototype/analysis-review">
-            분석 결과 확인 입력(이름·병합·잘못됨)
-          </Link>
         </nav>
       </main>
     </>

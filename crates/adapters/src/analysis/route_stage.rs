@@ -43,7 +43,14 @@ pub fn declared_from_manifest(manifest: &Value) -> Vec<(String, String)> {
 /// `{routes, ignored, unsupported, frameworks}`다. 읽지 못했거나 inventory가 제외한 파일은
 /// 파싱하지 않고 결과에도 남기지 않는다(문서 [미결정]). 파싱 문제는 규칙이 보는 범위에서 `unsupported`로 남는다.
 pub fn route_stage(root: &Path, declared: &[(String, String)]) -> Result<StageResult, StageError> {
-    let rules = RuleSet::builtin().map_err(|_| StageError::Io)?;
+    routes_from(&extract_sources(root)?, declared)
+}
+
+/// `root` 아래 소스를 inventory에 통과시키고 한 번만 파싱한다. route 단계와 graph 단계가 이 결과를
+/// 함께 쓴다(#402 그래프 단계: 같은 소스를 두 번 파싱하지 않는다).
+pub(super) fn extract_sources(
+    root: &Path,
+) -> Result<Vec<(FileExtraction, RouteFacts)>, StageError> {
     let mut paths = Vec::new();
     collect(
         root,
@@ -80,16 +87,25 @@ pub fn route_stage(root: &Path, declared: &[(String, String)]) -> Result<StageRe
             content: Some(&text),
         };
         if let Outcome::Include { masked_content, .. } = inventory(&entry, &cfg)
-            && let Some(extracted) = extract_all(&path, &masked_content, Limits::default())
+            && let Some(extracted) = extract_all(&path, masked_content.as_str(), Limits::default())
         {
             files.push(extracted);
         }
     }
+    Ok(files)
+}
+
+/// 파싱한 파일에서 `routes` 단계 결과를 만든다.
+pub(super) fn routes_from(
+    files: &[(FileExtraction, RouteFacts)],
+    declared: &[(String, String)],
+) -> Result<StageResult, StageError> {
+    let rules = RuleSet::builtin().map_err(|_| StageError::Io)?;
     let declared: Vec<(&str, &str)> = declared
         .iter()
         .map(|(manifest, name)| (manifest.as_str(), name.as_str()))
         .collect();
-    let detection = detect_routes(&rules, &files, &declared);
+    let detection = detect_routes(&rules, files, &declared);
     let result: Value = serde_json::to_value(&detection).map_err(|_| StageError::Io)?;
     if result.to_string().len() > MAX_RESULT_BYTES {
         return Err(StageError::TooLarge);

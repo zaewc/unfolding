@@ -11,6 +11,14 @@ test("reads only the fixed result codes", () => {
   }
 });
 
+test("syncing offers a reconnect link, not a reinstall", () => {
+  const view = viewFor("syncing");
+  assert.equal(view.action, null);
+  assert.equal(view.reconnect, "다시 확인");
+  assert.equal(view.tone, "status");
+  assert.equal(readResult("syncing"), "syncing");
+});
+
 test("no result means not installed yet, with an install action", () => {
   assert.equal(viewFor(null), NOT_INSTALLED);
   assert.notEqual(NOT_INSTALLED.action, null);

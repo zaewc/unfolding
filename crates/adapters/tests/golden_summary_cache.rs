@@ -31,7 +31,7 @@ struct Echo;
 impl Provider for Echo {
     async fn complete(&self, request: &ChatRequest) -> Result<Completion, ProviderError> {
         let items: Vec<serde_json::Value> =
-            serde_json::from_str(&request.messages[1].content).unwrap();
+            serde_json::from_str(request.messages[1].content()).unwrap();
         let files: Vec<_> = items
             .iter()
             .map(|item| serde_json::json!({ "id": item["id"], "summary": "summary" }))

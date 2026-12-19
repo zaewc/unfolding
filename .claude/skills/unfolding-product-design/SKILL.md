@@ -16,9 +16,9 @@ description: Designs or reviews unfolding learning screens, flows and UI copy us
    Repository connection belongs in a dedicated permission/consent flow.
 4. Map concept, code reference and next exercise. Keep feature and technology
    navigation on the same module/progress identity. Label stale or inferred content.
-5. For planning, produce architecture and review gates; stop before UI code.
-   Full UI requires owner review of architecture and a scoped fixture prototype.
-   Build only the authorized prototype or implementation issue after its gates clear.
+5. For planning, produce architecture and stop before UI code. There is no
+   prototype or design-review gate (owner, 2026-12-16): build UI in the production
+   screen per issue and iterate. Real-data gates (#99/#101) still apply.
 6. Load [review-checklist.md](review-checklist.md) when reviewing a proposal or UI.
    For rendered UI, inspect desktop and narrow views, keyboard/focus and real
    loading/empty/error/stale states. Fix observed defects before reporting completion.

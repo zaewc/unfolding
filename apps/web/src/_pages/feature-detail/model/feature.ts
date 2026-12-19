@@ -1,15 +1,3 @@
-import type { FeatureDetailStateKind } from "@/widgets/feature-detail-state";
-import type { FeatureFlow } from "./flow";
-
-// 400 and 404 (unknown, foreign, insufficient or never-analyzed feature) are one `not-found` state.
-export type FeatureResult =
-  | { readonly kind: Exclude<FeatureDetailStateKind, "loading"> }
-  | { readonly kind: "ready"; readonly flow: FeatureFlow };
-
-export function readFeatureDetail(): Promise<FeatureResult> {
-  return Promise.resolve({ kind: "not-connected" });
-}
-
 const CONTEXT_KEYS = ["snapshot", "focus", "sel", "trail", "exp", "kind", "ev", "scale", "trace", "dir"] as const;
 
 export function featureReturn(projectId: string, from: string | string[] | undefined): string {

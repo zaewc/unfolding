@@ -5,6 +5,7 @@
 export type ConnectionResult =
   | "connected"
   | "pending"
+  | "syncing"
   | "cancelled"
   | "invalid"
   | "app-unavailable"
@@ -13,6 +14,7 @@ export type ConnectionResult =
 const RESULTS: ReadonlySet<string> = new Set<ConnectionResult>([
   "connected",
   "pending",
+  "syncing",
   "cancelled",
   "invalid",
   "app-unavailable",
@@ -30,6 +32,8 @@ export interface ResultView {
   tone: "alert" | "status";
   /** Label of the install button, or null when retrying cannot help. */
   action: string | null;
+  /** Label of a link that restarts GitHub's authorization for the remembered installation (#552). */
+  reconnect?: string;
 }
 
 export const NOT_INSTALLED: ResultView = {
@@ -51,6 +55,13 @@ export const RESULT_VIEWS: Record<ConnectionResult, ResultView> = {
     body: "조직에 설치하려면 관리자 승인이 필요합니다. 승인된 뒤 다시 연결해 주세요.",
     tone: "status",
     action: "다시 연결",
+  },
+  syncing: {
+    title: "GitHub 설치 알림을 아직 받지 못했습니다",
+    body: "GitHub에서 설치는 마쳤지만 서버가 설치 알림을 받기 전에 돌아왔습니다. 아무것도 연결하지 않았습니다. 잠시 뒤 '다시 확인'을 눌러 이어서 연결하세요. 앱을 지우고 다시 설치할 필요는 없습니다.",
+    tone: "status",
+    action: null,
+    reconnect: "다시 확인",
   },
   cancelled: {
     title: "설치를 취소해 연결하지 않았습니다",

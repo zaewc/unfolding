@@ -28,6 +28,8 @@ cargo run -p unfolding-app --locked -- worker        # 작업 큐를 쓸 때만,
 nvm install && nvm use && pnpm install --frozen-lockfile && pnpm dev
 ```
 
+**[확인]** 2026-12-16 위 세 터미널을 한 번에 띄우려면 `pnpm dev:all`을 쓴다([scripts/dev.sh](../scripts/dev.sh)). `.env.local`을 `KEY=VALUE` 데이터로 읽고(값을 출력하지도, 셸로 실행하지도 않는다), `UNFOLDING_DATABASE_URL`·`UNFOLDING_GITHUB_CLIENT_ID`·`UNFOLDING_GITHUB_CLIENT_SECRET`의 존재, PostgreSQL(5432), 포트 3000·3001을 확인한 뒤 마이그레이션을 적용하고 API와 웹을 로그 접두어(`[api]`, `[web]`)와 함께 실행한다. 종료(Ctrl+C)하면 이 스크립트가 띄운 프로세스만 멈춘다. `--worker`는 작업 워커를 함께, `--check`는 설정만 확인한다. PostgreSQL은 미리 켜 두어야 한다. 빌드는 커밋된 `.sqlx` 캐시로 하므로(`SQLX_OFFLINE=true`, CI와 같다) 컴파일에는 DB가 필요 없다. 접속 문자열의 `<user>` 같은 자리표시자는 시작 전에 거부한다. API가 요구하는 `UNFOLDING_CREDENTIAL_KEYS`·`UNFOLDING_CREDENTIAL_PRIMARY_KEY_ID`가 없으면 개발용 임시 키를 `.dev/credential-key`(gitignore, 값은 출력하지 않음)에 한 번 만들어 재사용한다. 직접 둘 다 설정하면 그 값을 쓴다. 한쪽만 설정하면 이름을 알리고 멈춘다. 종료할 때는 띄운 프로세스와 그 자식(cargo·next)까지 정리한다. 시작할 때 GitHub 기능(로그인, 설치·저장소 연결, 저장소 목록·프로젝트 생성, 웹훅)별로 켜짐/꺼짐과 빠진 변수 이름을 보여 준다. 설치 시작은 `UNFOLDING_GITHUB_APP_SLUG`·`UNFOLDING_GITHUB_APP_ID`·`UNFOLDING_GITHUB_ENVIRONMENT`가 모두 있어야 켜지고, 저장소 목록·프로젝트 생성은 App ID와 `UNFOLDING_GITHUB_APP_PRIVATE_KEY_PATH`가 있어야 켜진다. 꺼진 기능의 경로는 404이고 웹에는 "연결을 시작할 수 없습니다"로 보인다.
+
 `.env.local`은 저장소 루트에 직접 만든다. `.gitignore`의 `.env.*`가 커밋을 막는다(`.env.example`만 허용).
 값은 `KEY=value` 한 줄씩이며 공백·`#`이 있으면 따옴표로 감싼다.
 
@@ -367,6 +369,7 @@ GUI 도구(VS Code의 커밋 버튼 등)에서 `pnpm`·`cargo`를 못 찾으면 
 **[확인]** 2026-12-01 워커 루프는 같은 반복(유휴 폴링 간격, 기본 2초마다)에 `document_store::sweep_expired`도 실행해, 보관 기간(`UNFOLDING_DOCUMENT_RETENTION_DAYS`, 기본 14일, 업로드 시 `expires_at`로 기록)이 지난 문서를 삭제한다. 업로드가 꺼져 있어도 항상 실행하며(남은 문서가 만료되도록, 무해) 멱등이다. 실패는 안정 코드 `document_sweep_failed`만 로그에 남기고 워커는 계속 돈다.
 묘비는 불투명 id와 `deleted_at`만 갖는다. 트리거가 같은 id의 사용자 재생성과 그 계정 소유 job의 새 등록을 막는다. `jobs.owner_id`는 FK 없이 둔 소유자 열이다.
 **[제안]** `ai_usage` 행은 계정 예산 사용액이므로 삭제하지 않고 유지한다. #69에서 추가한 `user_id`·`project_id`는 FK `ON DELETE SET NULL`이라 사용자 행 삭제(프로젝트는 cascade로 함께 삭제)가 두 열을 비운다. 남는 것은 불투명 계정 id 문자열과 모델·토큰·비용 수치이며, 연결고리는 묘비의 같은 id뿐이다.
+**[확인]** 2026-12-17 #67 프로젝트 삭제 완료(`project_deletion::sweep`, 워커 루프가 실행): `deleting` 프로젝트의 job·스냅샷(결과·후보·경로는 cascade)·진척·검토 override·파일 요약·프로젝트 코드 전송 동의 행을 한 트랜잭션에서 지우고, 잔존 행 점검이 0일 때만 `deleted` 묘비로 바꾼다(남으면 롤백해 `deleting`으로 두고 다음 sweep이 재시도). 묘비 행은 남으므로 FK cascade가 일어나지 않아 명시적으로 지운다. 출처: 로컬 PostgreSQL 16 `cargo test -p unfolding-adapters --test project_deletion` 3개 통과. **[미결정]** `deleting`으로 보내는 API는 #559다.
 **[미결정]** 사용량·감사 행의 보관 기간과 만료 후 삭제는 2026-12-01 소유자가 법률 검토 이후로 보류했다(MVP 영향 없음, 기간을 임의로 정하지 않았다). 백업 복원, 제공자 측 삭제, 저장소·스냅샷·레슨 데이터, UI는 이 슬라이스 밖이다.
 
 ## AI 사용액 운영자 보기 — #461

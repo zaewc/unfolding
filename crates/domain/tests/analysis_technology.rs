@@ -24,7 +24,7 @@ impl Provider for Fixed {
         self.requests
             .lock()
             .unwrap()
-            .push(request.messages[1].content.clone());
+            .push(request.messages[1].content().to_owned());
         Ok(Completion {
             content: self.reply.clone(),
             usage: Usage {

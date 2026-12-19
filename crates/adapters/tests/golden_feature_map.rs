@@ -92,7 +92,7 @@ impl Provider for Fixed {
         self.requests
             .lock()
             .expect("요청 목록")
-            .push(request.messages[1].content.clone());
+            .push(request.messages[1].content().to_owned());
         Ok(Completion {
             content: self.replies.lock().expect("응답 목록").remove(0),
             usage: Usage {
@@ -246,7 +246,7 @@ async fn map_repository(
     let extractions: Vec<_> = included
         .iter()
         .filter_map(|(path, outcome)| match outcome {
-            Outcome::Include { masked_content, .. } => extract_file(path, masked_content),
+            Outcome::Include { masked_content, .. } => extract_file(path, masked_content.as_str()),
             Outcome::Exclude(_) => None,
         })
         .collect();
@@ -254,7 +254,7 @@ async fn map_repository(
     // 루트 go.mod의 module 경로로 Go import의 내부·외부를 가른다(#444).
     let go_module = included.iter().find_map(|(path, outcome)| match outcome {
         Outcome::Include { masked_content, .. } if path == "go.mod" => {
-            go_module_path(masked_content)
+            go_module_path(masked_content.as_str())
         }
         _ => None,
     });

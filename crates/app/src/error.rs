@@ -14,6 +14,9 @@ pub enum ErrorKind {
     AttestationRequired,
     Unauthorized,
     Forbidden,
+    /// Sending this Project's code to the external AI has no usable consent (#558). The
+    /// cause (Project or user consent, switch) is deliberately not told apart.
+    ConsentRequired,
     BudgetExceeded,
     /// Too many requests from this client or user (#509); see `ApiError::rate_limited`.
     RateLimited,
@@ -58,6 +61,13 @@ impl ErrorKind {
                 "forbidden",
                 "접근 권한이 없습니다.",
                 "연결과 저장소 권한을 확인해 주세요.",
+                false,
+            ),
+            Self::ConsentRequired => (
+                S::FORBIDDEN,
+                "code_transfer_consent_required",
+                "코드를 외부 AI로 보내는 동의가 필요합니다.",
+                "프로젝트의 코드 전송 동의와 내 AI 전송 동의를 확인해 주세요.",
                 false,
             ),
             Self::BudgetExceeded => (

@@ -60,7 +60,8 @@
 - **[추론]** 운영 호출처가 생기면(#113·#114) 플래그가 꺼져 있어도 분석 job이 발췌를 보낼 수 있다. 지금은 호출처가 없어 전송은 일어나지 않는다. 그래서 P1이며 M3에 둔다.
 - **[제안]** 게이트만 만들 수 있는 허가 값을 호출 함수의 필수 인자로 하고, 호출 직전에 확인하며 worker도 플래그를 읽는다.
 - **[확인]** 2026-12-15 반영(#511 1단계): 허가 값 `TransferPermit`은 `Gate::permit`(플래그와 현재 동의)만 만들 수 있고 `CallContext`의 필수 필드라 허가 없는 호출은 컴파일되지 않는다. 이미지 파트는 C4 허가가 필요하고, 허가가 없으면 예약·provider 요청 없이 거부한다. 근거: `crates/domain/src/consent.rs`, `crates/domain/src/ai/mod.rs`, `crates/domain/tests/ai_transfer.rs`. worker(`run_worker`, `crates/app/src/main.rs`)는 API와 같은 플래그로 게이트를 만든다(코드로 확인, 테스트 없음).
-- **[미결정]** 저장소 코드 전송과 동의 항목(`ai_text`는 문서용)의 대응, job이 호출 직전에 snapshot을 읽어 허가를 만드는 연결(#500 PR B)은 #511에 남아 있다. 합성 데이터 평가용 `Gate::permit_synthetic`은 플래그만 확인하고 동의를 우회하므로, 운영 job에서 쓰지 않는 것은 규칙일 뿐 타입으로 막히지 않는다.
+- **[미결정]** 저장소 코드 전송과 동의 항목(`ai_text`는 문서용)의 대응, job이 호출 직전에 snapshot을 읽어 허가를 만드는 연결(#500 PR B)은 #511에 남아 있다. 합성 데이터 평가용 `Gate::permit_synthetic`은 플래그만 확인하고 동의를 우회하므로, 운영 job에서 쓰지 않는 것은 타입으로 막히지 않는다(아래 CI 검사가 `crates/*/src` 사용만 막는다).
+- **[확인]** 2026-12-16, 이 검사를 추가한 PR 기준(#511 결정 2, 로컬 `--self-test`와 저장소 실행으로 확인): `scripts/check_permit_synthetic.py`가 `crates/*/src`에서 정의 외 `permit_synthetic` 사용을 찾으면 CI(`docs` workflow)를 실패시킨다. 허용 위치는 `tests/`와 그 안의 golden eval이며, src 안 `#[cfg(test)]` 모듈도 허용하지 않는다.
 
 ### 3. [P2] 보안 헤더 없음, 비-https 쿠키 구성을 막지 않음 — [#510](https://github.com/zaewc/unfolding/issues/510)
 

@@ -399,6 +399,66 @@ pub async fn transition_connection(
     Ok(done.rows_affected() == 1)
 }
 
+/// What a deletion request did (#559).
+#[derive(Debug, PartialEq, Eq)]
+pub enum DeletionRequest {
+    /// The Project moved to `deleting` (generation + 1) and its jobs were stopped.
+    Started,
+    /// It was already `deleting`; nothing changed.
+    AlreadyDeleting,
+    /// Not the owner's, missing, or already `deleted`: indistinguishable on purpose.
+    NotFound,
+}
+
+/// The owner asks to delete a Project. One transaction locks the row, moves any live state
+/// (`active`, `suspended`, `disconnected`) to `deleting`, bumps the generation so stale
+/// guarded work is refused, and cancels queued jobs and asks running ones to stop, like a
+/// restriction does. Access is blocked at once because every read refuses `deleting`;
+/// removing the owned data and moving on to `deleted` is the worker's sweep (#67). No GitHub
+/// check: an owner who lost repository access must still be able to delete.
+pub async fn request_deletion(
+    pool: &PgPool,
+    owner_id: Uuid,
+    project_id: Uuid,
+) -> Result<DeletionRequest, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let state: Option<String> = sqlx::query_scalar(
+        "SELECT p.connection_state FROM projects p
+         JOIN project_members m ON m.project_id = p.id AND m.user_id = p.owner_id AND m.role = 'owner'
+         WHERE p.id = $1 AND p.owner_id = $2
+         FOR UPDATE OF p",
+    )
+    .bind(project_id)
+    .bind(owner_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    match state.as_deref() {
+        None | Some("deleted") => return Ok(DeletionRequest::NotFound),
+        Some("deleting") => return Ok(DeletionRequest::AlreadyDeleting),
+        Some(_) => {}
+    }
+    sqlx::query(
+        "UPDATE projects SET connection_state = 'deleting', generation = generation + 1,
+             updated_at = now()
+         WHERE id = $1",
+    )
+    .bind(project_id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "UPDATE jobs SET
+           state = CASE WHEN state = 'queued' THEN 'cancelled' ELSE state END,
+           finished_at = CASE WHEN state = 'queued' THEN now() ELSE finished_at END,
+           cancel_requested = true, updated_at = now()
+         WHERE project_id = $1 AND state IN ('queued', 'running')",
+    )
+    .bind(project_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(DeletionRequest::Started)
+}
+
 /// Applies stored denials to existing projects inside the caller's transaction, so the
 /// denial rows, the project restriction and the job cancellation commit or roll back
 /// together. Repository 0 suspends every active project of the installation; a positive

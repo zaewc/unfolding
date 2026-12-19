@@ -36,6 +36,9 @@ pub struct Config {
     pub preview_max_concurrent: usize,
     /// Request limits (#509), each `UNFOLDING_RATE_LIMIT_*` as `<burst>/<seconds>`.
     pub rate_limits: crate::rate_limit::Limits,
+    /// Platform trial AI account limits (#40, #69), `UNFOLDING_AI_*`. The per-user cap
+    /// is always set here; user-delegated accounts pass `None` instead.
+    pub ai_platform_limits: unfolding_domain::ai::budget::Limits,
 }
 
 #[derive(Debug)]
@@ -257,6 +260,7 @@ impl Config {
                     )?,
                 }
             },
+            ai_platform_limits: ai_platform_limits(&lookup)?,
         };
         // A single upload at the cap must fit in an empty quota.
         if config
@@ -270,6 +274,45 @@ impl Config {
         }
         Ok(config)
     }
+}
+
+/// Builds the platform trial account's AI limits for the job that calls AI. Defaults
+/// are proposals until #40 sets the numbers: the provider's public llm default
+/// (10,000 credits a day, one call at a time), a 20% margin and 2,000 credits a
+/// user a day (one initial analysis plus 20 lessons in the capacity scenario).
+fn ai_platform_limits(
+    lookup: &impl Fn(&str) -> Result<String, VarError>,
+) -> Result<unfolding_domain::ai::budget::Limits, String> {
+    let number = |name: &str, default: u64, range: std::ops::RangeInclusive<u64>| {
+        let raw = match lookup(name) {
+            Ok(value) => value,
+            Err(VarError::NotPresent) => return Ok(default),
+            Err(_) => return Err(format!("{name} must be valid Unicode")),
+        };
+        raw.parse::<u64>()
+            .ok()
+            .filter(|n| range.contains(n))
+            .ok_or(format!(
+                "{name} must be {} to {}",
+                range.start(),
+                range.end()
+            ))
+    };
+    Ok(unfolding_domain::ai::budget::Limits {
+        daily_micro_credits: number(
+            "UNFOLDING_AI_DAILY_MICRO_CREDITS",
+            10_000_000_000,
+            1..=u64::MAX,
+        )?,
+        concurrent_calls: number("UNFOLDING_AI_CONCURRENT_CALLS", 1, 1..=64)? as u32,
+        margin_percent: number("UNFOLDING_AI_MARGIN_PERCENT", 20, 0..=1_000)? as u32,
+        // No "off" value: the platform account always caps each user (fail closed).
+        user_daily_micro_credits: Some(number(
+            "UNFOLDING_AI_USER_DAILY_MICRO_CREDITS",
+            2_000_000_000,
+            1..=u64::MAX,
+        )?),
+    })
 }
 
 /// A bare http(s) origin: scheme, host (or `[v6]`) and optional port, nothing else.
@@ -548,6 +591,49 @@ mod tests {
             let pairs = [("UNFOLDING_RATE_LIMIT_AUTH", bad)];
             let error = Config::from_lookup(env(&pairs)).unwrap_err();
             assert!(error.contains("UNFOLDING_RATE_LIMIT_AUTH"), "{bad}");
+        }
+    }
+
+    #[test]
+    fn ai_platform_limits_default_and_validate() {
+        use unfolding_domain::ai::budget::Limits;
+        assert_eq!(
+            Config::from_lookup(env(&[])).unwrap().ai_platform_limits,
+            Limits {
+                daily_micro_credits: 10_000_000_000,
+                concurrent_calls: 1,
+                margin_percent: 20,
+                user_daily_micro_credits: Some(2_000_000_000),
+            }
+        );
+        let set = [
+            ("UNFOLDING_AI_DAILY_MICRO_CREDITS", "5000"),
+            ("UNFOLDING_AI_CONCURRENT_CALLS", "4"),
+            ("UNFOLDING_AI_MARGIN_PERCENT", "0"),
+            ("UNFOLDING_AI_USER_DAILY_MICRO_CREDITS", "300"),
+        ];
+        let limits = Config::from_lookup(env(&set)).unwrap().ai_platform_limits;
+        assert_eq!(
+            limits,
+            Limits {
+                daily_micro_credits: 5000,
+                concurrent_calls: 4,
+                margin_percent: 0,
+                user_daily_micro_credits: Some(300),
+            }
+        );
+        for (name, bad) in [
+            ("UNFOLDING_AI_DAILY_MICRO_CREDITS", "0"),
+            ("UNFOLDING_AI_DAILY_MICRO_CREDITS", "-1"),
+            ("UNFOLDING_AI_CONCURRENT_CALLS", "0"),
+            ("UNFOLDING_AI_CONCURRENT_CALLS", "65"),
+            ("UNFOLDING_AI_MARGIN_PERCENT", "1001"),
+            ("UNFOLDING_AI_USER_DAILY_MICRO_CREDITS", "0"),
+            ("UNFOLDING_AI_USER_DAILY_MICRO_CREDITS", ""),
+            ("UNFOLDING_AI_USER_DAILY_MICRO_CREDITS", "x"),
+        ] {
+            let error = Config::from_lookup(env(&[(name, bad)])).unwrap_err();
+            assert!(error.contains(name), "{name}={bad}");
         }
     }
 

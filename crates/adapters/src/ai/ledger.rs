@@ -38,6 +38,10 @@ fn error_code(kind: ErrorKind) -> &'static str {
 
 impl UsageLedger for PgLedger {
     async fn begin(&self, call: &CallStart, limits: Limits) -> Result<(), BeginError> {
+        // 상한이 있는 계정은 사용자를 모르는 호출을 계정 상태와 관계없이 먼저 거절한다(fail closed, #69).
+        if limits.user_daily_micro_credits.is_some() && call.user_id.is_none() {
+            return Err(BeginError::Refused(Refusal::UserRequired));
+        }
         let broken = |_: sqlx::Error| BeginError::Ledger;
         let mut tx = self.0.begin().await.map_err(broken)?;
         // 계정×서비스 lane 잠금. 트랜잭션이 끝나면 풀리므로 여러 워커의 검사와 삽입이
@@ -111,8 +115,8 @@ impl UsageLedger for PgLedger {
                 },
             }
         };
-        // 사용자별 상한(#69): 상한이 있는 계정에서 사용자를 아는 호출만 본다. 한 사용자의
-        // 사용액은 계정의 모든 서비스를 합치므로 lane 잠금과 별도로 사용자 잠금을 잡는다.
+        // 사용자별 상한(#69): 한 사용자의 사용액은 계정의 모든 서비스를 합치므로 lane 잠금과
+        // 별도로 사용자 잠금을 잡는다.
         if let (Some(_), Some(user)) = (limits.user_daily_micro_credits, &call.user_id) {
             sqlx::query(
                 "SELECT pg_advisory_xact_lock(hashtextextended($1, hashtextextended($2, 1)))",

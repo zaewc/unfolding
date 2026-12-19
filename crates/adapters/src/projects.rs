@@ -277,6 +277,68 @@ pub async fn read_project(
     .await
 }
 
+/// How one listed Project may be opened (#59). Stored state only: the live recheck of
+/// current GitHub access stays with the single read (`access_project` plus `Lister`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Listed {
+    /// Stored checks pass and the owner's access snapshot is fresh and holds the repository.
+    Available,
+    /// Suspended, disconnected, denied, unusable Integration or a stale access snapshot.
+    Blocked,
+    /// Cleanup is running (`deleting`).
+    DeletionPending,
+}
+
+#[derive(sqlx::FromRow)]
+struct ListedRow {
+    #[sqlx(flatten)]
+    project: Project,
+    available: bool,
+}
+
+/// The owner's Projects except `deleted`, newest first, at most `limit` rows. A Project is
+/// `Available` only under the same stored conditions as `read_project`, with a user access
+/// snapshot at most `max_age_secs` old that holds the repository.
+pub async fn list_projects(
+    pool: &PgPool,
+    owner_id: Uuid,
+    max_age_secs: f64,
+    limit: i64,
+) -> Result<Vec<(Project, Listed)>, sqlx::Error> {
+    let rows: Vec<ListedRow> = sqlx::query_as(concat!(
+        "SELECT p.*, COALESCE(p.connection_state = 'active' AND g.status = 'active'
+           AND g.verified_at IS NOT NULL AND i.status = 'active'
+           AND i.verified_at IS NOT NULL AND i.contents_read AND i.metadata_read
+           AND g.verified_at >= now() - make_interval(secs => $2)
+           AND p.repository_id = ANY(g.accessible_repository_ids)",
+        not_denied!("p.repository_id"),
+        ", false) AS available
+         FROM projects p
+         JOIN project_members m ON m.project_id = p.id AND m.user_id = p.owner_id
+         LEFT JOIN github_integrations g ON g.id = p.integration_id AND g.user_id = p.owner_id
+         LEFT JOIN github_installations i ON i.id = g.installation_id
+         WHERE p.owner_id = $1 AND m.role = 'owner' AND p.connection_state <> 'deleted'
+         ORDER BY p.created_at DESC, p.id
+         LIMIT $3"
+    ))
+    .bind(owner_id)
+    .bind(max_age_secs)
+    .bind(limit)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let listed = match (row.project.connection_state, row.available) {
+                (ConnectionState::Deleting, _) => Listed::DeletionPending,
+                (_, true) => Listed::Available,
+                (_, false) => Listed::Blocked,
+            };
+            (row.project, listed)
+        })
+        .collect())
+}
+
 pub struct ConnectionTransition {
     pub project_id: Uuid,
     pub owner_id: Uuid,

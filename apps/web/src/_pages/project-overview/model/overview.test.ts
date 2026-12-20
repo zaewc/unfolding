@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it, mock } from "node:test";
-import { readOverview } from "./overview.ts";
+import { readOverview as read } from "./overview.ts";
 
 // Synthetic contract-shaped data only.
 const id = "11111111-2222-4333-8444-555555555555";
@@ -26,13 +26,22 @@ const unpublished = { snapshot_id: null, target_sha: null };
 const json = (value: unknown, status = 200) =>
   new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
 
+type Access = Awaited<ReturnType<Parameters<typeof read>[4]>>;
+let reread: () => Promise<Access> = () => Promise.reject(new Error("no stub"));
+const readOverview = (b: string, c: string, i: string, p: typeof project) => read(b, c, i, p, reread);
+const active = (generation = 4): Access => ({ kind: "active", branch: "main", generation });
+
 /** Routes by path; each handler gets the attempt number so a retry can answer differently. */
-function stub(answer: { overview: (n: number) => Response; paths: (n: number) => Response }) {
-  const count = { overview: 0, paths: 0 };
+function stub(answer: { overview: (n: number) => Response; paths: (n: number) => Response; project?: () => Access }) {
+  const count = { overview: 0, paths: 0, project: 0 };
   mock.method(globalThis, "fetch", (input: string) => {
     const key = input.endsWith("/overview") ? "overview" : "paths";
     return Promise.resolve(answer[key](count[key]++));
   });
+  reread = () => {
+    count.project++;
+    return Promise.resolve((answer.project ?? active)());
+  };
   return count;
 }
 
@@ -76,22 +85,37 @@ describe("readOverview", () => {
       paths: (n) => json(n === 0 ? { ...paths, snapshot_id: "33333333-2222-4333-8444-555555555555" } : paths),
     });
     assert.equal((await readOverview(base, "c", id, project)).kind, "ready");
-    assert.deepEqual(count, { overview: 2, paths: 2 });
+    assert.deepEqual(count, { overview: 2, paths: 2, project: 1 });
   });
 
   const mismatches: [string, () => Response, () => Response, typeof project][] = [
     ["another snapshot", () => json(overview), () => json({ ...paths, snapshot_id: "33333333-2222-4333-8444-555555555555" }), project],
     ["another target SHA", () => json(overview), () => json({ ...paths, target_sha: "a".repeat(40) }), project],
-    ["another generation than the Project", () => json(overview), () => json(paths), { branch: "main", generation: 5 }],
+    ["a generation the Project never reaches", () => json({ ...overview, generation: 5 }), () => json({ ...paths, generation: 5 }), project],
     ["one published and one not", () => json(overview), () => json({ ...paths, ...unpublished, paths: [] }), project],
   ];
   for (const [name, a, b, p] of mismatches) {
     it(`never merges ${name}: it reads twice, then shows the error state`, async () => {
       const count = stub({ overview: a, paths: b });
       assert.deepEqual(await readOverview(base, "c", id, p), { kind: "error" });
-      assert.deepEqual(count, { overview: 2, paths: 2 });
+      assert.deepEqual(count, { overview: 2, paths: 2, project: 1 });
     });
   }
+
+  it("re-reads the Project when its generation moved after the page read it", async () => {
+    stub({ overview: () => json({ ...overview, generation: 5 }), paths: () => json({ ...paths, generation: 5 }), project: () => active(5) });
+    assert.equal((await readOverview(base, "c", id, project)).kind, "ready");
+  });
+
+  it("shows the Project's new state when it changed before the retry", async () => {
+    stub({ overview: () => json({ ...overview, generation: 5 }), paths: () => json(paths), project: () => ({ kind: "deleting" }) });
+    assert.deepEqual(await readOverview(base, "c", id, project), { kind: "deleting" });
+  });
+
+  it("rejects a snapshot_id that is not a UUID", async () => {
+    stub({ overview: () => json({ ...overview, snapshot_id: "s-1" }), paths: () => json(paths) });
+    assert.deepEqual(await readOverview(base, "c", id, project), { kind: "error" });
+  });
 
   const failures: [number, string, string][] = [
     [400, "invalid_request", "not-found"],

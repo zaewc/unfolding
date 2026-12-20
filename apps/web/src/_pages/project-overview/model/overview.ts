@@ -1,4 +1,5 @@
 import type { OverviewStateKind } from "@/widgets/project-overview-state";
+import type { ProjectAccess } from "@/entities/project";
 import { fetchAtlas, type AtlasRead } from "./atlas.ts";
 import { fetchLearningPaths, type PathsRead, type ReadFailure } from "./paths.ts";
 import type { ProjectOverviewView } from "./view";
@@ -50,11 +51,21 @@ export function toOverview(project: ProjectAccessed, projectId: string, atlas: A
 
 /**
  * Overview and paths are read together under `base` (…/projects/{id}). If they are not one
- * published snapshot, read once more, then give up with the error state (it asks to retry)
- * rather than merge two snapshots.
+ * published snapshot, read the Project and both again once (its generation may have moved),
+ * then give up with the error state (it asks to retry) rather than merge two snapshots.
  */
-export async function readOverview(base: string, cookie: string, projectId: string, project: ProjectAccessed): Promise<OverviewResult> {
+export async function readOverview(
+  base: string, cookie: string, projectId: string, first: ProjectAccessed, reread: () => Promise<ProjectAccess>,
+): Promise<OverviewResult> {
+  let project = first;
   for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt > 0) {
+      const access = await reread();
+      if (access.kind !== "active") {
+        return { kind: access.kind === "unavailable" ? "error" : access.kind };
+      }
+      project = access;
+    }
     const [atlas, paths] = await Promise.all([
       fetchAtlas(`${base}/overview`, cookie, projectId),
       fetchLearningPaths(`${base}/learning-paths`, cookie, projectId),

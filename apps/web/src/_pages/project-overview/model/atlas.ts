@@ -1,7 +1,7 @@
 // GET /projects/{project_id}/overview (contracts/project-overview.md, v1). No runtime
 // imports so node tests can load it; read.ts supplies the origin and cookie.
 import type { EvidenceLevel } from "@/entities/analysis-review";
-import { fetchRead, isCount, isObject, isText, SHA, type ReadFailure } from "./paths.ts";
+import { fetchRead, isCount, isObject, isText, isUuidText, SHA, type ReadFailure } from "./paths.ts";
 import type { AtlasEdge, AtlasNode, ProjectOverviewView } from "./view";
 
 export type AtlasRead =
@@ -62,7 +62,7 @@ export function readAtlas(body: unknown, projectId: string): AtlasRead {
   }
   const nodes = body.nodes.map(readNode);
   if (
-    !isText(body.snapshot_id) || typeof body.target_sha !== "string" || !SHA.test(body.target_sha) ||
+    !isUuidText(body.snapshot_id) || typeof body.target_sha !== "string" || !SHA.test(body.target_sha) ||
     !oneOf(COVERAGE, body.coverage) || nodes.includes(null)
   ) {
     return unavailable;

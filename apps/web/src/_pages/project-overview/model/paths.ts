@@ -4,6 +4,8 @@ import type { LearningPath, PathModule } from "./view";
 
 const TIMEOUT_MS = 5000;
 export const SHA = /^[0-9a-f]{40}$/i;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const isUuidText = (v: unknown): v is string => typeof v === "string" && UUID.test(v);
 
 /** Status mapping is the same as fetchProject (entities/project, #404). */
 export interface ReadFailure { readonly kind: "signed-out" | "not-found" | "revoked" | "deleting" | "unavailable" }
@@ -56,7 +58,7 @@ export function readPaths(body: unknown, projectId: string): PathsRead {
     return body.paths.length === 0 ? { kind: "empty", generation: body.generation } : unavailable;
   }
   const paths = body.paths.map(readPath);
-  if (!isText(body.snapshot_id) || typeof body.target_sha !== "string" || !SHA.test(body.target_sha) || paths.includes(null)) {
+  if (!isUuidText(body.snapshot_id) || typeof body.target_sha !== "string" || !SHA.test(body.target_sha) || paths.includes(null)) {
     return unavailable;
   }
   return {

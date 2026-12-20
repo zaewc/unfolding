@@ -39,7 +39,7 @@
 
 **[확인]** 웹은 #287의 프로젝트·generation과 두 읽기 응답의 `project_id/generation/snapshot_id/target_sha`를 각 응답에 있는 필드끼리 대조한다. 값이 어긋나면 합치지 않고 새로 조회한다. 같은 게시본에서 경로에 대응하는 노드가 없으면 기존처럼 subject를 표시한다. 기능 ID의 게시본 간 동일성은 #38 범위다.
 
-**[확인]** 2026-12-10 `overview.ts`는 아직 `not-connected`를 반환한다. `widgets/knowledge-atlas/model/graph.ts`는 합성 그래프를 쓰는 프로토타입이다. 실제 화면의 근거 enum과 표시 한도는 `view.ts`에 있다. **[확인]** 40/80 등 화면 표시 한도로 응답 그래프를 자르지 않는다.
+**[확인]** 2026-12-20 웹 연결(#54): `model/atlas.ts`가 이 응답을 엄격히 읽고(모르는 버전·enum·모양은 unavailable), `model/overview.ts`가 #287의 generation과 두 응답의 generation·`snapshot_id`·`target_sha`를 대조한다. 어긋나면 한 번 다시 읽고, 그래도 어긋나면 합치지 않고 error 상태를 보인다. `widgets/knowledge-atlas/model/graph.ts`는 합성 그래프를 쓰는 프로토타입이다. 실제 화면의 근거 enum과 표시 한도는 `view.ts`에 있다. **[확인]** 40/80 등 화면 표시 한도로 응답 그래프를 자르지 않는다.
 
 **[확인]** 2026-12-19 서버 route를 구현했다(`crates/app/src/project_overview.rs`, 읽기는 `adapters::project_overview::read`). 후보와 경로를 `guard_project` 아래 한 트랜잭션에서 읽어 같은 게시본으로 묶는다. 현재 구현의 범위는 다음과 같다. 범위 밖은 그 입력이 저장되기 전에는 값을 만들지 않는 규칙을 따른다.
 - 노드: 게시된 후보(기능·기술)와 경로에 나온 모듈. 후보에는 override를 적용하지 않는다(검토 결과는 analysis-review 계약의 몫). 모듈 노드는 `insufficient`·0, 설명은 빈 문자열.

@@ -3,20 +3,22 @@
 import type { LearningPath, PathModule } from "./view";
 
 const TIMEOUT_MS = 5000;
-const SHA = /^[0-9a-f]{40}$/i;
+export const SHA = /^[0-9a-f]{40}$/i;
 
 /** Status mapping is the same as fetchProject (entities/project, #404). */
+export type ReadFailure = { readonly kind: "signed-out" | "not-found" | "revoked" | "deleting" | "unavailable" };
+
 export type PathsRead =
-  | { readonly kind: "ready"; readonly snapshotId: string; readonly targetSha: string; readonly paths: readonly LearningPath[]; readonly completed: readonly string[] }
+  | { readonly kind: "ready"; readonly generation: number; readonly snapshotId: string; readonly targetSha: string; readonly paths: readonly LearningPath[]; readonly completed: readonly string[] }
   /** No published analysis yet: snapshot_id is null and paths is empty. Not an error. */
-  | { readonly kind: "empty" }
-  | { readonly kind: "signed-out" | "not-found" | "revoked" | "deleting" | "unavailable" };
+  | { readonly kind: "empty"; readonly generation: number }
+  | ReadFailure;
 
 type Body = Record<string, unknown>;
-const isObject = (v: unknown): v is Body => typeof v === "object" && v !== null && !Array.isArray(v);
-const isText = (v: unknown): v is string => typeof v === "string" && v !== "";
+export const isObject = (v: unknown): v is Body => typeof v === "object" && v !== null && !Array.isArray(v);
+export const isText = (v: unknown): v is string => typeof v === "string" && v !== "";
 const isTexts = (v: unknown): v is string[] => Array.isArray(v) && v.every(isText);
-const isCount = (v: unknown) => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+export const isCount = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 
 function readModule(v: unknown): PathModule | null {
   if (
@@ -51,7 +53,7 @@ export function readPaths(body: unknown, projectId: string): PathsRead {
     return unavailable;
   }
   if (body.snapshot_id === null && body.target_sha === null) {
-    return body.paths.length === 0 ? { kind: "empty" } : unavailable;
+    return body.paths.length === 0 ? { kind: "empty", generation: body.generation } : unavailable;
   }
   const paths = body.paths.map(readPath);
   if (!isText(body.snapshot_id) || typeof body.target_sha !== "string" || !SHA.test(body.target_sha) || paths.includes(null)) {
@@ -59,6 +61,7 @@ export function readPaths(body: unknown, projectId: string): PathsRead {
   }
   return {
     kind: "ready",
+    generation: body.generation,
     snapshotId: body.snapshot_id,
     targetSha: body.target_sha,
     paths: paths as LearningPath[],
@@ -75,7 +78,8 @@ async function errorCode(response: Response): Promise<unknown> {
   }
 }
 
-export async function fetchLearningPaths(url: string, cookie: string, projectId: string): Promise<PathsRead> {
+/** One GET with the session cookie; 200 goes to `parse`, every other answer maps to a failure. */
+export async function fetchRead<T>(url: string, cookie: string, parse: (body: unknown) => T): Promise<T | ReadFailure> {
   try {
     const response = await fetch(url, {
       headers: { cookie },
@@ -84,7 +88,7 @@ export async function fetchLearningPaths(url: string, cookie: string, projectId:
     });
     switch (response.status) {
       case 200:
-        return readPaths(await response.json(), projectId);
+        return parse(await response.json());
       case 400:
       case 404:
         return { kind: "not-found" };
@@ -102,3 +106,6 @@ export async function fetchLearningPaths(url: string, cookie: string, projectId:
     return { kind: "unavailable" };
   }
 }
+
+export const fetchLearningPaths = (url: string, cookie: string, projectId: string): Promise<PathsRead> =>
+  fetchRead(url, cookie, (body) => readPaths(body, projectId));

@@ -55,6 +55,7 @@ describe("fetchLearningPaths", () => {
     assert.deepEqual(calls[0]?.init?.headers, { cookie: "unfolding_session=tok" });
     assert.deepEqual(result, {
       kind: "ready",
+      generation: 4,
       snapshotId: body.snapshot_id,
       targetSha: sha,
       paths: [
@@ -70,7 +71,7 @@ describe("fetchLearningPaths", () => {
 
   it("reads no published analysis as empty, not as an error", async () => {
     stub(() => json({ ...body, snapshot_id: null, target_sha: null, paths: [], progress: { completed_concepts: [], needs_reverification: [] } }));
-    assert.deepEqual(await fetchLearningPaths(url, "c", id), { kind: "empty" });
+    assert.deepEqual(await fetchLearningPaths(url, "c", id), { kind: "empty", generation: 4 });
   });
 
   const cases: [string, () => Response, string][] = [

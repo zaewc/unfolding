@@ -6,7 +6,7 @@ const TIMEOUT_MS = 5000;
 export const SHA = /^[0-9a-f]{40}$/i;
 
 /** Status mapping is the same as fetchProject (entities/project, #404). */
-export type ReadFailure = { readonly kind: "signed-out" | "not-found" | "revoked" | "deleting" | "unavailable" };
+export interface ReadFailure { readonly kind: "signed-out" | "not-found" | "revoked" | "deleting" | "unavailable" }
 
 export type PathsRead =
   | { readonly kind: "ready"; readonly generation: number; readonly snapshotId: string; readonly targetSha: string; readonly paths: readonly LearningPath[]; readonly completed: readonly string[] }

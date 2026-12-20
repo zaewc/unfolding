@@ -31,9 +31,9 @@ afterEach(() => {
 describe("fetchAtlas", () => {
   it("sends the session cookie without caching and keeps every node and edge", async () => {
     const calls: { url: string; init?: RequestInit }[] = [];
-    mock.method(globalThis, "fetch", async (input: string, init?: RequestInit) => {
+    mock.method(globalThis, "fetch", (input: string, init?: RequestInit) => {
       calls.push({ url: input, init });
-      return json(body);
+      return Promise.resolve(json(body));
     });
     assert.deepEqual(await fetchAtlas(url, "unfolding_session=tok", id), {
       kind: "ready", generation: 4, name: null, snapshotId: body.snapshot_id, targetSha: sha, coverage: "partial", nodes: [login, state], edges: [learns],
@@ -43,7 +43,7 @@ describe("fetchAtlas", () => {
   });
 
   it("reads an unpublished project as empty", async () => {
-    mock.method(globalThis, "fetch", async () => json({ ...body, snapshot_id: null, target_sha: null, coverage: null, nodes: [], edges: [] }));
+    mock.method(globalThis, "fetch", () => Promise.resolve(json({ ...body, snapshot_id: null, target_sha: null, coverage: null, nodes: [], edges: [] })));
     assert.deepEqual(await fetchAtlas(url, "c", id), { kind: "empty", generation: 4 });
   });
 
@@ -58,7 +58,7 @@ describe("fetchAtlas", () => {
   ];
   for (const [status, code, kind] of cases) {
     it(`maps ${status} ${code} to ${kind}`, async () => {
-      mock.method(globalThis, "fetch", async () => json({ error: { code } }, status));
+      mock.method(globalThis, "fetch", () => Promise.resolve(json({ error: { code } }, status)));
       assert.deepEqual(await fetchAtlas(url, "c", id), { kind });
     });
   }

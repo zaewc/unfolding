@@ -20,16 +20,16 @@ export type AtlasRead =
   | { readonly kind: "empty"; readonly generation: number }
   | ReadFailure;
 
-const KINDS = ["feature", "technology", "module"];
+const KINDS: readonly AtlasNode["kind"][] = ["feature", "technology", "module"];
 const LEVELS: readonly EvidenceLevel[] = ["direct", "partial", "insufficient"];
-const RELATIONS = ["uses", "learns", "prerequisite"];
-const COVERAGE = ["complete", "partial", "stale"];
-const oneOf = <T extends string>(all: readonly string[], v: unknown): v is T => typeof v === "string" && all.includes(v);
+const RELATIONS: readonly AtlasEdge["relation"][] = ["uses", "learns", "prerequisite"];
+const COVERAGE: readonly ProjectOverviewView["coverage"][] = ["complete", "partial", "stale"];
+const oneOf = <T extends string>(all: readonly T[], v: unknown): v is T => (all as readonly unknown[]).includes(v);
 
 function readNode(v: unknown): AtlasNode | null {
   if (
-    !isObject(v) || !isText(v.id) || !oneOf<AtlasNode["kind"]>(KINDS, v.kind) || !isText(v.name) ||
-    typeof v.summary !== "string" || !oneOf<EvidenceLevel>(LEVELS, v.evidence) || !isCount(v.references)
+    !isObject(v) || !isText(v.id) || !oneOf(KINDS, v.kind) || !isText(v.name) ||
+    typeof v.summary !== "string" || !oneOf(LEVELS, v.evidence) || !isCount(v.references)
   ) {
     return null;
   }
@@ -39,7 +39,7 @@ function readNode(v: unknown): AtlasNode | null {
 function readEdge(v: unknown, ids: ReadonlySet<string>): AtlasEdge | null {
   if (
     !isObject(v) || !isText(v.from) || !isText(v.to) || !ids.has(v.from) || !ids.has(v.to) ||
-    !oneOf<AtlasEdge["relation"]>(RELATIONS, v.relation) || typeof v.verified !== "boolean"
+    !oneOf(RELATIONS, v.relation) || typeof v.verified !== "boolean"
   ) {
     return null;
   }
@@ -63,11 +63,12 @@ export function readAtlas(body: unknown, projectId: string): AtlasRead {
   const nodes = body.nodes.map(readNode);
   if (
     !isText(body.snapshot_id) || typeof body.target_sha !== "string" || !SHA.test(body.target_sha) ||
-    !oneOf<ProjectOverviewView["coverage"]>(COVERAGE, body.coverage) || nodes.includes(null)
+    !oneOf(COVERAGE, body.coverage) || nodes.includes(null)
   ) {
     return unavailable;
   }
-  const ids = new Set(nodes.map((n) => n!.id));
+  const valid = nodes as AtlasNode[];
+  const ids = new Set(valid.map((n) => n.id));
   const edges = body.edges.map((e) => readEdge(e, ids));
   // Node IDs are unique across kinds (the server closes a collision with 500); edges must land on known nodes.
   if (ids.size !== nodes.length || edges.includes(null)) {
@@ -80,7 +81,7 @@ export function readAtlas(body: unknown, projectId: string): AtlasRead {
     snapshotId: body.snapshot_id,
     targetSha: body.target_sha,
     coverage: body.coverage,
-    nodes: nodes as AtlasNode[],
+    nodes: valid,
     edges: edges as AtlasEdge[],
   };
 }

@@ -15,10 +15,10 @@ const overview = {
   contract_version: 1, project_id: id, generation: 4, display_name: null,
   snapshot_id: snapshot, target_sha: sha, coverage: "partial", nodes: [login, state], edges: [edge],
 };
-const module = { concept: "react.state", role: "evidenced", prerequisites: [], links: { features: ["login"], technologies: [] } };
+const mod = { concept: "react.state", role: "evidenced", prerequisites: [], links: { features: ["login"], technologies: [] } };
 const paths = {
   contract_version: 1, project_id: id, generation: 4, snapshot_id: snapshot, target_sha: sha,
-  paths: [{ kind: "feature", subject: "login", catalog_version: 1, modules: [module] }],
+  paths: [{ kind: "feature", subject: "login", catalog_version: 1, modules: [mod] }],
   progress: { completed_concepts: [], needs_reverification: [] },
 };
 const unpublished = { snapshot_id: null, target_sha: null };
@@ -29,9 +29,9 @@ const json = (value: unknown, status = 200) =>
 /** Routes by path; each handler gets the attempt number so a retry can answer differently. */
 function stub(answer: { overview: (n: number) => Response; paths: (n: number) => Response }) {
   const count = { overview: 0, paths: 0 };
-  mock.method(globalThis, "fetch", async (input: string) => {
+  mock.method(globalThis, "fetch", (input: string) => {
     const key = input.endsWith("/overview") ? "overview" : "paths";
-    return answer[key](count[key]++);
+    return Promise.resolve(answer[key](count[key]++));
   });
   return count;
 }

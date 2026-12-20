@@ -28,6 +28,25 @@ const reviewBody = () => JSON.stringify({
   candidates: REVIEW_CANDIDATES, overrides: reviewOverrides,
 });
 
+// Synthetic project overview (contracts/project-overview.md) joined with its learning paths.
+const OVERVIEW_SNAPSHOT = { snapshot_id: "00000000-0000-4000-8000-0000000000bb", target_sha: "4f2c9a1e7b3d5c6a8e0f1b2c3d4e5f6a7b8c9d0e" };
+const overviewBody = () => JSON.stringify({
+  contract_version: 1, project_id: REVIEW_PROJECT, generation: 1, display_name: null, ...OVERVIEW_SNAPSHOT, coverage: "partial",
+  nodes: [
+    ...REVIEW_CANDIDATES.map((c) => ({ ...c, summary: "" })),
+    { id: "http.session", kind: "module", name: "http.session", summary: "", evidence: "insufficient", references: 0 },
+  ],
+  edges: [{ from: "f-login", to: "http.session", relation: "learns", verified: false }],
+});
+const pathsBody = () => JSON.stringify({
+  contract_version: 1, project_id: REVIEW_PROJECT, generation: 1, ...OVERVIEW_SNAPSHOT,
+  paths: [{
+    kind: "feature", subject: "f-login", catalog_version: 1,
+    modules: [{ concept: "http.session", role: "evidenced", prerequisites: [], links: { features: ["f-login"], technologies: [] } }],
+  }],
+  progress: { completed_concepts: [], needs_reverification: [] },
+});
+
 const SCENES = [
   { name: "signed-out", path: "/" },
   { name: "login-cancelled", path: "/?login=cancelled" },
@@ -50,6 +69,7 @@ const SCENES = [
   { name: "connect-app-unavailable", path: "/connect/github?result=app-unavailable", cookie: "good-token" },
   { name: "connect-refused", path: "/connect/github?result=refused", cookie: "good-token" },
   { name: "review", path: REVIEW_PATH, cookie: "good-token" },
+  { name: "project-overview", path: `/projects/${REVIEW_PROJECT}`, cookie: "good-token" },
   { name: "connect-connected", path: "/connect/github?result=connected", cookie: "good-token" },
   {
     name: "connect-connected-integration",
@@ -106,6 +126,10 @@ function startFakeApi() {
       response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
         project_id: REVIEW_PROJECT, repository_id: 1, branch: "main", generation: 1, connection_state: "active",
       }));
+    } else if (session !== undefined && request.url === `/projects/${REVIEW_PROJECT}/overview`) {
+      response.writeHead(200, { "content-type": "application/json" }).end(overviewBody());
+    } else if (session !== undefined && request.url === `/projects/${REVIEW_PROJECT}/learning-paths`) {
+      response.writeHead(200, { "content-type": "application/json" }).end(pathsBody());
     } else if (session !== undefined && request.url === `/projects/${REVIEW_PROJECT}/analysis-review` && request.method === "GET") {
       response.writeHead(200, { "content-type": "application/json" }).end(reviewBody());
     } else if (session !== undefined && request.url === `/projects/${REVIEW_PROJECT}/analysis-review/overrides` && request.method === "POST") {

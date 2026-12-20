@@ -45,7 +45,7 @@ export async function ProjectOverviewPage({ params, searchParams }: {
   }
   // D4 context stays in the URL; no restore, redirect or ID claim before authorized data exists.
   if (!token) { redirect("/"); }
-  const result = await readProjectOverview(token, projectId);
+  const result = await readProjectOverview(token, projectId, access);
   if (result.kind === "signed-out") { redirect("/"); }
   return result.kind === "ready" ? <OverviewContent view={result.view} context={context} /> : <OverviewState state={result.kind} />;
 }

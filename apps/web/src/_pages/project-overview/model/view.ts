@@ -1,5 +1,5 @@
-// [제안] Project Overview view model, pending the HTTP contract. Shapes follow
-// crates/domain learning/path.rs, learning/progress.rs and analysis/review.rs.
+// Project Overview view model, filled from contracts/project-overview.md and learning-paths.md
+// (model/overview.ts). Shapes follow crates/domain learning/path.rs, learning/progress.rs and analysis/review.rs.
 import type { EvidenceLevel } from "@/entities/analysis-review";
 
 export type NodeKind = "feature" | "technology" | "module";

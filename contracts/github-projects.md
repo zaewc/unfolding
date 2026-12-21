@@ -74,7 +74,7 @@ suspended→active/disconnected/deleting, disconnected→active(#378 추가)/del
 연결 상태를 바꾸지 않고 차단 기록만으로 즉시 막는다.
 
 **[확인]** 2026-12-01 #31 소유자 답변으로 위 #279 당시 보관 미결정은 갱신됐다.
-repo/설치/Project 메타데이터도 해제·삭제 즉시 접근 차단, 주 데이터 7일 이내 삭제 목표다(#101).
+repo/설치/Project 메타데이터도 해제·삭제 즉시 접근 차단, 주 데이터 5일 이내 삭제 목표다(#101, 2026-12-21 #588로 7일에서 줄임).
 게이트 전 합성/공개 저장소만 허용하며 실제 비공개 메타데이터도 제외한다.
 HTTP·ApiError·분석 시작·회수 이벤트 처리·물리 삭제 실행은 이 슬라이스에 없다(#286/#287 후속).
 
@@ -406,7 +406,7 @@ App 설정 없이도 route가 열린다. 설치 행과 다른 사용자의 Integ
 **[추론]** 저장된 토큰이 없으므로 서비스가 GitHub 쪽 grant를 폐기할 수단이 없다. App 설치는 다른 사용자와 공유될 수 있어 서비스가 제거하지 않으며,
 제거는 GitHub 계정 소유자가 GitHub에서 한다(GitHub 문서로 아직 확인하지 않음).
 
-**[확인]** 2026-11-30 #101 결정(`docs/security/developer-data-privacy.md` #101 절): 연결 해제 시 즉시 접근 차단 후 삭제를 시작하며 주 데이터 삭제 목표는 최대 7일이다.
+**[확인]** 2026-11-30 #101 결정(`docs/security/developer-data-privacy.md` #101 절): 연결 해제 시 즉시 접근 차단 후 삭제를 시작하며 주 데이터 삭제 목표는 최대 7일이다(2026-12-21 #588로 5일).
 **[미결정]** 삭제 구현·캐시 무효화·물리 삭제는 #379/#67 인계 범위다. "즉시 완전 삭제"를 표시하지 않으며 백업은 자체 만료 주기를 따른다.
 
 ## #553 연결 상태 조회 `GET /integrations/github`
@@ -444,5 +444,5 @@ GitHub를 호출하지 않는 저장된 상태이므로 `active`가 현재 접�
 - 이미 `deleting`이면 아무것도 바꾸지 않고 같은 202다(멱등).
 - 다른 사용자의 Project, 없는 ID, 형식이 잘못된 ID, `deleted`는 구분되지 않는 같은 404다. 응답과 로그에 저장소 이름·ID를 싣지 않는다.
 - GitHub 접근을 다시 확인하지 않는다. 저장소 접근을 잃은 소유자도 삭제할 수 있다.
-- 요청 즉시 모든 Project 읽기는 `deleting`을 거부한다(503 `deletion_pending`). 소유 데이터 삭제와 `deleted` 전환은 worker sweep(#67)의 일이며 목표는 #101의 7일이다. 이 PR은 sweep을 포함하지 않는다.
+- 요청 즉시 모든 Project 읽기는 `deleting`을 거부한다(503 `deletion_pending`). 소유 데이터 삭제와 `deleted` 전환은 worker sweep(#67)의 일이며 목표는 #101의 5일이다(#588). 이 PR은 sweep을 포함하지 않는다.
 근거: `crates/app/tests/projects.rs`(`the_owner_starts_deletion_and_access_stops_at_once`, `an_owner_who_lost_repository_access_can_still_delete`).

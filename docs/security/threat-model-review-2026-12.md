@@ -36,7 +36,7 @@
 | 20 | 외부 전송 플래그 `UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED`: 기본 `false`, 동의 부여 route가 플래그 off일 때 `ai_text`·`ai_image` 부여를 403으로 거부, 이미지는 별도 플래그 | 확인 | `config.rs:139-152,161-175`, `consent.rs:157-159`, `domain/src/consent.rs:135-175` |
 | 21 | 외부 전송 게이트가 AI 호출 경계에서 강제됨 | **부분** | 2026-12-15 점검 때는 플래그가 동의 route에서만 읽혔다. 이후 `ai::complete`/`complete_parts`가 `CallContext.permit`(`TransferPermit`, `Gate::permit`만 발급)을 필수로 받고, 이미지 파트는 C4 허가가 없으면 예약·호출 전에 `ai_transfer_not_permitted`로 거부하며, worker도 플래그를 읽는다(`domain/tests/ai_transfer.rs`, worker 연결은 `main.rs`에서 코드로 확인). 저장소 코드 전송을 어떤 동의 항목에 묶을지와 job 연결은 남았다 → [#511](https://github.com/zaewc/unfolding/issues/511) |
 | 22 | 계정 삭제: 접근 차단 → 동의 철회 → 자격 삭제 → job 취소·fence → 사용자 행 삭제(FK cascade)+PII 없는 tombstone, 단계 재시도 sweeper | 확인 | `crates/adapters/src/account_deletion.rs:1-30,91-182`, `crates/app/src/worker.rs:105-120`, `crates/app/src/account.rs:1-25` |
-| 23 | 보관 만료·정리: 문서 만료 sweeper, 동의 철회 시 문서·파싱 삭제, 죽은 세션·연결 state 정리, 차단 6일 후 분석 snapshot·진척도 정리 | 확인 | `document_store.rs:189-196`, `consent_store.rs:186`, `document_parse_store.rs:332`, `crates/app/src/purge.rs:15-50`, `analysis_snapshots.rs:308-317` |
+| 23 | 보관 만료·정리: 문서 만료 sweeper, 동의 철회 시 문서·파싱 삭제, 죽은 세션·연결 state 정리, 차단 6일(2026-12-21 #588로 4일) 후 분석 snapshot·진척도 정리 | 확인 | `document_store.rs:189-196`, `consent_store.rs:186`, `document_parse_store.rs:332`, `crates/app/src/purge.rs:15-50`, `analysis_snapshots.rs:308-317` |
 | 24 | 차단된 Project의 요약 캐시·Analysis Review override 정리와 Project 삭제 경로 | 갭 | `PgSummaryCache::delete_project`(`ai/summary_cache.rs:52`)는 테스트(`adapters/tests/summary_cache.rs:202`)에서만 호출되고 `purge_once`(`purge.rs:20-50`)에 없다. `review_overrides`도 같다. `DELETE FROM projects`도 없다. 지금은 요약을 저장하는 운영 경로가 없어 남는 데이터가 없다(**추론**). 이미 [#67](https://github.com/zaewc/unfolding/issues/67)의 범위("스냅샷·발췌·요약·진척도 삭제")라 새 이슈를 만들지 않았다 |
 | 25 | 로그·감사·사용량·`jobs`·`development_events` 보관 기간 | 추론 | 정리 코드가 없다(`DELETE FROM` 전수: 위 23·`jobs`는 계정 삭제 때만). 감사·사용량 기간은 2026-12-15 #101에서 180일 잠정(법률 검토 대기)으로 정해졌고, 그 밖의 기간은 **[미결정]**이라 갭으로 세지 않았다. payload에는 delivery/문서 ID만 있다(`webhook.rs:114`, `document_parse.rs`) |
 | 26 | 오류 응답이 내용을 노출하지 않음 | 확인 | 고정 코드·문구·요청 ID(`error.rs:130-153`). 문서·파서·마스커 route 출력 점검은 #303에서 수행. `Query`/`Path` 추출 거부는 axum 기본 응답이지만 사용자가 보낸 값 외 내용이 없다(`document.rs:111`) |
@@ -76,7 +76,7 @@
 
 ### 4. [P2] 차단·삭제된 Project의 파생 캐시 정리 누락 — 기존 [#67](https://github.com/zaewc/unfolding/issues/67)
 
-- **[확인]** 요약 캐시 삭제 함수가 운영 경로에서 호출되지 않고 `review_overrides`는 정리 대상이 아니다(위 24). #101의 "주 데이터 삭제 목표 7일"을 요약·override에는 지금 적용하지 못한다. 요약을 저장하는 운영 경로가 아직 없어 잔존 데이터는 없다(**추론**).
+- **[확인]** 요약 캐시 삭제 함수가 운영 경로에서 호출되지 않고 `review_overrides`는 정리 대상이 아니다(위 24). #101의 "주 데이터 삭제 목표 7일"(2026-12-21 #588로 5일)을 요약·override에는 지금 적용하지 못한다. 요약을 저장하는 운영 경로가 아직 없어 잔존 데이터는 없다(**추론**).
 - **[제안]** #67의 "삭제 후 잔존 데이터 점검" 범위에서 처리한다. 새 이슈는 만들지 않았다.
 
 ### 5. 낮음 · 기록만

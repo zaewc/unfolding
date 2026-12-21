@@ -1,32 +1,39 @@
-/** Response headers for every web route (#510). Read by `next.config.ts`. */
+/** Response headers for every web route (#510, #583). */
+
+/** A fresh base64 nonce from 16 crypto-random bytes. Never cache or log it. */
+export function newNonce(): string {
+  return Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("base64");
+}
 
 /**
- * Report-only for now: SSR emits `style` attributes and Next.js inline scripts,
- * so enforcing needs nonces or `'unsafe-inline'` first (owner decision, #510).
- * No report endpoint yet; violations appear only in the browser console.
+ * Enforced CSP, built per request by `proxy.ts` (#583). Next.js reads the nonce
+ * from this header on the request and puts it on its own scripts. Styles keep
+ * `'unsafe-inline'`: SSR `style="..."` attributes cannot carry a nonce, and a
+ * nonce in style-src would make browsers ignore `'unsafe-inline'`. Dev adds
+ * `'unsafe-eval'`, which React needs only in development.
  */
-export const CSP_REPORT_ONLY = [
-  "default-src 'self'",
-  "script-src 'self'",
-  "style-src 'self'",
-  "img-src 'self' data:",
-  "font-src 'self'",
-  "connect-src 'self'",
-  "object-src 'none'",
-  "base-uri 'self'",
-  "form-action 'self'",
-  "frame-ancestors 'none'",
-].join("; ");
+export function contentSecurityPolicy(nonce: string, dev = false): string {
+  return [
+    "default-src 'self'",
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${dev ? " 'unsafe-eval'" : ""}`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data:",
+    "font-src 'self'",
+    "connect-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join("; ");
+}
 
 interface Header {
   key: string;
   value: string;
 }
 
+/** Static headers from `next.config.ts`. The CSP comes from `proxy.ts`. */
 export const SECURITY_HEADERS: Header[] = [
-  // frame-ancestors is ignored in report-only, so it is enforced on its own.
-  { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
-  { key: "Content-Security-Policy-Report-Only", value: CSP_REPORT_ONLY },
   { key: "X-Frame-Options", value: "DENY" },
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },

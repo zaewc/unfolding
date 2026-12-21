@@ -358,6 +358,10 @@ GUI 도구(VS Code의 커밋 버튼 등)에서 `pnpm`·`cargo`를 못 찾으면 
 **[확인]** 2026-11-29 GitHub 호스트 러너(ubuntu-latest)에서 같은 명령이 Chrome을 찾아 40회 검사·위반 0건으로 통과했다(PR #169의 CI 로그).
 **[미결정]** 자동 검사는 WCAG의 일부만 잡는다. 스크린 리더로 읽기·줌 확대·실제 OS 설정 전환은 사람이 확인해야 하며 아직 하지 않았다.
 
+## 웹 CSP nonce — #583
+
+**[확인]** 2026-12-21 웹은 `apps/web/proxy.ts`에서 요청마다 nonce를 만들어 `Content-Security-Policy`를 강제한다(정책 값은 `apps/web/src/_app/security-headers.ts`). Next.js가 nonce를 자기 스크립트에 붙이므로 스크립트에 할 일은 없다. 인라인 `<script>`나 외부 스크립트를 새로 넣으면 막힌다. 꼭 필요하면 `headers()`의 `Content-Security-Policy`에서 nonce를 읽어 `nonce` 속성으로 넘긴다. `next dev`는 React가 `eval`을 쓰므로 `'unsafe-eval'`을 더한다. 모든 페이지는 루트 레이아웃의 `dynamic = "force-dynamic"`으로 요청마다 렌더링한다(정적 페이지에는 nonce를 넣을 수 없다). 근거와 렌더링 영향은 [위협 모델 점검](security/threat-model-review-2026-12.md) #29 참고.
+
 ## 계정 삭제 — #256
 
 **[확인]** 2026-12-01 `DELETE /account`(Origin·세션 쿠키 규칙은 로그아웃·동의와 같고 사용자는 쿠키로만 정한다)가 삭제를 시작한다.

@@ -1,5 +1,5 @@
 {
-  "contract_version": "inventory-v1",
+  "contract_version": "inventory-v2",
   "max_file_bytes": 1048576,
   "user_exclude": ["docs/generated/**"],
   "vendor_dirs": ["node_modules/", "vendor/", "third_party/"],

@@ -330,6 +330,8 @@ repo 해제 시 해당 코드·근거·캐시·관련 파생 학습을 제거/�
 `Outcome::Include.masked_content`, `SourceFile`(파일 요약), 기능 매퍼의 코드 입력, 요약 배치의 조각(`Masked::chunks`)과 줄 번호 붙이기(`Masked::numbered`)가 모두 이 타입을 쓰며, 요청 JSON에는 `Serialize`로 그대로 들어간다. 근거: `crates/domain/src/analysis/extraction/inventory.rs` 테스트, 전체 워크스페이스 컴파일.
 **[확인]** 2026-12-17 #569: `ai::Message.content`는 비공개이고 만드는 길은 `Message::instruction`(정적 문자열만), `Message::data`(구조화 JSON, 코드는 `Masked`로 직렬화), `Message::text`(코드가 아닌 자유 텍스트, 검색 가능한 명시 생성자)뿐이다. 필드 리터럴은 컴파일되지 않는다(`compile_fail` doctest).
 **[확인]** 남은 한계: `Message::data`의 JSON이나 `Message::text`에 날 코드 문자열을 직접 넣는 것까지 컴파일러가 막지는 못한다(경로·이름 같은 문자열도 같은 `String`이기 때문). 리뷰는 `Message::text` 사용처와 `data`의 코드 필드가 `Masked`인지 본다.
+**[확인]** 2026-12-21 #586: `mask`는 secret과 함께 이메일 주소, 전화번호(국내·국제 형식), 주민등록번호 형식을 `[REDACTED:<rule>]`로 바꾼다(inventory-v2, 규칙은 [fixture README](../../tests/fixtures/analysis/README.md#탐지-규칙)). 파일 요약 요청에는 묶음 id·경로·마스킹된 내용만 들어가고 커밋 작성자·GitHub 사용자 ID·저장소 URL 필드는 없다(테스트 `provider_request_carries_masked_content_and_no_identity_fields`, 기능 매퍼·기술 분석 요청은 코드 검색으로 같은 필드가 없음을 확인).
+**[확인]** 한계: 사람 이름, 주소, 파일 내용 속 저장소 URL(예: `package.json`의 `repository`), 경로에 든 사용자 이름은 형식으로 잡지 못해 그대로 나간다. 이 마스킹은 위험을 줄일 뿐 익명화가 아니다. `x@w.mean` 같은 코드 조각이 이메일로 잘못 가려질 수 있다.
 **[확인]** 이 이슈(#531)가 닫히기 전에는 실제 저장소를 대상으로 외부 전송 스위치(`UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED`)를 켜지 않는다. #500 PR B(첫 호출부)도 같은 조건을 따른다.
 
 ## 소유자 결정 (2026-12-01)

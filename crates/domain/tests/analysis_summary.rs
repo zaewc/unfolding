@@ -258,3 +258,30 @@ const GATE: Gate = Gate {
     external_image_enabled: false,
 };
 const PERMIT: TransferPermit = GATE.permit_synthetic(ConsentItem::AiText).unwrap();
+
+/// #586: 공급자로 가는 요청에는 마스킹된 내용과 경로·묶음 id만 있다. 이메일·전화번호 원문,
+/// 커밋 작성자나 저장소 주소 같은 필드는 없다.
+#[tokio::test]
+async fn provider_request_carries_masked_content_and_no_identity_fields() {
+    let (provider, cache) = (Echo::default(), Memory::default());
+    let files = [file("users.ts", "9", "// a@example.com 010-1234-5678\n")];
+    run(&provider, &cache, "p", &files).await;
+
+    let requests = provider.requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    let sent: Vec<serde_json::Value> = serde_json::from_str(&requests[0]).unwrap();
+    for item in &sent {
+        let mut keys: Vec<&str> = item
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["content", "id", "path"]);
+    }
+    assert!(!requests[0].contains("a@example.com"));
+    assert!(!requests[0].contains("010-1234-5678"));
+    assert!(requests[0].contains("[REDACTED:email_address]"));
+    assert!(requests[0].contains("[REDACTED:phone_number]"));
+}

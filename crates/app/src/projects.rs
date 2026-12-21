@@ -310,7 +310,7 @@ async fn create<P: InstallationTokenProvider + Send + Sync + 'static>(
 /// session rules as `DELETE /account`. 202 `{"state":"deleting"}` for a started or repeated
 /// request; 404 for another user's, a missing or an already deleted Project, all the same
 /// body. Access stops at once (every read refuses `deleting`); the worker removes the owned
-/// data and finishes (#67, retention target 7 days, #101). No repository identity in the
+/// data and finishes (#67, retention target 5 days, #101). No repository identity in the
 /// response or logs, and no live GitHub check.
 async fn remove<P: InstallationTokenProvider + Send + Sync + 'static>(
     State(state): State<Arc<ProjectState<P>>>,

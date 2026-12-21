@@ -16,10 +16,18 @@ use unfolding_adapters::{
     sessions,
 };
 
-/// #101: derived data of a blocked project is deleted within 7 days of the block. The
-/// purge interval is at most one day (`config`), so deleting after 6 days keeps the
-/// deletion inside 7 days.
-pub const BLOCKED_RETENTION: Duration = Duration::from_secs(6 * 24 * 60 * 60);
+/// #101, #588: derived data of a blocked project is deleted within 5 days of the block.
+/// Rows blocked for longer than this are removed by the next pass. Passes start at most
+/// one interval apart (`config::MAX_PURGE_INTERVAL_SECS`) plus the time a pass takes, so
+/// 3.5 days leaves `PASS_BUDGET` for pass duration and drift. This is a target: it holds
+/// while a worker runs and its passes succeed (a failed pass retries at the next tick).
+pub const BLOCKED_RETENTION: Duration = Duration::from_secs((3 * 24 + 12) * 60 * 60);
+
+/// Time reserved for a pass's own duration and scheduling drift.
+pub const PASS_BUDGET: Duration = Duration::from_secs(12 * 60 * 60);
+
+/// The deletion target `BLOCKED_RETENTION`, the interval and `PASS_BUDGET` stay inside.
+pub const DELETION_TARGET: Duration = Duration::from_secs(5 * 24 * 60 * 60);
 
 /// Runs every purge once, sessions first (their deletion cascades to connection
 /// states, so the second call removes the rest). The purges are independent: a failure
@@ -81,5 +89,18 @@ pub async fn run(pool: PgPool, interval: Duration, mut shutdown: watch::Receiver
             _ = tokio::time::sleep(interval) => {}
             _ = shutdown.changed() => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::MAX_PURGE_INTERVAL_SECS;
+
+    #[test]
+    fn blocked_data_is_deleted_inside_the_five_day_target_at_the_longest_interval() {
+        let latest = BLOCKED_RETENTION + Duration::from_secs(MAX_PURGE_INTERVAL_SECS) + PASS_BUDGET;
+        assert!(latest <= DELETION_TARGET);
+        assert_eq!(DELETION_TARGET, Duration::from_secs(5 * 24 * 60 * 60));
     }
 }

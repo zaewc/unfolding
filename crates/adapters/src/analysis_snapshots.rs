@@ -5,7 +5,7 @@
 //! 쓰기와 읽기 모두 `projects::guard_project`를 거친다. 게시는 가드가 잡은 share lock 아래
 //! 한 트랜잭션에서 하므로, 그 사이 차단(generation 증가)이 끼면 아무것도 쓰지 않고 이전
 //! 게시가 그대로 남는다. 차단된 프로젝트의 snapshot은 읽을 수 없고, 차단 후 보관 기한이
-//! 지나면 `purge_blocked`가 지운다(#101: 즉시 차단, 7일 안 삭제).
+//! 지나면 `purge_blocked`가 지운다(#101: 즉시 차단, 5일 안 삭제).
 
 use std::time::Duration;
 

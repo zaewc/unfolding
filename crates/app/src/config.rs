@@ -1,6 +1,10 @@
 use std::{env::VarError, net::SocketAddr};
 use tracing::level_filters::LevelFilter;
 
+/// Longest allowed `UNFOLDING_PURGE_INTERVAL_SECS` (one day). The #101 deletion target in
+/// `purge` counts on it.
+pub const MAX_PURGE_INTERVAL_SECS: u64 = 86_400;
+
 #[derive(Debug)]
 pub struct Config {
     pub bind: SocketAddr,
@@ -165,7 +169,7 @@ impl Config {
                 value(&lookup, "UNFOLDING_PURGE_INTERVAL_SECS", "3600")?
                     .parse::<u64>()
                     .ok()
-                    .filter(|n| (1..=86_400).contains(n))
+                    .filter(|n| (1..=MAX_PURGE_INTERVAL_SECS).contains(n))
                     .ok_or("UNFOLDING_PURGE_INTERVAL_SECS must be 1 to 86400")?,
             ),
             external_image_transfer_enabled: match value(

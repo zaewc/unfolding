@@ -30,7 +30,7 @@ use crate::worker::{JobError, Registry};
 
 pub const JOB_KIND: &str = "analysis_initial";
 /// 분석 단계가 바뀌면 올린다. snapshot 식별의 일부다.
-pub const ANALYZER_VERSION: &str = "analysis-v2";
+pub const ANALYZER_VERSION: &str = "analysis-v3";
 /// 아직 분석 설정이 없어 빈 설정의 SHA-256을 쓴다.
 pub const EMPTY_CONFIG_HASH: &str =
     "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";

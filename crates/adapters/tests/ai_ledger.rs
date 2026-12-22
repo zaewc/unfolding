@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use sqlx::PgPool;
-use unfolding_adapters::ai::ledger::PgLedger;
+use unfolding_adapters::ai::ledger::{PgLedger, purge_older_than};
 use unfolding_adapters::db;
 use unfolding_domain::ai::budget::{Limits, Refusal};
 use unfolding_domain::ai::{
@@ -461,4 +461,46 @@ async fn a_user_cap_refuses_only_that_user_until_the_reset(pool: PgPool) {
     .await
     .unwrap();
     ledger.begin(&third, capped).await.unwrap();
+}
+
+/// Inserts one usage row that started `days_ago` days ago, settled or still reserved.
+async fn usage_row(pool: &PgPool, call_id: &str, days_ago: i32, settled: bool) {
+    sqlx::query(
+        "INSERT INTO ai_usage (account, service, call_id, job_id, model, state, micro_credits,
+         started_at, settled_at, expires_at)
+         VALUES ('account', 'service', $1, $1, 'model',
+                 CASE WHEN $3 THEN 'confirmed' ELSE 'reserved' END,
+                 CASE WHEN $3 THEN 1 END,
+                 now() - make_interval(days => $2),
+                 CASE WHEN $3 THEN now() - make_interval(days => $2) END,
+                 now() - make_interval(days => $2) + interval '1 hour')",
+    )
+    .bind(call_id)
+    .bind(days_ago)
+    .bind(settled)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// #593: rows past the retention go, an abandoned expired reservation included; newer rows
+/// stay.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn settled_usage_past_the_retention_is_purged(pool: PgPool) {
+    usage_row(&pool, "old", 181, true).await;
+    usage_row(&pool, "recent", 179, true).await;
+    usage_row(&pool, "old-reserved", 181, false).await;
+    usage_row(&pool, "recent-reserved", 179, false).await;
+
+    let retention = Duration::from_secs(180 * 24 * 60 * 60);
+    assert_eq!(purge_older_than(&pool, retention).await.unwrap(), 2);
+
+    let mut left: Vec<String> = sqlx::query_scalar("SELECT call_id FROM ai_usage")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    left.sort();
+    assert_eq!(left, ["recent", "recent-reserved"]);
+    // A second pass, as another replica would run it, removes nothing more.
+    assert_eq!(purge_older_than(&pool, retention).await.unwrap(), 0);
 }

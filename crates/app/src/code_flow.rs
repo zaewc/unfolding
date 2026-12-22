@@ -38,6 +38,9 @@ pub(crate) struct Params {
 
 #[derive(Deserialize)]
 struct Detail {
+    /// Rows stored before #554 lack this and `cites_declaration`: read as 0 and false.
+    #[serde(default)]
+    dropped: u64,
     #[serde(default)]
     flow: Vec<Option<Step>>,
 }
@@ -53,6 +56,8 @@ struct Ref {
     path: String,
     blob_sha: String,
     lines: (u32, u32),
+    #[serde(default)]
+    cites_declaration: bool,
 }
 
 pub(crate) async fn read<P: InstallationTokenProvider + Send + Sync + 'static>(
@@ -128,6 +133,8 @@ fn view(project: &Uuid, branch: &str, feature: &str, flow: FeatureFlow) -> Optio
             let Some(step) = step else {
                 return json!({ "step_id": step_id, "order": order, "kind": "gap" });
             };
+            let confirmed =
+                !step.evidence.is_empty() && step.evidence.iter().all(|r| r.cites_declaration);
             let refs: Vec<Value> = step
                 .evidence
                 .into_iter()
@@ -135,14 +142,15 @@ fn view(project: &Uuid, branch: &str, feature: &str, flow: FeatureFlow) -> Optio
                     json!({
                         "commit_sha": sha, "path": r.path, "blob_sha": r.blob_sha,
                         "start_line": r.lines.0, "end_line": r.lines.1,
-                        // #502 stores neither symbol nor cites_declaration, and no excerpt.
-                        "symbol": null, "cites_declaration": false, "excerpt": null,
+                        // Current policy (#272): symbol and excerpt are not stored.
+                        "symbol": null, "cites_declaration": r.cites_declaration, "excerpt": null,
                     })
                 })
                 .collect();
             json!({
                 "step_id": step_id, "order": order, "kind": "step",
-                "title": step.step, "evidence": "inferred", "refs": refs,
+                "title": step.step,
+                "evidence": if confirmed { "confirmed" } else { "inferred" }, "refs": refs,
                 "target_id": step_id,
                 "role": null, "does": null, "inputs": [], "outputs": [], "edge_in": null,
                 "branches": [], "module": null, "async_before": null, "loop": null,
@@ -164,10 +172,9 @@ fn view(project: &Uuid, branch: &str, feature: &str, flow: FeatureFlow) -> Optio
         },
         "feature": { "name": flow.name, "level": level },
         "coverage": {
-            "state": if gaps == 0 { "complete" } else { "partial" },
+            "state": if gaps == 0 && detail.dropped == 0 { "complete" } else { "partial" },
             "omitted_steps": gaps,
-            // ponytail: Feature.dropped is not stored (#502); 0 until it is.
-            "dropped_refs": 0,
+            "dropped_refs": detail.dropped,
             "scope": SCOPE,
         },
         "steps": steps,

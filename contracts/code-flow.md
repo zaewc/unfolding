@@ -1,6 +1,6 @@
 # 코드 흐름 읽기 계약
 
-> **[확인]** 2026-12-10 #437. 기능 상세·코드 흐름 화면(#272)이 읽을 `GET /projects/{project_id}/features/{feature_id}/flow`의 요청·응답·오류 계약이며 v1로 승인됐다([#54 소유자 승인](https://github.com/zaewc/unfolding/issues/54#issuecomment-7575697999)). 본문의 [확인] 규칙은 이 승인이 근거다. 서버 route는 `crates/app/src/code_flow.rs`(#272 서버 부분)이고, 저장 형식 때문에 v1과 다르게 채우는 값은 아래 "저장 형식과 다른 값" 절의 [제안]이다(소유자 확인 대기).
+> **[확인]** 2026-12-10 #437. 기능 상세·코드 흐름 화면(#272)이 읽을 `GET /projects/{project_id}/features/{feature_id}/flow`의 요청·응답·오류 계약이며 v1로 승인됐다([#54 소유자 승인](https://github.com/zaewc/unfolding/issues/54#issuecomment-7575697999)). 본문의 [확인] 규칙은 이 승인이 근거다. 서버 route는 `crates/app/src/code_flow.rs`(#272 서버 부분)이고, 저장 형식 때문에 v1과 다르게 채우는 값은 아래 "저장 형식과 다른 값" 절에 있다([#272 소유자 답변](https://github.com/zaewc/unfolding/issues/272#issuecomment-7724279136)).
 > **[확인]** 2026-12-10 근거: 소비자 `apps/web/src/_pages/feature-detail/model/feature.ts`(`readFeatureDetail`)·`flow.ts`(`FeatureFlow`),
 > 상태 문구 `apps/web/src/widgets/feature-detail-state/model/feature.ts`, #43 검증 결과 `crates/domain/src/analysis/interpretation/feature.rs`,
 > 근거 수준 `crates/domain/src/analysis/review.rs`(`EvidenceLevel`), 오류 타입 `crates/app/src/error.rs`, 접근 판정 [GitHub 연결 계약](github-projects.md) #287 절.
@@ -72,16 +72,16 @@
 
 ### 저장 형식과 다른 값
 
-**[확인]** 2026-12-15 #502는 기능 후보 `detail`에 단계마다 `{step, evidence:[{path, blob_sha, lines}]}`와 근거 없는 단계의 `null`만 둔다(`crates/domain/src/analysis/candidate_build.rs`의 `build`·`reference`). `symbol`·`cites_declaration`·`Feature.dropped`·단계 ID·발췌는 저장하지 않고 snapshot에는 branch가 없다(`crates/adapters/migrations/20261210130000_create_analysis_snapshots.sql`).
+**[확인]** 2026-12-15 #502는 기능 후보 `detail`에 단계마다 `{step, evidence:[{path, blob_sha, lines}]}`와 근거 없는 단계의 `null`을 둔다(`crates/domain/src/analysis/candidate_build.rs`의 `build`·`reference`). `symbol`·단계 ID·발췌는 저장하지 않고 snapshot에는 branch가 없다(`crates/adapters/migrations/20261210130000_create_analysis_snapshots.sql`).
 
-**[제안]** 저장 형식이 바뀔 때까지 route는 아래처럼 채운다. **[미결정]** 이 표는 소유자 확인 대기다(#272 질문). route가 아직 웹에 연결되지 않아 작업을 막지 않으며, 답이 다르면 route를 고친다. **[확인]** 2026-12-15 웹 타입(#480, `apps/web/src/_pages/feature-detail/model/flow.ts`)은 단계 ID가 이미 `string`이라 바뀌지 않는다.
+**[확인]** 2026-12-22 #554부터 참조마다 `cites_declaration`, 기능에 `dropped`를 저장하고(`candidate_build.rs`), route는 `evidence`·`refs[].cites_declaration`·`coverage`를 v1 규칙대로 저장값에서 읽는다(`crates/app/src/code_flow.rs`). 그 전에 저장한 행에는 두 필드가 없어 `false`와 `0`으로 읽으므로 `evidence`는 `inferred`이고 `coverage.state`는 gap만으로 정해진다. 근거: [#272 소유자 답변](https://github.com/zaewc/unfolding/issues/272#issuecomment-7724279136)(2026-12-15 "계약 차이 답변")의 2·5번.
+
+**[확인]** 2026-12-15 나머지는 아래처럼 채운다(같은 답변의 1·3·4·6번). `symbol`은 저장 누락이 아니라 현재 정책상 `null`이고, `excerpt`는 발췌 저장소가 생기기 전까지 `null`이다. 웹 타입(#480, `apps/web/src/_pages/feature-detail/model/flow.ts`)은 단계 ID가 이미 `string`이라 바뀌지 않는다.
 
 | 필드 | v1 규칙 | 지금 값 |
 | --- | --- | --- |
 | `step_id`·`target_id` | UUID | `"<feature_id>/<order>"` 문자열. 같은 snapshot 안에서 안정 |
-| `evidence` | 참조가 모두 `cites_declaration`이면 `confirmed` | 항상 `inferred` |
-| `refs[].symbol`·`cites_declaration`·`excerpt` | 저장값 | `null`·`false`·`null` |
-| `coverage.dropped_refs` | `Feature.dropped` | `0`. `coverage.state`는 gap만으로 정한다 |
+| `refs[].symbol`·`excerpt` | 저장값 | `null`·`null` |
 | `snapshot.branch` | snapshot의 branch | Project의 `selected_branch` |
 
 ## 오류

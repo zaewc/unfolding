@@ -169,17 +169,17 @@ impl<L: Locator, S: CommitArchiveSource + Send + Sync> InitialAnalysis<L, S> {
                 StageError::TooLarge => fail("manifest_result_too_large", false),
             })?;
         // route 단계는 manifest 단계의 직접 의존성을 `declared`로 받는다. 같은 파싱으로 만든 모듈
-        // 그래프는 저장하지 않는다. 아직 받는 단계가 없어 쓰지 않고(#402·#500 PR B), 게시하지 않는다.
+        // 그래프와 마스킹된 소스는 저장하지 않는다. 아직 받는 단계가 없어 쓰지 않고(#402·#500 PR B),
+        // 게시하지 않는다.
         let declared = declared_from_manifest(&stage.result);
         let root = workspace.path().to_path_buf();
-        let (routes, _graph) =
-            tokio::task::spawn_blocking(move || routes_and_graph(&root, &declared))
-                .await
-                .map_err(|_| fail("route_stage_failed", true))?
-                .map_err(|e| match e {
-                    StageError::Io => fail("route_stage_failed", true),
-                    StageError::TooLarge => fail("route_result_too_large", false),
-                })?;
+        let parsed = tokio::task::spawn_blocking(move || routes_and_graph(&root, &declared))
+            .await
+            .map_err(|_| fail("route_stage_failed", true))?
+            .map_err(|e| match e {
+                StageError::Io => fail("route_stage_failed", true),
+                StageError::TooLarge => fail("route_result_too_large", false),
+            })?;
         let snapshot = NewSnapshot {
             project_id,
             generation: payload.generation,
@@ -187,7 +187,7 @@ impl<L: Locator, S: CommitArchiveSource + Send + Sync> InitialAnalysis<L, S> {
             analyzer_version: ANALYZER_VERSION.into(),
             config_hash: EMPTY_CONFIG_HASH.into(),
             job: Some(job),
-            results: vec![stage, routes],
+            results: vec![stage, parsed.routes],
             code_transfer_consent: consent,
             candidates: Vec::new(),
         };

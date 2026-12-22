@@ -13,6 +13,7 @@ use serde_json::Value;
 use unfolding_domain::analysis::extraction::graph::FileExtraction;
 use unfolding_domain::analysis::extraction::inventory::{Entry, EntryType, Outcome, inventory};
 use unfolding_domain::analysis::extraction::routes::{RouteFacts, RuleSet, detect_routes};
+use unfolding_domain::analysis::interpretation::summary::SourceFile;
 
 use super::manifest_stage::{MAX_FILE_BYTES, StageError, collect, config};
 use super::syntax::{Limits, extract_all, language_for};
@@ -43,14 +44,34 @@ pub fn declared_from_manifest(manifest: &Value) -> Vec<(String, String)> {
 /// `{routes, ignored, unsupported, frameworks}`다. 읽지 못했거나 inventory가 제외한 파일은
 /// 파싱하지 않고 결과에도 남기지 않는다(문서 [미결정]). 파싱 문제는 규칙이 보는 범위에서 `unsupported`로 남는다.
 pub fn route_stage(root: &Path, declared: &[(String, String)]) -> Result<StageResult, StageError> {
-    routes_from(&extract_sources(root)?, declared)
+    routes_from(&extract_sources(root)?.parsed, declared)
+}
+
+/// 소스를 한 번 읽어 얻는 두 결과. `files`는 AI 단계(#500)로 보낼 마스킹된 소스이고, 파싱에 실패한
+/// 파일도 들어간다. lockfile과 inventory가 제외한 파일은 들어가지 않는다.
+pub(super) struct Sources {
+    pub parsed: Vec<(FileExtraction, RouteFacts)>,
+    pub files: Vec<SourceFile>,
+}
+
+/// git이 blob에 붙이는 SHA-1(`blob <길이>\0<내용>`). 압축 파일로 받은 작업 공간에는 blob SHA가
+/// 없어 같은 방식으로 계산한다. 근거 참조와 요약 캐시 키가 이 값을 쓴다.
+pub fn git_blob_sha(bytes: &[u8]) -> String {
+    use aws_lc_rs::digest::{Context, SHA1_FOR_LEGACY_USE_ONLY};
+    let mut context = Context::new(&SHA1_FOR_LEGACY_USE_ONLY);
+    context.update(format!("blob {}\0", bytes.len()).as_bytes());
+    context.update(bytes);
+    context
+        .finish()
+        .as_ref()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// `root` 아래 소스를 inventory에 통과시키고 한 번만 파싱한다. route 단계와 graph 단계가 이 결과를
 /// 함께 쓴다(#402 그래프 단계: 같은 소스를 두 번 파싱하지 않는다).
-pub(super) fn extract_sources(
-    root: &Path,
-) -> Result<Vec<(FileExtraction, RouteFacts)>, StageError> {
+pub(super) fn extract_sources(root: &Path) -> Result<Sources, StageError> {
     let mut paths = Vec::new();
     collect(
         root,
@@ -62,7 +83,8 @@ pub(super) fn extract_sources(
     .map_err(|_| StageError::Io)?;
     paths.sort();
     let cfg = config();
-    let mut files: Vec<(FileExtraction, RouteFacts)> = Vec::new();
+    let mut parsed: Vec<(FileExtraction, RouteFacts)> = Vec::new();
+    let mut files = Vec::new();
     for path in paths {
         let full = root.join(&path);
         let size = fs::metadata(&full).map_err(|_| StageError::Io)?.len();
@@ -77,6 +99,7 @@ pub(super) fn extract_sources(
         if bytes.len() as u64 > MAX_FILE_BYTES {
             continue;
         }
+        let blob_sha = git_blob_sha(&bytes);
         let Ok(text) = String::from_utf8(bytes) else {
             continue;
         };
@@ -86,13 +109,15 @@ pub(super) fn extract_sources(
             entry_type: EntryType::File,
             content: Some(&text),
         };
-        if let Outcome::Include { masked_content, .. } = inventory(&entry, &cfg)
+        let outcome = inventory(&entry, &cfg);
+        if let Outcome::Include { masked_content, .. } = &outcome
             && let Some(extracted) = extract_all(&path, masked_content.as_str(), Limits::default())
         {
-            files.push(extracted);
+            parsed.push(extracted);
         }
+        files.extend(SourceFile::from_inventory(&path, &blob_sha, outcome));
     }
-    Ok(files)
+    Ok(Sources { parsed, files })
 }
 
 /// 파싱한 파일에서 `routes` 단계 결과를 만든다.
@@ -119,7 +144,20 @@ pub(super) fn routes_from(
 
 #[cfg(test)]
 mod tests {
-    use super::declared_from_manifest;
+    use super::{declared_from_manifest, git_blob_sha};
+
+    /// 기대값은 `git hash-object`가 낸 값이다.
+    #[test]
+    fn blob_sha_matches_git() {
+        assert_eq!(
+            git_blob_sha(b""),
+            "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+        );
+        assert_eq!(
+            git_blob_sha(b"hello\n"),
+            "ce013625030ba8dba906f756967f9e9ca394464a"
+        );
+    }
 
     #[test]
     fn declared_keeps_direct_dependencies_only() {

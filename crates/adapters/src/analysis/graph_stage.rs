@@ -10,20 +10,30 @@ use std::path::Path;
 use unfolding_domain::analysis::extraction::graph::{
     ModuleGraph, build_graph_with_go_module, go_module_path,
 };
+use unfolding_domain::analysis::interpretation::summary::SourceFile;
 
 use super::manifest_stage::{MAX_FILE_BYTES, StageError, collect};
 use super::route_stage::{extract_sources, routes_from};
 use crate::analysis_snapshots::StageResult;
 
+/// 소스 한 번의 읽기·파싱으로 만든 route 단계 결과, 모듈 그래프, AI 단계로 보낼 마스킹된 소스.
+pub struct Parsed {
+    pub routes: StageResult,
+    pub graph: ModuleGraph,
+    /// 경로 순. 저장하지 않고 job 안에서만 쓴다(#500).
+    pub files: Vec<SourceFile>,
+}
+
 /// route 단계 결과와 모듈 그래프를 소스 한 번의 파싱으로 만든다.
-pub fn routes_and_graph(
-    root: &Path,
-    declared: &[(String, String)],
-) -> Result<(StageResult, ModuleGraph), StageError> {
-    let files = extract_sources(root)?;
-    let routes = routes_from(&files, declared)?;
-    let extracted: Vec<_> = files.into_iter().map(|(file, _)| file).collect();
-    Ok((routes, graph_of(root, &extracted)?))
+pub fn routes_and_graph(root: &Path, declared: &[(String, String)]) -> Result<Parsed, StageError> {
+    let sources = extract_sources(root)?;
+    let routes = routes_from(&sources.parsed, declared)?;
+    let extracted: Vec<_> = sources.parsed.into_iter().map(|(file, _)| file).collect();
+    Ok(Parsed {
+        routes,
+        graph: graph_of(root, &extracted)?,
+        files: sources.files,
+    })
 }
 
 /// 파싱한 파일로 그래프를 만든다. inventory는 파싱하지 않은 파일(CSS·JSON 등)도 import 대상이
@@ -81,7 +91,7 @@ mod tests {
     #[test]
     fn routes_match_the_standalone_route_stage() {
         let root = Path::new(FIXTURES).join("ts");
-        let (routes, _) = routes_and_graph(&root, &[]).expect("stage");
+        let routes = routes_and_graph(&root, &[]).expect("stage").routes;
         let alone = route_stage(&root, &[]).expect("route stage");
         assert_eq!(routes.stage, alone.stage);
         assert_eq!(routes.schema_version, alone.schema_version);
@@ -95,7 +105,9 @@ mod tests {
         )
         .expect("json");
         for name in ["ts", "python", "rust"] {
-            let (_, graph) = routes_and_graph(&Path::new(FIXTURES).join(name), &[]).expect(name);
+            let graph = routes_and_graph(&Path::new(FIXTURES).join(name), &[])
+                .expect(name)
+                .graph;
             let graph = serde_json::to_value(&graph).expect("serialize");
             let want = &expected["projects"][name];
             for key in ["edges", "external"] {
@@ -111,5 +123,13 @@ mod tests {
             .unwrap_or_default();
         items.sort();
         items
+    }
+
+    #[test]
+    fn every_readable_source_file_is_kept_for_the_ai_stages() {
+        for (name, count) in [("ts", 4), ("python", 4)] {
+            let parsed = routes_and_graph(&Path::new(FIXTURES).join(name), &[]).expect(name);
+            assert_eq!(parsed.files.len(), count, "{name}");
+        }
     }
 }

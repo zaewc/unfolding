@@ -1286,9 +1286,12 @@ async fn analysis_review_writes_overrides_for_the_owner_only(pool: PgPool) {
 }
 
 const FLOW_FEATURE: &str = "feature:00000000-0000-4000-8000-000000000001";
+const DECLARED_FEATURE: &str = "feature:00000000-0000-4000-8000-000000000004";
 
 /// Publishes one snapshot with a partial feature whose flow has a step, a gap and a step,
-/// a technology and an insufficient feature (#272, #502 `detail.flow`). Synthetic data only.
+/// a technology, an insufficient feature and a feature with stored declaration evidence
+/// (#272, #502 `detail.flow`). The first feature is an old row without `cites_declaration`
+/// and `dropped`. Synthetic data only.
 async fn seed_flow(pool: &PgPool, project: &str, sha: char) -> String {
     use unfolding_adapters::analysis_snapshots::{NewCandidate, NewSnapshot, Publish, publish};
     use unfolding_domain::analysis::review::{CandidateKind, EvidenceLevel};
@@ -1315,6 +1318,19 @@ async fn seed_flow(pool: &PgPool, project: &str, sha: char) -> String {
             {"step": "save order", "evidence": [reference("src/db.ts", 3, 9)]},
         ],
     });
+    let cited = |from: u32, declares: bool| {
+        let mut found = reference("src/orders.ts", from, from + 5);
+        found["cites_declaration"] = json!(declares);
+        found
+    };
+    let declared = json!({
+        "evidence": [cited(1, true)],
+        "dropped": 2,
+        "flow": [
+            {"step": "validate request", "evidence": [cited(12, true), cited(20, true)]},
+            {"step": "save order", "evidence": [cited(30, true), cited(40, false)]},
+        ],
+    });
     let snapshot = NewSnapshot {
         project_id: id,
         generation: 1,
@@ -1325,6 +1341,12 @@ async fn seed_flow(pool: &PgPool, project: &str, sha: char) -> String {
         results: vec![],
         code_transfer_consent: None,
         candidates: vec![
+            candidate(
+                DECLARED_FEATURE,
+                CandidateKind::Feature,
+                EvidenceLevel::Partial,
+                declared,
+            ),
             candidate(
                 FLOW_FEATURE,
                 CandidateKind::Feature,
@@ -1349,6 +1371,51 @@ async fn seed_flow(pool: &PgPool, project: &str, sha: char) -> String {
         panic!("publish fenced");
     };
     snapshot_id.to_string()
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn feature_flow_reads_stored_declaration_evidence_and_dropped_refs(pool: PgPool) {
+    let ok = app(&pool, "one").await;
+    let [(a, a_id), _] = fixture(&pool, [&[1], &[1]]).await;
+    let (_, created) = create(&ok, &a, a_id, 1, "main").await;
+    let project = created["project_id"].as_str().unwrap().to_owned();
+    let uri = format!("/projects/{project}/features/{DECLARED_FEATURE}/flow");
+    seed_flow(&pool, &project, 'a').await;
+
+    let (status, body) = get(&ok, Some(&a), &uri).await;
+    assert_eq!(status, StatusCode::OK);
+    // One undeclared reference keeps the whole step inferred.
+    let steps = &body["steps"];
+    assert_eq!(steps[0]["evidence"], "confirmed");
+    assert_eq!(steps[1]["evidence"], "inferred");
+    assert_eq!(steps[1]["refs"][0]["cites_declaration"], true);
+    assert_eq!(steps[1]["refs"][1]["cites_declaration"], false);
+    // No gap, but dropped references alone make the coverage partial.
+    let coverage = &body["coverage"];
+    assert_eq!(coverage["state"], "partial");
+    assert_eq!(coverage["omitted_steps"], 0);
+    assert_eq!(coverage["dropped_refs"], 2);
+
+    // Nothing dropped and no gap is complete; a value of the wrong type is an error.
+    for (dropped, expected) in [
+        (json!(0), StatusCode::OK),
+        (json!("2"), StatusCode::INTERNAL_SERVER_ERROR),
+    ] {
+        sqlx::query(
+            "UPDATE analysis_candidates SET detail = jsonb_set(detail, '{dropped}', $1::jsonb)
+             WHERE candidate_id = $2",
+        )
+        .bind(dropped.to_string())
+        .bind(DECLARED_FEATURE)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let (status, body) = get(&ok, Some(&a), &uri).await;
+        assert_eq!(status, expected);
+        if status == StatusCode::OK {
+            assert_eq!(body["coverage"]["state"], "complete");
+        }
+    }
 }
 
 #[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]

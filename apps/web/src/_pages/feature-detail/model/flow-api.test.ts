@@ -29,6 +29,14 @@ test("a v1 body becomes a flow with a gap, the branch and the snapshot SHA", () 
   assert.equal(read.flow.steps[0]?.kind === "step" && read.flow.steps[0].refs[0]?.startLine, 12);
 });
 
+test("a confirmed step and dropped references without a gap are read as partial", () => {
+  const confirmed = { ...step(0), evidence: "confirmed", refs: [{ ...ref, cites_declaration: true }] };
+  const read = readFlow(body({ coverage: { state: "partial", omitted_steps: 0, dropped_refs: 2, scope: "scope" }, steps: [confirmed] }), P, F);
+  assert(read.kind === "ready");
+  assert.equal(read.partial, true);
+  assert.equal(read.flow.steps[0]?.kind === "step" && read.flow.steps[0].evidence, "confirmed");
+});
+
 test("a stale snapshot is flagged", () => {
   const read = readFlow(body({ snapshot: { snapshot_id: "s1", target_sha: sha, branch: "main", state: "stale" } }), P, F);
   assert.equal(read.kind === "ready" && read.stale, true);

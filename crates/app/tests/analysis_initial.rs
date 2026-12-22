@@ -1,5 +1,6 @@
 //! `analysis_initial` job (#428): fixture 저장소의 고정 SHA로 한 번 실행하면 게시 snapshot이
 //! 저장되고, 소스·펜스·lease 실패에서는 이전 게시가 유지되며 작업 공간이 남지 않는다.
+//! AI 단계(#500)는 가짜 공급자로만 확인한다. 실제 저장소 코드는 외부로 나가지 않는다.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -10,12 +11,19 @@ use std::time::Duration;
 use flate2::{Compression, write::GzEncoder};
 use sqlx::{PgPool, types::Uuid};
 use unfolding_adapters::analysis_snapshots::current;
+use unfolding_adapters::consent_store::PgConsentStore;
+use unfolding_adapters::credential_cipher::EnvelopeCipher;
 use unfolding_adapters::jobs::{self, Claimed};
 use unfolding_adapters::projects::{NewProject, create_project};
 use unfolding_app::analysis_initial::{
     ANALYZER_VERSION, InitialAnalysis, JOB_KIND, Locator, new_job,
 };
+use unfolding_app::analysis_interpretation::Interpretation;
 use unfolding_app::worker::JobError;
+use unfolding_domain::ai::budget::Limits;
+use unfolding_domain::ai::{ChatRequest, Completion, Pricing, Provider, ProviderError, Usage};
+use unfolding_domain::analysis::interpretation::{mapper, summary};
+use unfolding_domain::consent::{Attestations, ConsentItem, ConsentStore, Gate};
 use unfolding_domain::source::{
     CommitArchiveSource, CommitRef, FetchError, InstallationToken, SourceLimits,
 };
@@ -101,14 +109,130 @@ fn entries(base: &Path) -> usize {
     std::fs::read_dir(base).unwrap().count()
 }
 
-fn job(pool: &PgPool, base: &Path) -> InitialAnalysis<FixtureLocator, FixtureSource> {
+fn job(pool: &PgPool, base: &Path) -> InitialAnalysis<FixtureLocator, FixtureSource, Script> {
     InitialAnalysis {
         pool: pool.clone(),
         locator: FixtureLocator,
         source: FixtureSource,
         limits: SourceLimits::default(),
         workspace_base: base.to_path_buf(),
+        interpretation: None,
     }
+}
+
+/// 요청 모양으로 단계를 가려 고정 답을 주는 가짜 공급자. 받은 요청 수를 센다.
+#[derive(Clone, Default)]
+struct Script {
+    calls: Arc<AtomicUsize>,
+}
+
+impl Provider for Script {
+    async fn complete(&self, request: &ChatRequest) -> Result<Completion, ProviderError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let input: serde_json::Value = serde_json::from_str(request.messages[1].content()).unwrap();
+        let reply = if let Some(files) = input.as_array() {
+            let files: Vec<_> = files
+                .iter()
+                .map(|f| serde_json::json!({ "id": f["id"], "summary": "role" }))
+                .collect();
+            serde_json::json!({ "files": files })
+        } else if input.get("external_imports").is_some() {
+            serde_json::json!({ "technologies": [
+                { "name": "Express", "usage": "HTTP server", "evidence": ["src/server.js:1-3"] }
+            ], "patterns": [] })
+        } else {
+            serde_json::json!({ "features": [
+                { "name": "Health check", "evidence": ["src/server.js:3"], "flow": [] }
+            ] })
+        };
+        Ok(Completion {
+            content: reply.to_string(),
+            usage: Usage {
+                prompt_tokens: 1,
+                cached_tokens: 0,
+                completion_tokens: 1,
+            },
+        })
+    }
+}
+
+fn ai_job(
+    pool: &PgPool,
+    base: &Path,
+    provider: Script,
+) -> InitialAnalysis<FixtureLocator, FixtureSource, Script> {
+    let settings = |max_tokens| mapper::Settings {
+        model: "model".into(),
+        max_tokens,
+        enable_thinking: false,
+        timeout: Duration::from_secs(5),
+        max_input_bytes: 100_000,
+    };
+    InitialAnalysis {
+        interpretation: Some(Interpretation {
+            provider,
+            gate: Gate {
+                external_ai_enabled: true,
+                external_image_enabled: false,
+            },
+            cipher: Arc::new(EnvelopeCipher::new("k1", vec![("k1".to_owned(), [7; 32])]).unwrap()),
+            account: "account".into(),
+            service: "analysis".into(),
+            pricing: Pricing {
+                input: 1,
+                cached_input: 1,
+                output: 1,
+            },
+            limits: Limits {
+                daily_micro_credits: u64::MAX,
+                concurrent_calls: 1,
+                margin_percent: 0,
+                user_daily_micro_credits: None,
+            },
+            summary: summary::Settings {
+                model: "model".into(),
+                max_tokens: 1_000,
+                enable_thinking: false,
+                timeout: Duration::from_secs(5),
+                max_batch_bytes: 50_000,
+                max_batch_items: 20,
+                max_batches: 10,
+            },
+            mapper: settings(2_000),
+            technology: settings(2_000),
+        }),
+        ..job(pool, base)
+    }
+}
+
+/// 사용자의 C1·분석·외부 AI 전송 동의(#178)와 프로젝트 코드 전송 동의(#558).
+async fn ai_consents(pool: &PgPool, owner: Uuid, id: Uuid) {
+    let store = PgConsentStore::new(pool.clone());
+    store
+        .grant_attested(owner, ConsentItem::Storage, "kr", 1, Attestations::BOTH)
+        .await
+        .unwrap();
+    store
+        .grant(owner, ConsentItem::Analysis, "local", 1)
+        .await
+        .unwrap();
+    store
+        .grant(owner, ConsentItem::AiText, "provider", 1)
+        .await
+        .unwrap();
+    consent_row(pool, owner, id, true).await;
+}
+
+async fn candidates(pool: &PgPool, id: Uuid) -> Vec<(String, String, String)> {
+    sqlx::query_as(
+        "SELECT c.candidate_id, c.kind, c.name FROM analysis_candidates c
+         JOIN analysis_publications p ON p.snapshot_id = c.snapshot_id
+         WHERE p.project_id = $1 ORDER BY c.kind",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await
+    .unwrap()
 }
 
 async fn project(pool: &PgPool) -> (Uuid, Uuid) {
@@ -313,7 +437,7 @@ fn counting_job(
     project_id: Uuid,
     fence_during_fetch: bool,
 ) -> (
-    InitialAnalysis<FixtureLocator, CountingSource>,
+    InitialAnalysis<FixtureLocator, CountingSource, Script>,
     Arc<AtomicUsize>,
 ) {
     let fetches = Arc::new(AtomicUsize::new(0));
@@ -328,6 +452,7 @@ fn counting_job(
         },
         limits: SourceLimits::default(),
         workspace_base: base.to_path_buf(),
+        interpretation: None,
     };
     (job, fetches)
 }
@@ -423,4 +548,125 @@ async fn the_snapshot_records_the_consent_that_held_when_the_analysis_started(po
     let claimed = enqueue_and_claim(&pool, owner, id, 1, sha_c).await;
     job(&pool, &base).run(claimed).await.unwrap();
     assert_eq!(recorded_consent(&pool, id, sha_c).await, None);
+}
+
+/// #500: with consent, the AI stages run and the candidates are published with the snapshot,
+/// and a later analysis keeps the same stable ids.
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn with_consent_the_ai_stages_publish_candidates_with_stable_ids(pool: PgPool) {
+    let base = workspace_base();
+    let (owner, id) = project(&pool).await;
+    ai_consents(&pool, owner, id).await;
+    let provider = Script::default();
+
+    let claimed = enqueue_and_claim(&pool, owner, id, 1, SHA_A).await;
+    ai_job(&pool, &base, provider.clone())
+        .run(claimed)
+        .await
+        .unwrap();
+    let first = candidates(&pool, id).await;
+    let kinds: Vec<_> = first
+        .iter()
+        .map(|(_, k, n)| (k.as_str(), n.as_str()))
+        .collect();
+    assert_eq!(
+        kinds,
+        [("feature", "Health check"), ("technology", "Express")]
+    );
+    assert!(first[0].0.starts_with("feature:"));
+    assert!(
+        provider.calls.load(Ordering::SeqCst) >= 3,
+        "summary, mapper, technology"
+    );
+    assert_eq!(entries(&base), 0, "workspace must be removed");
+
+    let claimed = enqueue_and_claim(&pool, owner, id, 1, SHA_B).await;
+    ai_job(&pool, &base, provider).run(claimed).await.unwrap();
+    assert_eq!(
+        candidates(&pool, id).await,
+        first,
+        "same targets keep their ids"
+    );
+}
+
+/// #511: with the transfer switch off, consent alone does not open the provider.
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn with_the_transfer_switch_off_no_provider_request_is_made(pool: PgPool) {
+    let base = workspace_base();
+    let (owner, id) = project(&pool).await;
+    ai_consents(&pool, owner, id).await;
+    let provider = Script::default();
+    let mut job = ai_job(&pool, &base, provider.clone());
+    job.interpretation
+        .as_mut()
+        .unwrap()
+        .gate
+        .external_ai_enabled = false;
+
+    let claimed = enqueue_and_claim(&pool, owner, id, 1, SHA_A).await;
+    let error = job.run(claimed).await.unwrap_err();
+    assert_eq!(error.code, "code_transfer_consent_required");
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
+    assert!(current(&pool, owner, id).await.unwrap().is_none());
+}
+
+/// #558: without the project consent, or after a withdrawal, the job stops before any provider
+/// request and the previous publication stays.
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn without_consent_no_provider_request_is_made_and_nothing_is_published(pool: PgPool) {
+    let base = workspace_base();
+    let (owner, id) = project(&pool).await;
+    let provider = Script::default();
+
+    let claimed = enqueue_and_claim(&pool, owner, id, 1, SHA_A).await;
+    let error = ai_job(&pool, &base, provider.clone())
+        .run(claimed)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (error.code, error.retryable),
+        ("code_transfer_consent_required", false)
+    );
+    assert!(current(&pool, owner, id).await.unwrap().is_none());
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
+    let reserved: i64 = sqlx::query_scalar("SELECT count(*) FROM ai_usage")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(reserved, 0, "no budget reservation without consent");
+
+    ai_consents(&pool, owner, id).await;
+    let claimed = enqueue_and_claim(&pool, owner, id, 1, SHA_B).await;
+    ai_job(&pool, &base, provider.clone())
+        .run(claimed)
+        .await
+        .unwrap();
+    let calls = provider.calls.load(Ordering::SeqCst);
+    let published = candidates(&pool, id).await;
+    assert!(!published.is_empty());
+
+    // A withdrawal while the next job waits in the queue.
+    let sha_c = "cccccccccccccccccccccccccccccccccccccccc";
+    let claimed = enqueue_and_claim(&pool, owner, id, 1, sha_c).await;
+    consent_row(&pool, owner, id, false).await;
+    let error = ai_job(&pool, &base, provider.clone())
+        .run(claimed)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "code_transfer_consent_required");
+    assert_eq!(
+        provider.calls.load(Ordering::SeqCst),
+        calls,
+        "no request after withdrawal"
+    );
+    assert_eq!(
+        current(&pool, owner, id).await.unwrap().unwrap().target_sha,
+        SHA_B
+    );
+    assert_eq!(
+        candidates(&pool, id).await,
+        published,
+        "previous candidates stay"
+    );
+    assert_eq!(entries(&base), 0, "workspace must be removed");
 }

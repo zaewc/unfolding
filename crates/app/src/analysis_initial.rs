@@ -1,5 +1,6 @@
 //! 최초 분석 job `analysis_initial` (#428). 고정 SHA의 소스를 작업 공간에 가져와 게시
-//! snapshot을 저장한다. 단계는 manifest(#401)와 routes(#405)다.
+//! snapshot을 저장한다. 단계는 manifest(#401)와 routes(#405)이고, AI 단계 설정이 있으면 요약·기능
+//! 매핑·기술 분석으로 후보를 만들어 같은 게시에 넣는다(#500, [`Interpretation`]).
 //!
 //! job은 자동으로 넣지 않는다(zaewc 2026-12-10, #114): 실제 코드 분석은 #99·#101 게이트가
 //! 열려 있어 동의 지점이 필요하다. 사용자용 "분석 시작" API와 저장소 이름·설치 token을 찾는
@@ -21,11 +22,13 @@ use unfolding_adapters::commit_source::collect_commit_source;
 use unfolding_adapters::db::PgPool;
 use unfolding_adapters::jobs::{Claimed, NewJob};
 use unfolding_adapters::project_code_consent;
+use unfolding_domain::ai::Provider;
 use unfolding_domain::source::{
     CommitArchiveSource, CommitRef, InstallationToken, SourceFailure, SourceLimits,
 };
 use uuid::Uuid;
 
+use crate::analysis_interpretation::{Interpretation, Target};
 use crate::worker::{JobError, Registry};
 
 pub const JOB_KIND: &str = "analysis_initial";
@@ -69,13 +72,15 @@ pub trait Locator: Send + Sync {
     ) -> impl Future<Output = Result<(CommitRef, InstallationToken), JobError>> + Send;
 }
 
-pub struct InitialAnalysis<L, S> {
+pub struct InitialAnalysis<L, S, P> {
     pub pool: PgPool,
     pub locator: L,
     pub source: S,
     pub limits: SourceLimits,
     /// 작업 공간을 만들 비공개 디렉터리.
     pub workspace_base: PathBuf,
+    /// AI 단계(#500). `None`이면 후보 없이 게시한다(AI 없는 분석).
+    pub interpretation: Option<Interpretation<P>>,
 }
 
 /// snapshot은 40자 소문자 hex SHA만 받는다.
@@ -103,10 +108,11 @@ fn source_failure(failure: SourceFailure) -> JobError {
 }
 
 /// `analysis_initial` handler를 등록한다.
-pub fn register<L, S>(registry: &mut Registry, job: InitialAnalysis<L, S>)
+pub fn register<L, S, P>(registry: &mut Registry, job: InitialAnalysis<L, S, P>)
 where
     L: Locator + 'static,
     S: CommitArchiveSource + Send + Sync + 'static,
+    P: Provider + Send + Sync + 'static,
 {
     let job = Arc::new(job);
     registry.register(JOB_KIND, move |claimed| {
@@ -115,7 +121,9 @@ where
     });
 }
 
-impl<L: Locator, S: CommitArchiveSource + Send + Sync> InitialAnalysis<L, S> {
+impl<L: Locator, S: CommitArchiveSource + Send + Sync, P: Provider + Sync>
+    InitialAnalysis<L, S, P>
+{
     /// 한 번 실행한다. 차단·generation 변경·lease 상실이면 아무것도 게시하지 않고 이전 게시를
     /// 그대로 둔다.
     pub async fn run(&self, claimed: Claimed) -> Result<(), JobError> {
@@ -168,9 +176,8 @@ impl<L: Locator, S: CommitArchiveSource + Send + Sync> InitialAnalysis<L, S> {
                 StageError::Io => fail("manifest_stage_failed", true),
                 StageError::TooLarge => fail("manifest_result_too_large", false),
             })?;
-        // route 단계는 manifest 단계의 직접 의존성을 `declared`로 받는다. 같은 파싱으로 만든 모듈
-        // 그래프와 마스킹된 소스는 저장하지 않는다. 아직 받는 단계가 없어 쓰지 않고(#402·#500 PR B),
-        // 게시하지 않는다.
+        // route 단계는 manifest 단계의 직접 의존성을 `declared`로 받는다. 같은 파싱으로 모듈
+        // 그래프와 마스킹된 소스도 만든다.
         let declared = declared_from_manifest(&stage.result);
         let root = workspace.path().to_path_buf();
         let parsed = tokio::task::spawn_blocking(move || routes_and_graph(&root, &declared))
@@ -180,6 +187,21 @@ impl<L: Locator, S: CommitArchiveSource + Send + Sync> InitialAnalysis<L, S> {
                 StageError::Io => fail("route_stage_failed", true),
                 StageError::TooLarge => fail("route_result_too_large", false),
             })?;
+        // 마스킹된 소스와 그래프는 메모리에서만 AI 단계로 넘기고 저장하지 않는다.
+        let candidates = match &self.interpretation {
+            Some(ai) => {
+                let target = Target {
+                    owner_id,
+                    project_id,
+                    generation: payload.generation,
+                    job,
+                    files: &parsed.files,
+                    graph: &parsed.graph,
+                };
+                ai.candidates(&self.pool, &target).await?
+            }
+            None => Vec::new(),
+        };
         let snapshot = NewSnapshot {
             project_id,
             generation: payload.generation,
@@ -189,7 +211,7 @@ impl<L: Locator, S: CommitArchiveSource + Send + Sync> InitialAnalysis<L, S> {
             job: Some(job),
             results: vec![stage, parsed.routes],
             code_transfer_consent: consent,
-            candidates: Vec::new(),
+            candidates,
         };
         let published = analysis_snapshots::publish(&self.pool, owner_id, &snapshot).await;
         drop(workspace);

@@ -1,7 +1,8 @@
-//! Periodic cleanup of rows that can never be valid again (#412): expired or revoked
+//! Periodic cleanup of rows that can never be valid again or are past their #101 retention
+//! (#412): expired or revoked
 //! sessions, expired or spent GitHub connection states, and analysis snapshots and lesson
-//! progress (#434), file summaries and review overrides (#560) of projects blocked for longer than the #101 retention. Runs in worker
-//! mode.
+//! progress (#434), file summaries and review overrides (#560) of projects blocked for longer than the #101 retention, and AI usage
+//! records older than 180 days (#593). Runs in worker mode.
 //!
 //! Each purge is one idempotent `DELETE`, so several replicas running it at once is
 //! harmless. A failed run is logged and retried at the next tick. Logs carry the purge
@@ -12,8 +13,8 @@ use std::time::Duration;
 use tokio::sync::watch;
 use unfolding_adapters::db::PgPool;
 use unfolding_adapters::{
-    ai::summary_cache, analysis_snapshots, connection_states, learning_paths, review_overrides,
-    sessions,
+    ai::ledger, ai::summary_cache, analysis_snapshots, connection_states, learning_paths,
+    review_overrides, sessions,
 };
 
 /// #101, #588: derived data of a blocked project is deleted within 5 days of the block.
@@ -25,6 +26,9 @@ pub const BLOCKED_RETENTION: Duration = Duration::from_secs((3 * 24 + 12) * 60 *
 
 /// Time reserved for a pass's own duration and scheduling drift.
 pub const PASS_BUDGET: Duration = Duration::from_secs(12 * 60 * 60);
+
+/// #101, #593: AI usage records are kept 180 days (provisional, before legal review).
+pub const USAGE_RETENTION: Duration = Duration::from_secs(180 * 24 * 60 * 60);
 
 /// The deletion target `BLOCKED_RETENTION`, the interval and `PASS_BUDGET` stay inside.
 pub const DELETION_TARGET: Duration = Duration::from_secs(5 * 24 * 60 * 60);
@@ -78,6 +82,10 @@ pub async fn purge_once(pool: &PgPool) {
             code = "purge_failed",
             "purge_failed"
         ),
+    }
+    match ledger::purge_older_than(pool, USAGE_RETENTION).await {
+        Ok(removed) => tracing::info!(purge = "ai_usage", removed, "purge_done"),
+        Err(_) => tracing::warn!(purge = "ai_usage", code = "purge_failed", "purge_failed"),
     }
 }
 

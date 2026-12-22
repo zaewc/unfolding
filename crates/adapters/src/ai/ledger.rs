@@ -233,3 +233,20 @@ impl UsageLedger for PgLedger {
         }
     }
 }
+
+/// #593: deletes usage rows that started more than `after` ago (#101: 180 days, a
+/// provisional value before legal review). A `reserved` row goes too once its reservation
+/// has expired: only the next `begin` on the same lane settles an expired reservation, so
+/// an abandoned one would otherwise stay forever. A live reservation stays. Returns the
+/// number of rows removed.
+pub async fn purge_older_than(pool: &PgPool, after: Duration) -> Result<u64, sqlx::Error> {
+    let done = sqlx::query(
+        "DELETE FROM ai_usage
+         WHERE started_at < now() - make_interval(secs => $1)
+           AND (state <> 'reserved' OR expires_at < now())",
+    )
+    .bind(after.as_secs_f64())
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected())
+}

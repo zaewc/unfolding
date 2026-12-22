@@ -325,6 +325,7 @@ repo 해제 시 해당 코드·근거·캐시·관련 파생 학습을 제거/�
 **[제안]** 구현 순서: (1) 표·도메인 판정 함수·확인 게이트 + 단위 테스트, (2) 프로젝트 만들기·동의 API와 계약, (3) job snapshot 기록과 호출 직전 확인. 각 PR은 400줄 안쪽으로 나눈다.
 **[제안]** 수락 기준 4개(동의 없는 거부, snapshot 기록, 철회 뒤 job 중단, 관계 문서화)는 (1)~(3)으로 채운다. 이 절이 마지막 항목(관계 문서화)의 첫 기록이다.
 **[미결정]** 선택 화면의 C3 고지문과 체크 UI(별도 이슈), `notice_version` 값 체계, #101 종료 전 AI 호출 단계 착수 여부(AGENTS.md 게이트는 그대로 유효).
+**[확인]** 2026-12-22 #500 PR B: 분석 job의 AI 단계(`crates/app/src/analysis_interpretation.rs`)는 요약·기능 매퍼·기술 분석 단계마다 시작 직전에 `project_code_consent::permit`을 새로 받는다(한 단계 안의 요약 묶음·수정 요청은 같은 허가를 쓴다). 프로젝트 동의가 없거나 철회됐으면 공급자 요청과 예산 예약(`ai_usage` 행) 없이 `code_transfer_consent_required`로 멈추고 이전 게시가 유지된다(테스트 `without_consent_no_provider_request_is_made_and_nothing_is_published`, 가짜 공급자). 외부 전송 스위치가 꺼져 있으면 동의가 있어도 같은 코드로 멈춘다(테스트 `with_the_transfer_switch_off_no_provider_request_is_made`). 스위치는 기본 `false`이고, 실제 저장소 대상으로 켜는 조건은 위 [미결정]과 #101·#590이다.
 
 ## 저장소 코드 텍스트의 마스킹 증명 타입 (#531)
 
@@ -334,7 +335,7 @@ repo 해제 시 해당 코드·근거·캐시·관련 파생 학습을 제거/�
 **[확인]** 남은 한계: `Message::data`의 JSON이나 `Message::text`에 날 코드 문자열을 직접 넣는 것까지 컴파일러가 막지는 못한다(경로·이름 같은 문자열도 같은 `String`이기 때문). 리뷰는 `Message::text` 사용처와 `data`의 코드 필드가 `Masked`인지 본다.
 **[확인]** 2026-12-21 #586: `mask`는 secret과 함께 이메일 주소, 전화번호(국내·국제 형식), 주민등록번호 형식을 `[REDACTED:<rule>]`로 바꾼다(inventory-v2, 규칙은 [fixture README](../../tests/fixtures/analysis/README.md#탐지-규칙)). 파일 요약 요청에는 묶음 id·경로·마스킹된 내용만 들어가고 커밋 작성자·GitHub 사용자 ID·저장소 URL 필드는 없다(테스트 `provider_request_carries_masked_content_and_no_identity_fields`, 기능 매퍼·기술 분석 요청은 코드 검색으로 같은 필드가 없음을 확인).
 **[확인]** 한계: 사람 이름, 주소, 파일 내용 속 저장소 URL(예: `package.json`의 `repository`), 경로에 든 사용자 이름은 형식으로 잡지 못해 그대로 나간다. 이 마스킹은 위험을 줄일 뿐 익명화가 아니다. `x@w.mean` 같은 코드 조각이 이메일로 잘못 가려질 수 있다.
-**[확인]** 이 이슈(#531)가 닫히기 전에는 실제 저장소를 대상으로 외부 전송 스위치(`UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED`)를 켜지 않는다. #500 PR B(첫 호출부)도 같은 조건을 따른다.
+**[확인]** 이 이슈(#531)가 닫히기 전에는 실제 저장소를 대상으로 외부 전송 스위치(`UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED`)를 켜지 않는다. #500 PR B(첫 호출부, 2026-12-22 구현)도 같은 조건을 따른다. #531은 2026-12-17에 닫혔지만([#531](https://github.com/zaewc/unfolding/issues/531), 2026-12-22 확인) #101·#590 결정 전에는 켜지 않는다.
 
 ## 소유자 결정 (2026-12-01)
 

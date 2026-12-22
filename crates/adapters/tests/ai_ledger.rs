@@ -464,7 +464,8 @@ async fn a_user_cap_refuses_only_that_user_until_the_reset(pool: PgPool) {
 }
 
 /// Inserts one usage row that started `days_ago` days ago, settled or still reserved.
-async fn usage_row(pool: &PgPool, call_id: &str, days_ago: i32, settled: bool) {
+/// A reserved row expires an hour after it started, or in an hour when `live`.
+async fn usage_row(pool: &PgPool, call_id: &str, days_ago: i32, settled: bool, live: bool) {
     sqlx::query(
         "INSERT INTO ai_usage (account, service, call_id, job_id, model, state, micro_credits,
          started_at, settled_at, expires_at)
@@ -473,24 +474,27 @@ async fn usage_row(pool: &PgPool, call_id: &str, days_ago: i32, settled: bool) {
                  CASE WHEN $3 THEN 1 END,
                  now() - make_interval(days => $2),
                  CASE WHEN $3 THEN now() - make_interval(days => $2) END,
-                 now() - make_interval(days => $2) + interval '1 hour')",
+                 CASE WHEN $4 THEN now() ELSE now() - make_interval(days => $2) END
+                     + interval '1 hour')",
     )
     .bind(call_id)
     .bind(days_ago)
     .bind(settled)
+    .bind(live)
     .execute(pool)
     .await
     .unwrap();
 }
 
 /// #593: rows past the retention go, an abandoned expired reservation included; newer rows
-/// stay.
+/// and a reservation that has not expired stay.
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn settled_usage_past_the_retention_is_purged(pool: PgPool) {
-    usage_row(&pool, "old", 181, true).await;
-    usage_row(&pool, "recent", 179, true).await;
-    usage_row(&pool, "old-reserved", 181, false).await;
-    usage_row(&pool, "recent-reserved", 179, false).await;
+    usage_row(&pool, "old", 181, true, false).await;
+    usage_row(&pool, "recent", 179, true, false).await;
+    usage_row(&pool, "old-reserved", 181, false, false).await;
+    usage_row(&pool, "recent-reserved", 179, false, false).await;
+    usage_row(&pool, "old-live", 181, false, true).await;
 
     let retention = Duration::from_secs(180 * 24 * 60 * 60);
     assert_eq!(purge_older_than(&pool, retention).await.unwrap(), 2);
@@ -500,7 +504,7 @@ async fn settled_usage_past_the_retention_is_purged(pool: PgPool) {
         .await
         .unwrap();
     left.sort();
-    assert_eq!(left, ["recent", "recent-reserved"]);
+    assert_eq!(left, ["old-live", "recent", "recent-reserved"]);
     // A second pass, as another replica would run it, removes nothing more.
     assert_eq!(purge_older_than(&pool, retention).await.unwrap(), 0);
 }

@@ -147,9 +147,9 @@ AI confidence를 증거 점수로 쓰는 대안은 제외한다. 근거 설명·
 | MatchRevision | experience revision·repo ID·scope | ID/scope/주장 정정 | 접근 상실 확인·삭제 |
 | EvidenceLink | claim+match revision·snapshot·method | snapshot 변경, method 변경 | 근거/문서 삭제 |
 | KnowledgeState | 근거·평가 참조·계산 버전 | 참조 stale, mapping 변경 | 사용자 삭제 |
-| Assessment 결과 | assessment/concept version | 새 버전 발행(현재 재검증 필요) | 보존(삭제 대상 아님) |
+| Assessment 결과 | assessment/concept version | 새 버전 발행(현재 재검증 필요) | 계정 삭제(**[확인]** 2026-11-30 #101 결정). 그 외에는 보존(삭제 대상 아님) |
 
-**[제안]** `stale`은 재계산 대상이며 이전 결과는 “오래됨”으로 표시하고 읽을 수 있다. `retired`는 열람·추천에서 제외하고 정리 대상이다. 평가 이력은 retired가 되지 않는다([ADR-0001](decisions/0001-developer-knowledge-overlay.md) 판정).
+**[제안]** `stale`은 재계산 대상이며 이전 결과는 “오래됨”으로 표시하고 읽을 수 있다. `retired`는 열람·추천에서 제외하고 정리 대상이다. 평가 이력은 계정 삭제를 제외하고 retired가 되지 않는다. **[확인]** 계정 삭제 시에는 평가 이력도 삭제한다(2026-11-30 #101 결정, [ADR-0001](decisions/0001-developer-knowledge-overlay.md)).
 
 ## 사건별 계약
 

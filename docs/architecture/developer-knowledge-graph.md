@@ -107,7 +107,7 @@ Project를 다중 repo로 재정의하는 대안은 현 불변 조건과 충돌�
 | 계정/Profile 삭제 | 접근 차단 → 작업 취소 → 파생물·캐시 정리; 감사용 최소 메타데이터만 원문 없이 분리 가능(기한은 #101) |
 | 동의 철회 | 열람·추천·게시 즉시 차단, `generation` 증가로 진행 중 job 게시 방지 |
 
-**[확인]** 2026-11-30 소유자 판정으로 독립 평가 이력(AssessmentAttempt)은 Profile 삭제 시에도 남긴다([ADR-0001](decisions/0001-developer-knowledge-overlay.md)). #178 보관 정책에 반영해야 한다.
+**[확인]** 2026-11-30 소유자 판정으로 독립 평가 이력(AssessmentAttempt)은 Profile 삭제 시에도 남긴다. 계정 삭제 시에는 평가 이력도 삭제한다(2026-11-30 #101 결정, [ADR-0001](decisions/0001-developer-knowledge-overlay.md)). #178 보관 정책에 반영해야 한다.
 
 ## 합성 fixture 계획
 
@@ -230,7 +230,7 @@ KnowledgeState는 위 근거 참조와 계산 버전을 가진 파생 read model
 | 멤버 Project 연결 해제/삭제 | 해당 MatchRevision 차단(tombstone)에 따라 멤버 표시 제외. 그룹은 유지 |
 | 멤버 권한 회수 | 삭제하지 않고 읽기에서만 제외(위 권한 lineage). 권한 복구 시 별도 작업 없이 다시 보임 |
 | 마지막 멤버 제거 | 그룹은 빈 그룹으로 유지. 자동 삭제하지 않으며 사용자가 삭제 |
-| 계정/Profile 삭제·동의 철회 | 기존 계약을 따른다: 그룹은 Profile 파생 데이터로 삭제, `generation` 증가로 진행 중 게시 차단. AssessmentAttempt는 ADR 판정대로 남김 |
+| 계정/Profile 삭제·동의 철회 | 기존 계약을 따른다: 그룹은 Profile 파생 데이터로 삭제, `generation` 증가로 진행 중 게시 차단. AssessmentAttempt는 Profile 삭제·동의 철회 시 ADR 판정대로 남기고, 계정 삭제 시에는 삭제(**[확인]** 2026-11-30 #101 결정, [ADR-0001](decisions/0001-developer-knowledge-overlay.md)) |
 | 그룹 개명 | `label`만 새 revision으로 변경. ID·멤버·근거는 불변 |
 
 ### Atlas / Evidence Explorer / Timeline 처리

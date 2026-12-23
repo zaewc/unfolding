@@ -8,27 +8,22 @@
 //!
 //! 소스 작업 공간은 handler가 끝나면(성공·실패·취소) 지워진다(#101 원본 소스 정책).
 //! 로그와 job 오류에는 안정 코드만 남기고 payload·저장소 이름·token은 남기지 않는다.
+//! 증분 분석과 함께 쓸 단계는 `analysis_stages`로 옮겼다(#574, 증분 job 연결은 후속 PR).
 
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use unfolding_adapters::analysis::graph_stage::routes_and_graph;
-use unfolding_adapters::analysis::manifest_stage::{StageError, manifest_stage};
-use unfolding_adapters::analysis::route_stage::declared_from_manifest;
-use unfolding_adapters::analysis_snapshots::{self, JobRef, NewSnapshot, Publish};
-use unfolding_adapters::commit_source::collect_commit_source;
+use unfolding_adapters::analysis_snapshots::{self, JobRef, NewSnapshot};
 use unfolding_adapters::db::PgPool;
 use unfolding_adapters::jobs::{Claimed, NewJob};
-use unfolding_adapters::project_code_consent;
 use unfolding_domain::ai::Provider;
-use unfolding_domain::source::{
-    CommitArchiveSource, CommitRef, InstallationToken, SourceFailure, SourceLimits,
-};
+use unfolding_domain::source::{CommitArchiveSource, CommitRef, InstallationToken, SourceLimits};
 use uuid::Uuid;
 
 use crate::analysis_interpretation::{Interpretation, Target};
+use crate::analysis_stages::{self as stages, fail, valid_sha};
 use crate::worker::{JobError, Registry};
 
 pub const JOB_KIND: &str = "analysis_initial";
@@ -83,30 +78,6 @@ pub struct InitialAnalysis<L, S, P> {
     pub interpretation: Option<Interpretation<P>>,
 }
 
-/// snapshot은 40자 소문자 hex SHA만 받는다.
-fn valid_sha(sha: &str) -> bool {
-    sha.len() == 40
-        && sha
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-
-const fn fail(code: &'static str, retryable: bool) -> JobError {
-    JobError {
-        code,
-        retryable,
-        wait: None,
-    }
-}
-
-fn source_failure(failure: SourceFailure) -> JobError {
-    let retryable = matches!(
-        failure,
-        SourceFailure::ProviderUnavailable | SourceFailure::WorkspaceIo
-    );
-    fail(failure.code(), retryable)
-}
-
 /// `analysis_initial` handler를 등록한다.
 pub fn register<L, S, P>(registry: &mut Registry, job: InitialAnalysis<L, S, P>)
 where
@@ -135,58 +106,29 @@ impl<L: Locator, S: CommitArchiveSource + Send + Sync, P: Provider + Sync>
         if !valid_sha(&payload.sha) {
             return Err(fail("bad_payload", false));
         }
-        // 토큰 발급·소스 요청 전에 차단·generation·lease를 확인한다(#377).
+        // 토큰 발급·소스 요청 전에 차단·generation·lease와 동의 기록을 확인한다.
         let job = JobRef {
             id: claimed.id,
             fence: claimed.fence,
         };
-        let before =
-            analysis_snapshots::fence(&self.pool, owner_id, project_id, payload.generation, job)
-                .await
-                .map_err(|_| fail("publish_unavailable", true))?;
-        match before {
-            Some(Publish::StaleJob) => return Err(fail("stale_job", false)),
-            Some(_) => return Err(fail("project_fenced", false)),
-            None => {}
-        }
-        // 이 분석이 시작될 때의 코드 전송 동의 행을 snapshot에 남긴다(#558). 기록일 뿐이고,
-        // AI 호출은 호출 직전에 `project_code_consent::permit`으로 다시 확인해야 한다.
-        let consent = project_code_consent::current_grant(&self.pool, project_id)
-            .await
-            .map_err(|_| fail("publish_unavailable", true))?;
+        let consent =
+            stages::start(&self.pool, owner_id, project_id, payload.generation, job).await?;
         let (commit, token) = self.locator.locate(project_id, &payload.sha).await?;
         if commit.sha() != payload.sha {
             return Err(fail("bad_payload", false));
         }
-        let (workspace, _report) = collect_commit_source(
+        let stages::Collected {
+            workspace,
+            manifest,
+            parsed,
+        } = stages::collect_and_parse(
             &self.source,
             &commit,
             &token,
             &self.limits,
             &self.workspace_base,
         )
-        .await
-        .map_err(source_failure)?;
-        // 파일 읽기는 동기라 blocking 스레드에서 한다. 내용은 데이터로만 읽는다.
-        let root = workspace.path().to_path_buf();
-        let stage = tokio::task::spawn_blocking(move || manifest_stage(&root))
-            .await
-            .map_err(|_| fail("manifest_stage_failed", true))?
-            .map_err(|e| match e {
-                StageError::Io => fail("manifest_stage_failed", true),
-                StageError::TooLarge => fail("manifest_result_too_large", false),
-            })?;
-        // route 단계는 manifest 단계의 직접 의존성을 `declared`로 받는다. 같은 파싱으로 모듈
-        // 그래프와 마스킹된 소스도 만든다.
-        let declared = declared_from_manifest(&stage.result);
-        let root = workspace.path().to_path_buf();
-        let parsed = tokio::task::spawn_blocking(move || routes_and_graph(&root, &declared))
-            .await
-            .map_err(|_| fail("route_stage_failed", true))?
-            .map_err(|e| match e {
-                StageError::Io => fail("route_stage_failed", true),
-                StageError::TooLarge => fail("route_result_too_large", false),
-            })?;
+        .await?;
         // 마스킹된 소스와 그래프는 메모리에서만 AI 단계로 넘기고 저장하지 않는다.
         let candidates = match &self.interpretation {
             Some(ai) => {
@@ -209,16 +151,12 @@ impl<L: Locator, S: CommitArchiveSource + Send + Sync, P: Provider + Sync>
             analyzer_version: ANALYZER_VERSION.into(),
             config_hash: EMPTY_CONFIG_HASH.into(),
             job: Some(job),
-            results: vec![stage, parsed.routes],
+            results: vec![manifest, parsed.routes],
             code_transfer_consent: consent,
             candidates,
         };
         let published = analysis_snapshots::publish(&self.pool, owner_id, &snapshot).await;
         drop(workspace);
-        match published.map_err(|_| fail("publish_unavailable", true))? {
-            Publish::Published(_) => Ok(()),
-            Publish::Fenced => Err(fail("project_fenced", false)),
-            Publish::StaleJob => Err(fail("stale_job", false)),
-        }
+        stages::finish(published)
     }
 }

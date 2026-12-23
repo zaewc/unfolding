@@ -20,7 +20,9 @@ use unfolding_adapters::db::PgPool;
 use unfolding_adapters::project_code_consent;
 use unfolding_domain::ai::budget::Limits;
 use unfolding_domain::ai::output::StageError;
-use unfolding_domain::ai::{Blocked, CallContext, GatewayError, Pricing, Provider};
+use unfolding_domain::ai::{
+    BeginError, Blocked, CallContext, ErrorKind, GatewayError, Pricing, Provider, ProviderError,
+};
 use unfolding_domain::analysis::candidate_build::build;
 use unfolding_domain::analysis::extraction::graph::ModuleGraph;
 use unfolding_domain::analysis::interpretation::mapper::{self, map_features};
@@ -97,6 +99,23 @@ fn stage_failure(error: &StageError, now: SystemTime) -> JobError {
             GatewayError::Invalid(_) => fail("ai_content_invalid", false),
             _ => fail("ai_call_failed", true),
         },
+    }
+}
+
+/// 기능 매핑·기술 분석의 실패. 매핑의 유료 호출은 캐시되지 않아 다시 실행하면 또 청구되므로,
+/// 짧은 대기로 끝나는 거절은 시도 횟수를 쓰는 일반 재시도로 반복을 제한한다.
+fn uncached_stage_failure(error: &StageError, now: SystemTime) -> JobError {
+    let failure = stage_failure(error, now);
+    match error {
+        StageError::Gateway(GatewayError::NotStarted(BeginError::LaneBusy))
+        | StageError::Gateway(GatewayError::Provider(ProviderError {
+            kind: ErrorKind::RateLimited,
+            ..
+        })) => JobError {
+            wait: None,
+            ..failure
+        },
+        _ => failure,
     }
 }
 
@@ -217,7 +236,7 @@ impl<P: Provider + Sync> Interpretation<P> {
             target.graph,
         )
         .await
-        .map_err(|e| stage_failure(&e, SystemTime::now()))?;
+        .map_err(|e| uncached_stage_failure(&e, SystemTime::now()))?;
 
         let permit = self.permit(pool, target).await?;
         let analysis = analyze(
@@ -231,7 +250,7 @@ impl<P: Provider + Sync> Interpretation<P> {
             &mapping.verified.features,
         )
         .await
-        .map_err(|e| stage_failure(&e, SystemTime::now()))?;
+        .map_err(|e| uncached_stage_failure(&e, SystemTime::now()))?;
 
         let built = build(
             &mapping.verified.features,
@@ -258,7 +277,7 @@ impl<P: Provider + Sync> Interpretation<P> {
 mod tests {
     use std::time::UNIX_EPOCH;
 
-    use unfolding_domain::ai::BeginError;
+    use unfolding_domain::ai::Charge;
     use unfolding_domain::ai::budget::Refusal;
 
     use super::*;
@@ -301,5 +320,32 @@ mod tests {
             let summary = SummaryError::Stage(stage);
             assert_eq!(summary_failure(&summary, now), expected);
         }
+    }
+
+    #[test]
+    fn a_short_wait_uses_an_attempt_after_the_summary_stage() {
+        let now = UNIX_EPOCH + Duration::from_secs(1_000);
+        let rate_limited = GatewayError::Provider(ProviderError {
+            kind: ErrorKind::RateLimited,
+            charge: Charge::None,
+        });
+        for (error, code) in [
+            (
+                GatewayError::NotStarted(BeginError::LaneBusy),
+                "ai_lane_busy",
+            ),
+            (rate_limited, "ai_rate_limited"),
+        ] {
+            let stage = StageError::Gateway(error);
+            assert_eq!(uncached_stage_failure(&stage, now), fail(code, true));
+            let summary = summary_failure(&SummaryError::Stage(stage), now);
+            assert_eq!((summary.code, summary.wait), (code, Some(LANE_RETRY)));
+        }
+
+        let until = now + Duration::from_secs(3_600);
+        let cap = GatewayError::NotStarted(BeginError::Refused(Refusal::UserCapReached { until }));
+        let failure = uncached_stage_failure(&StageError::Gateway(cap), now);
+        assert_eq!(failure.code, "ai_user_cap_reached");
+        assert_eq!(failure.wait, Some(Duration::from_secs(3_600)));
     }
 }

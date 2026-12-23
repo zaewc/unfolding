@@ -40,7 +40,9 @@ struct Payload {
     generation: i64,
 }
 
-/// 프로젝트의 고정 SHA 분석 job. 같은 프로젝트·SHA의 대기·실행·성공 job이 있으면 넣지 않는다.
+/// 프로젝트의 고정 SHA 분석 job. 같은 프로젝트·SHA·분석기 버전의 대기·실행·성공 job이 있으면
+/// 넣지 않는다. 버전이 키에 있어야 분석기가 바뀐 뒤 같은 SHA를 다시 분석할 수 있다(#574 증분
+/// 분석의 전체 분석 넘김).
 pub fn new_job(owner_id: Uuid, project_id: Uuid, generation: i64, sha: &str) -> NewJob {
     let payload = Payload {
         owner_id: owner_id.to_string(),
@@ -53,7 +55,7 @@ pub fn new_job(owner_id: Uuid, project_id: Uuid, generation: i64, sha: &str) -> 
     );
     job.project_id = Some(project_id);
     job.owner_id = Some(owner_id);
-    job.dedupe_key = Some(format!("analysis:{project_id}:{sha}"));
+    job.dedupe_key = Some(format!("analysis:{project_id}:{sha}:{ANALYZER_VERSION}"));
     job
 }
 

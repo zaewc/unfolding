@@ -252,7 +252,8 @@ async fn snapshots_for(pool: &PgPool, id: Uuid, sha: &str) -> i64 {
 
 async fn queued_initial(pool: &PgPool, id: Uuid) -> Vec<String> {
     sqlx::query_scalar(
-        "SELECT payload->>'sha' FROM jobs WHERE project_id = $1 AND kind = $2 ORDER BY created_at",
+        "SELECT payload->>'sha' FROM jobs
+         WHERE project_id = $1 AND kind = $2 AND state = 'queued' ORDER BY created_at",
     )
     .bind(id)
     .bind(analysis_initial::JOB_KIND)
@@ -391,6 +392,19 @@ async fn an_older_analyzer_version_queues_the_full_analysis(pool: PgPool) {
     let base = workspace_base();
     let (owner, id) = project(&pool).await;
     publish_baseline(&pool, owner, id, SHA_A, "analysis-v0").await;
+    // 예전 분석기 버전에서 같은 SHA의 최초 분석이 이미 성공했어도 새 버전 분석을 막지 않는다.
+    // 키에 버전이 없으면 새 job의 키가 이 성공 행(버전 없는 이전 형식)과 겹쳐 들어가지 않는다.
+    sqlx::query(
+        "INSERT INTO jobs (kind, project_id, owner_id, dedupe_key, state, finished_at)
+         VALUES ($1, $2, $3, $4, 'succeeded', now())",
+    )
+    .bind(analysis_initial::JOB_KIND)
+    .bind(id)
+    .bind(owner)
+    .bind(format!("analysis:{id}:{SHA_B}"))
+    .execute(&pool)
+    .await
+    .unwrap();
     let claimed = enqueue_and_claim(&pool, owner, id, 1, SHA_B).await;
     let (job, counters) = job(&pool, &base, id, ANCESTOR, false);
     job.run(claimed).await.unwrap();

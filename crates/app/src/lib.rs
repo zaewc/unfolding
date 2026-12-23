@@ -2,6 +2,7 @@ pub mod account;
 pub mod analysis_initial;
 pub mod analysis_interpretation;
 pub mod analysis_review;
+mod analysis_stages;
 pub mod auth;
 pub mod code_flow;
 pub mod config;

@@ -670,3 +670,41 @@ async fn without_consent_no_provider_request_is_made_and_nothing_is_published(po
     );
     assert_eq!(entries(&base), 0, "workspace must be removed");
 }
+
+/// #69: a used-up per-user cap stops the job before any provider request, and the job keeps the
+/// reason and the time until the reset.
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn a_used_up_user_cap_defers_the_job_without_a_provider_request(pool: PgPool) {
+    const CAP: u64 = 1_000_000_000_000;
+    let base = workspace_base();
+    let (owner, id) = project(&pool).await;
+    ai_consents(&pool, owner, id).await;
+    // An open reservation in another service counts against the user on any KST day and leaves
+    // this job's lane free.
+    sqlx::query(
+        "INSERT INTO ai_usage (account, service, call_id, job_id, model, state,
+         reserved_micro_credits, expires_at, user_id)
+         VALUES ('account', 'other', 'c', 'j', 'm', 'reserved', $1, now() + interval '1 hour', $2)",
+    )
+    .bind(CAP as i64)
+    .bind(owner)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let provider = Script::default();
+    let mut job = ai_job(&pool, &base, provider.clone());
+    job.interpretation
+        .as_mut()
+        .unwrap()
+        .limits
+        .user_daily_micro_credits = Some(CAP);
+
+    let claimed = enqueue_and_claim(&pool, owner, id, 1, SHA_A).await;
+    let error = job.run(claimed).await.unwrap_err();
+    assert_eq!(error.code, "ai_user_cap_reached");
+    let wait = error.wait.expect("waits for the reset");
+    assert!(wait <= Duration::from_secs(24 * 60 * 60), "{wait:?}");
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
+    assert!(current(&pool, owner, id).await.unwrap().is_none());
+    assert_eq!(entries(&base), 0, "workspace must be removed");
+}

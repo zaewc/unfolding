@@ -37,9 +37,6 @@ use uuid::Uuid;
 
 use crate::worker::JobError;
 
-/// 초기화 시각이 없는 거절(lane 사용 중, 공급자 429) 뒤에 job을 다시 실행할 때까지의 시간.
-const LANE_RETRY: Duration = Duration::from_secs(60);
-
 /// AI 단계 설정. 모델·가격·한도는 등록하는 쪽이 정한다(job은 아직 `main`에 등록하지 않는다).
 pub struct Interpretation<P> {
     pub provider: P,
@@ -75,8 +72,8 @@ const fn fail(code: &'static str, retryable: bool) -> JobError {
     }
 }
 
-/// 공급자·출력 오류를 안정 코드로 바꾼다. 내용은 남기지 않는다. 한도에 막힌 호출은 사유와
-/// 대기 시간을 그대로 넘겨 worker가 시도 횟수를 쓰지 않고 미루게 한다(#69).
+/// 공급자·출력 오류를 안정 코드로 바꾼다. 내용은 남기지 않는다. 한도에 막힌 호출은 사유를
+/// 남기고, 초기화 시각이 있으면 worker가 그때까지 시도 횟수를 쓰지 않고 미룬다(#69).
 fn stage_failure(error: &StageError, now: SystemTime) -> JobError {
     let error = match error {
         StageError::Gateway(error) => error,
@@ -86,11 +83,21 @@ fn stage_failure(error: &StageError, now: SystemTime) -> JobError {
     if matches!(error, GatewayError::NotPermitted) {
         return fail("code_transfer_consent_required", false);
     }
-    match error.blocked(now, LANE_RETRY) {
+    // lane 대기 시간은 아래에서 버리므로 0을 넘긴다.
+    match error.blocked(now, Duration::ZERO) {
         Some(Blocked::Wait { after, code }) => JobError {
             code,
             retryable: true,
-            wait: Some(after),
+            // 수정 요청이 막히면 캐시되지 않은 유료 첫 호출이 다음 실행에서 또 청구된다. 초기화
+            // 시각이 없는 거절은 시도 횟수를 쓰는 일반 재시도로 두어 이 반복을 제한한다.
+            wait: match error {
+                GatewayError::NotStarted(BeginError::LaneBusy)
+                | GatewayError::Provider(ProviderError {
+                    kind: ErrorKind::RateLimited,
+                    ..
+                }) => None,
+                _ => Some(after),
+            },
         },
         Some(Blocked::GiveUp { code }) => fail(code, false),
         None => match error {
@@ -99,23 +106,6 @@ fn stage_failure(error: &StageError, now: SystemTime) -> JobError {
             GatewayError::Invalid(_) => fail("ai_content_invalid", false),
             _ => fail("ai_call_failed", true),
         },
-    }
-}
-
-/// 기능 매핑·기술 분석의 실패. 매핑의 유료 호출은 캐시되지 않아 다시 실행하면 또 청구되므로,
-/// 짧은 대기로 끝나는 거절은 시도 횟수를 쓰는 일반 재시도로 반복을 제한한다.
-fn uncached_stage_failure(error: &StageError, now: SystemTime) -> JobError {
-    let failure = stage_failure(error, now);
-    match error {
-        StageError::Gateway(GatewayError::NotStarted(BeginError::LaneBusy))
-        | StageError::Gateway(GatewayError::Provider(ProviderError {
-            kind: ErrorKind::RateLimited,
-            ..
-        })) => JobError {
-            wait: None,
-            ..failure
-        },
-        _ => failure,
     }
 }
 
@@ -236,7 +226,7 @@ impl<P: Provider + Sync> Interpretation<P> {
             target.graph,
         )
         .await
-        .map_err(|e| uncached_stage_failure(&e, SystemTime::now()))?;
+        .map_err(|e| stage_failure(&e, SystemTime::now()))?;
 
         let permit = self.permit(pool, target).await?;
         let analysis = analyze(
@@ -250,7 +240,7 @@ impl<P: Provider + Sync> Interpretation<P> {
             &mapping.verified.features,
         )
         .await
-        .map_err(|e| uncached_stage_failure(&e, SystemTime::now()))?;
+        .map_err(|e| stage_failure(&e, SystemTime::now()))?;
 
         let built = build(
             &mapping.verified.features,
@@ -283,11 +273,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_limit_keeps_its_reason_and_wait_time() {
+    fn a_limit_keeps_its_reason_and_waits_only_for_a_reset() {
         let now = UNIX_EPOCH + Duration::from_secs(1_000);
         let reset = Duration::from_secs(3_600);
         let until = now + reset;
         let refused = |refusal| GatewayError::NotStarted(BeginError::Refused(refusal));
+        let provider = |kind| {
+            GatewayError::Provider(ProviderError {
+                kind,
+                charge: Charge::None,
+            })
+        };
         let wait = |code, after| JobError {
             code,
             retryable: true,
@@ -300,7 +296,19 @@ mod tests {
             ),
             (
                 GatewayError::NotStarted(BeginError::LaneBusy),
-                wait("ai_lane_busy", LANE_RETRY),
+                fail("ai_lane_busy", true),
+            ),
+            (
+                provider(ErrorKind::RateLimited),
+                fail("ai_rate_limited", true),
+            ),
+            (
+                refused(Refusal::Wait { until }),
+                wait("ai_budget_wait", reset),
+            ),
+            (
+                refused(Refusal::QuotaExhausted { until }),
+                wait("ai_quota_exhausted", reset),
             ),
             (
                 refused(Refusal::ExceedsDailyLimit),
@@ -320,32 +328,5 @@ mod tests {
             let summary = SummaryError::Stage(stage);
             assert_eq!(summary_failure(&summary, now), expected);
         }
-    }
-
-    #[test]
-    fn a_short_wait_uses_an_attempt_after_the_summary_stage() {
-        let now = UNIX_EPOCH + Duration::from_secs(1_000);
-        let rate_limited = GatewayError::Provider(ProviderError {
-            kind: ErrorKind::RateLimited,
-            charge: Charge::None,
-        });
-        for (error, code) in [
-            (
-                GatewayError::NotStarted(BeginError::LaneBusy),
-                "ai_lane_busy",
-            ),
-            (rate_limited, "ai_rate_limited"),
-        ] {
-            let stage = StageError::Gateway(error);
-            assert_eq!(uncached_stage_failure(&stage, now), fail(code, true));
-            let summary = summary_failure(&SummaryError::Stage(stage), now);
-            assert_eq!((summary.code, summary.wait), (code, Some(LANE_RETRY)));
-        }
-
-        let until = now + Duration::from_secs(3_600);
-        let cap = GatewayError::NotStarted(BeginError::Refused(Refusal::UserCapReached { until }));
-        let failure = uncached_stage_failure(&StageError::Gateway(cap), now);
-        assert_eq!(failure.code, "ai_user_cap_reached");
-        assert_eq!(failure.wait, Some(Duration::from_secs(3_600)));
     }
 }

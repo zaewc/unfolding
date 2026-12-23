@@ -141,7 +141,7 @@ lane 사용 중·원장 오류로 구분한다. 한도·여유율·단가는 호
 예약을 거절해 구현했다. `GatewayError::blocked`가 거절·429를 대기(재개까지의 시간·사유) 또는 포기로 바꾸고,
 워커는 시도 횟수를 쓰지 않고 job을 미뤄 `last_error`(사유)·`run_at`(재개 시각)을 남긴다. 우선순위·취소는
 기존 작업 큐를 쓴다. 이를 보여주는 화면·API, 사용자별 공정 대기·사용자 재개 선택은 아직 없다.
-**[확인]** 2026-12-23 최초 분석 job의 AI 단계([코드](../../crates/app/src/analysis_interpretation.rs))가 `blocked`의 사유와 대기 시간을 worker에 넘긴다. 단, 결과를 캐시하지 않는 기능 매핑·기술 분석 단계의 lane 사용 중·429는 유료 호출이 제한 없이 반복되지 않도록 시도 횟수를 쓰는 일반 재시도로 처리한다. 이 job은 아직 `main`에 등록하지 않았다.
+**[확인]** 2026-12-23 최초 분석 job의 AI 단계([코드](../../crates/app/src/analysis_interpretation.rs))가 `blocked`의 사유를 worker에 넘기고, 초기화 시각이 있는 한도만 그때까지 대기한다. lane 사용 중·429는 캐시되지 않은 유료 호출이 제한 없이 반복되지 않도록 시도 횟수를 쓰는 일반 재시도로 처리한다. 이 job은 아직 `main`에 등록하지 않았다.
 **[제안]** 대기는 시도 횟수를 쓰지 않으므로 job 생성 후 72시간이 지나면 마지막 사유로 실패시킨다.
 
 **[확인]** 2026-12-10 #69 사용자별 일일 상한([판정](../../crates/domain/src/ai/budget.rs) `admit_user`·[원장](../../crates/adapters/src/ai/ledger.rs)·`tests/ai_ledger.rs`):

@@ -52,6 +52,18 @@ export const CONSENT_NOT_SAVED = {
   body: "계속하려면 같은 저장소와 브랜치를 다시 고르고, 외부 AI 전송은 체크하지 않은 채 “이 저장소로 프로젝트 만들기”를 눌러 주세요. 새로 만들지 않고 기존 프로젝트로 이어집니다.",
 } as const;
 
+/** The same page again, still saying that the consent was not saved. */
+export function retryPath(here: string, cursor: string | null, consentRefused: boolean): string {
+  const query = new URLSearchParams();
+  if (cursor !== null) {
+    query.set("cursor", cursor);
+  }
+  if (consentRefused) {
+    query.set("error", CONSENT_NOT_SAVED.code);
+  }
+  return query.size === 0 ? here : `${here}?${query.toString()}`;
+}
+
 export interface ListProblem {
   title: string;
   body: string;

@@ -240,6 +240,8 @@ ID·시크릿 쌍 검증은 단위 테스트가 확인하고, 데이터베이스
 
 `UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED`(`true`/`false`, 기본 `false`)가 꺼져 있으면 기록이 있어도 C3·C4는 항상 사용 불가다. **[확인]** 2026-12-07 #99 소유자 조건부 승인(마스킹된 발췌만, 문서 개인정보 제외)이 기록됐다. 같은 날 소유자가 답변 출처·처리 지역/백업·법률 검토를 확인하고 #99를 닫았다([#99 종료 코멘트](https://github.com/zaewc/unfolding/issues/99#issuecomment-7479514602); 세부는 저장소에 기록되지 않았다). 승인 범위는 그대로이고 공급자 사본은 삭제를 약속하지 않는다. 기본값은 `false`이며 환경별로 소유자가 켠다. 플래그를 켜도 문서 개인정보·이미지(C4)는 승인 범위 밖이라 사용하지 않는다. **[확인]** 2026-12-08 #369: C4는 별도 스위치 `UNFOLDING_EXTERNAL_IMAGE_TRANSFER_ENABLED`(기본 `false`)가 켜지고 위 플래그도 켜져 있을 때만 부여·사용할 수 있다(출처: `crates/domain/src/consent.rs` `Gate::allows`, `crates/app/src/consent.rs` 부여 403, 각 테스트). **[제안]** 이 스위치는 이미지 전송 승인이 기록되기 전에는 켜지 않는다.
 
+`UNFOLDING_ANALYSIS_ENABLED`(`true`/`false`, 기본 `false`)를 켜야 분석 시작 route(`POST /projects/{project_id}/analysis`, #608)가 열린다. **[확인]** 2026-12-24 worker는 아직 이 job을 처리하지 않는다(#609). AI를 쓰지 않아도 분석 결과가 저장되므로, 실제 저장소에서는 보관 법률 검토(#101)가 끝나기 전에 켜지 않는다. 외부 전송 스위치와는 별개다.
+
 쿠키는 HttpOnly·SameSite=Lax이고 웹 origin이 https이면 Secure가 붙는다(콜백은 github.com에서 오는 최상위 GET이라 Lax로 충분하다).
 `state` 쿠키는 성공·state 불일치·GitHub 거절·잘못된 쿼리(중복 파라미터 포함)를 가리지 않고 콜백이 한 번 처리되면 만료시킨다. 응답은 `no-store`다.
 오류 응답과 로그에는 code·state·토큰·시크릿이 없다(콜백은 정적 라우트 이름만 기록).
@@ -393,7 +395,7 @@ GUI 도구(VS Code의 커밋 버튼 등)에서 `pnpm`·`cargo`를 못 찾으면 
 | 설정(`<burst>/<초>`, 각 1~86400) | 기본 | 대상과 키 |
 | --- | --- | --- |
 | `UNFOLDING_RATE_LIMIT_AUTH` | `20/60` | `GET /auth/github/login`·`/callback`, 클라이언트 IP별(두 라우트가 버킷 공유, burst 2 이상만 허용). 거절된 callback은 처리하지 않으므로 state 쿠키를 지우지 않는다 |
-| `UNFOLDING_RATE_LIMIT_GITHUB` | `30/60` | `POST /projects`·저장소 목록, 사용자별(버킷 공유, GitHub 쿼터 보호) |
+| `UNFOLDING_RATE_LIMIT_GITHUB` | `30/60` | `POST /projects`·저장소 목록·`POST /projects/{project_id}/analysis`, 사용자별(버킷 공유, GitHub 쿼터 보호) |
 | `UNFOLDING_RATE_LIMIT_DOCUMENTS` | `10/60` | `POST /documents`·`POST /documents/{id}/preview`, 사용자별(버킷 공유) |
 | `UNFOLDING_RATE_LIMIT_WEBHOOK_FAILURES` | `10/60` | `POST /webhooks/github` 서명 실패, 클라이언트 IP별. 한도를 넘은 실패는 401 대신 429다. HMAC은 항상 검사하므로 같은 주소의 위조 요청이 정상 전달을 막지 못한다 |
 

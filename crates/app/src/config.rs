@@ -25,6 +25,9 @@ pub struct Config {
     pub external_image_transfer_enabled: bool,
     /// Interval of the worker's cleanup of dead sessions and connection states (#412).
     pub purge_interval: std::time::Duration,
+    /// Analysis of real repositories (#608, #609). Off by default: results are stored even
+    /// without AI, so it stays off until the legal review of retention (#101) ends.
+    pub analysis_enabled: bool,
     /// Document upload intake (#257). Off by default and also off while
     /// `document_max_bytes` is unset: there is deliberately no default cap.
     pub document_upload_enabled: bool,
@@ -186,6 +189,12 @@ impl Config {
                         "UNFOLDING_EXTERNAL_IMAGE_TRANSFER_ENABLED must be true or false".into(),
                     );
                 }
+            },
+            analysis_enabled: match value(&lookup, "UNFOLDING_ANALYSIS_ENABLED", "false")?.as_str()
+            {
+                "true" => true,
+                "false" => false,
+                _ => return Err("UNFOLDING_ANALYSIS_ENABLED must be true or false".into()),
             },
             document_upload_enabled: match value(
                 &lookup,
@@ -656,6 +665,21 @@ mod tests {
         for bad in ["0", "86401", "-1", "x", ""] {
             let pairs = [("UNFOLDING_PURGE_INTERVAL_SECS", bad)];
             assert!(Config::from_lookup(env(&pairs)).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn analysis_is_independent_and_off_by_default() {
+        let transfer = [("UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED", "true")];
+        assert!(
+            !Config::from_lookup(env(&transfer))
+                .unwrap()
+                .analysis_enabled
+        );
+        let on = Config::from_lookup(env(&[("UNFOLDING_ANALYSIS_ENABLED", "true")])).unwrap();
+        assert!(on.analysis_enabled && !on.external_ai_transfer_enabled);
+        for bad in ["yes", "1", ""] {
+            assert!(Config::from_lookup(env(&[("UNFOLDING_ANALYSIS_ENABLED", bad)])).is_err());
         }
     }
 

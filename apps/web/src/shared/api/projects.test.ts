@@ -84,6 +84,8 @@ describe("listRepositories", () => {
 });
 
 describe("createProject", () => {
+  const input = { integrationId: integration, repositoryId: 7, branch: "main", noticeVersion: null };
+
   it("posts the selection with cookie and origin, and tells 201, 200 and reactivation apart", async () => {
     process.env.UNFOLDING_API_ORIGIN = "http://api.test:9";
     const cases: [number, number, string][] = [
@@ -95,7 +97,7 @@ describe("createProject", () => {
       mock.restoreAll();
       const calls = stub(() => json({ project_id: projectId, branch: "main", generation }, status));
       assert.deepEqual(
-        await createProject("tok", { integrationId: integration, repositoryId: 7, branch: "main" }),
+        await createProject("tok", input),
         { kind, projectId },
       );
       assert.equal(calls[0]?.url, "http://api.test:9/projects");
@@ -109,7 +111,6 @@ describe("createProject", () => {
 
   it("treats an unusable id, failure status or network error as not created", async () => {
     stub(() => json({ project_id: "../x" }, 201));
-    const input = { integrationId: integration, repositoryId: 7, branch: "main" };
     assert.deepEqual(await createProject("tok", input), { kind: "unavailable" });
     mock.restoreAll();
     stub(() => apiError("forbidden", 403));
@@ -120,5 +121,29 @@ describe("createProject", () => {
     mock.restoreAll();
     stub(() => Promise.reject(new Error("down")));
     assert.deepEqual(await createProject("tok", input), { kind: "unavailable" });
+  });
+
+  it("sends the consent only with a notice version", async () => {
+    const calls = stub(() => json({ project_id: projectId, generation: 1 }, 201));
+    await createProject("tok", input);
+    await createProject("tok", { ...input, noticeVersion: 3 });
+    const bodies = calls.map((c) => JSON.parse(c.init?.body as string) as Record<string, unknown>);
+    assert.equal("code_transfer_consent" in (bodies[0] ?? {}), false);
+    assert.deepEqual(bodies[1]?.code_transfer_consent, { notice_version: 3 });
+  });
+
+  it("tells a refused consent from every other 403", async () => {
+    const cases: [Response, string][] = [
+      [apiError("code_transfer_consent_required", 403), "consent-required"],
+      [apiError("forbidden", 403), "forbidden"],
+      [json({}, 403), "forbidden"],
+      [new Response("oops", { status: 403 }), "forbidden"],
+      [apiError("code_transfer_consent_required", 400), "invalid"],
+    ];
+    for (const [response, kind] of cases) {
+      mock.restoreAll();
+      stub(() => response);
+      assert.deepEqual(await createProject("tok", { ...input, noticeVersion: 3 }), { kind });
+    }
   });
 });

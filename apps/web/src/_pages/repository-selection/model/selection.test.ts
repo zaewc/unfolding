@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CREATE_ERRORS, listProblem, readCreateError, readCursor, readIntegration } from "./selection.ts";
+import { CONSENT_NOT_SAVED, CREATE_ERRORS, listProblem, readCreateError, readCursor, readIntegration } from "./selection.ts";
 
 test("reads only well-formed ids, cursors and error codes", () => {
   assert.equal(readIntegration("0b9e1d7a-2c3f-4e5a-9b8c-1d2e3f4a5b6c"), "0b9e1d7a-2c3f-4e5a-9b8c-1d2e3f4a5b6c");
@@ -17,6 +17,13 @@ test("reads only well-formed ids, cursors and error codes", () => {
   assert.equal(readCreateError("conflict"), null);
   assert.equal(readCreateError("toString"), null);
   assert.equal(readCreateError(["forbidden"]), null);
+});
+
+test("a refused consent is not reported as a failed creation or an access problem", () => {
+  assert.equal(readCreateError(CONSENT_NOT_SAVED.code), null);
+  assert.match(CONSENT_NOT_SAVED.title, /프로젝트는 유지되지만 이번 AI 전송 동의는 저장되지 않았어요/);
+  assert.doesNotMatch(CONSENT_NOT_SAVED.body, /GitHub|재인증/);
+  assert.match(CREATE_ERRORS.forbidden, /재인증/);
 });
 
 test("list failures point to a recovery that can work", () => {

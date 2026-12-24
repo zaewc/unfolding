@@ -29,7 +29,7 @@ export function readCreateError(value: Query): CreateError | null {
 /** Why the last "create project" attempt came back here. */
 export const CREATE_ERRORS: Record<CreateError, string> = {
   invalid:
-    "선택한 저장소나 브랜치를 서버가 받아들이지 않았습니다. 브랜치 이름을 확인하고 다시 골라 주세요.",
+    "선택한 저장소나 브랜치를 받아들일 수 없거나, 외부 AI 전송 안내가 그 사이 바뀌었습니다. 브랜치 이름을 확인하고 저장소를 다시 골라 주세요. 전송에 동의하려면 안내를 다시 읽고 체크해 주세요.",
   forbidden:
     "저장소 접근 확인이 만료되었거나 접근 권한이 바뀌었습니다. GitHub 연결을 다시 확인(재인증)한 뒤 저장소를 다시 골라 주세요.",
   "not-found":
@@ -40,6 +40,17 @@ export const CREATE_ERRORS: Record<CreateError, string> = {
   unavailable:
     "프로젝트를 만들었는지 확인하지 못했습니다. 잠시 뒤 같은 저장소와 브랜치로 다시 시도해 주세요.",
 };
+
+/**
+ * The project was created but the consent sent with it was not saved, so this is not a
+ * CREATE_ERRORS entry. The same request without the consent returns the existing project
+ * (contracts/github-projects.md #558).
+ */
+export const CONSENT_NOT_SAVED = {
+  code: "consent-required",
+  title: "프로젝트는 유지되지만 이번 AI 전송 동의는 저장되지 않았어요.",
+  body: "계속하려면 같은 저장소와 브랜치를 다시 고르고, 외부 AI 전송은 체크하지 않은 채 “이 저장소로 프로젝트 만들기”를 눌러 주세요. 새로 만들지 않고 기존 프로젝트로 이어집니다.",
+} as const;
 
 export interface ListProblem {
   title: string;

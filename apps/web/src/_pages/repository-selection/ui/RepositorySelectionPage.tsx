@@ -2,9 +2,10 @@ import { cookies } from "next/headers";
 import Link from "next/link";
 import { createProjectAction, SubmitButton, TransferNotice } from "@/features/create-project";
 import { SignInButton } from "@/features/sign-in";
-import { listRepositories, readSession, SESSION_COOKIE } from "@/shared/api";
+import { listRepositories, readAiTextUsable, readSession, SESSION_COOKIE } from "@/shared/api";
 import { BrandBar } from "@/widgets/brand-bar";
 import {
+  CONSENT_NOT_SAVED,
   CREATE_ERRORS,
   listProblem,
   readCreateError,
@@ -36,6 +37,8 @@ export async function RepositorySelectionPage({
   }
 
   const cursor = readCursor(query.cursor);
+  // Runs alongside the list and never rejects; a failed read only disables the checkbox.
+  const consentUsable = readAiTextUsable(token);
   const page = await listRepositories(token, integrationId, cursor);
   if (page.kind !== "ok") {
     const problem = listProblem(page);
@@ -61,6 +64,11 @@ export async function RepositorySelectionPage({
             ) : null}
           </p>
         )}
+        {query.error === CONSENT_NOT_SAVED.code ? (
+          <p role="alert" className="problem">
+            <strong>{CONSENT_NOT_SAVED.title}</strong> {CONSENT_NOT_SAVED.body}
+          </p>
+        ) : null}
         {page.stale ? (
           <p role="status">
             목록이 최신이 아닐 수 있습니다. 고른 저장소에 지금도 접근할 수 있는지는 프로젝트를 만들 때 서버가 판단합니다.
@@ -114,7 +122,7 @@ export async function RepositorySelectionPage({
               <span>다른 브랜치 (비워 두면 기본 브랜치)</span>
               <input name="branch" type="text" maxLength={255} autoComplete="off" spellCheck={false} />
             </label>
-            <TransferNotice />
+            <TransferNotice available={await consentUsable} />
             {selectable.length === 0 ? (
               <p>공개 저장소가 없어 지금은 프로젝트를 만들 수 없습니다.</p>
             ) : (

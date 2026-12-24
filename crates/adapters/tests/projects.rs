@@ -762,3 +762,31 @@ async fn an_installation_suspension_during_reactivation_of_a_disconnected_projec
 ) {
     racing_denial(&pool, ConnectionState::Disconnected, 0, ("disconnected", 2)).await;
 }
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn a_denial_cancels_a_job_added_while_it_waited_for_the_project(pool: PgPool) {
+    let record = fixture(&pool).await;
+    let id = create_project(&pool, &record).await.unwrap().unwrap();
+    // A start in flight: it holds the project and has not added its job yet (#608).
+    let mut holder = pool.begin().await.unwrap();
+    guard_project(&mut holder, record.owner_id, id, 1)
+        .await
+        .unwrap()
+        .unwrap();
+    let racing = tokio::spawn({
+        let pool = pool.clone();
+        async move { fence(&pool, 20, &[0]).await }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!racing.is_finished());
+    let added: Uuid =
+        sqlx::query_scalar("INSERT INTO jobs (kind, project_id) VALUES ('x', $1) RETURNING id")
+            .bind(id)
+            .fetch_one(&mut *holder)
+            .await
+            .unwrap();
+    holder.commit().await.unwrap();
+    racing.await.unwrap();
+    assert_eq!(state_of(&pool, id).await, ("suspended".into(), 2));
+    assert_eq!(job_of(&pool, added).await, ("cancelled".into(), true));
+}

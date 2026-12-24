@@ -35,32 +35,25 @@ pub async fn disconnect(pool: &PgPool, user_id: Uuid) -> Result<u64, sqlx::Error
     .bind(user_id)
     .execute(&mut *tx)
     .await?;
-    let restricted: i64 = sqlx::query_scalar(
+    let restricted: Vec<Uuid> = sqlx::query_scalar(
         // Rows are locked in id order first, like `projects::fence_denials`.
         "WITH locked AS (
            SELECT id FROM projects
            WHERE owner_id = $1 AND connection_state IN ('active', 'suspended')
-           ORDER BY id FOR UPDATE),
-         hit AS (
-           UPDATE projects p SET connection_state = 'disconnected',
-               generation = p.generation + 1, updated_at = now()
-           FROM locked WHERE p.id = locked.id
-           RETURNING p.id),
-         stopped AS (
-           UPDATE jobs SET
-             state = CASE WHEN state = 'queued' THEN 'cancelled' ELSE state END,
-             finished_at = CASE WHEN state = 'queued' THEN now() ELSE finished_at END,
-             cancel_requested = true, updated_at = now()
-           WHERE project_id IN (SELECT id FROM hit) AND state IN ('queued', 'running'))
-         SELECT count(*) FROM hit",
+           ORDER BY id FOR UPDATE)
+         UPDATE projects p SET connection_state = 'disconnected',
+             generation = p.generation + 1, updated_at = now()
+         FROM locked WHERE p.id = locked.id
+         RETURNING p.id",
     )
     .bind(user_id)
-    .fetch_one(&mut *tx)
+    .fetch_all(&mut *tx)
     .await?;
+    crate::projects::cancel_jobs(&mut tx, &restricted).await?;
     sqlx::query("DELETE FROM github_credentials WHERE user_id = $1")
         .bind(user_id)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    Ok(restricted as u64)
+    Ok(restricted.len() as u64)
 }

@@ -83,8 +83,9 @@ pub(crate) async fn post<P: InstallationTokenProvider + Send + Sync + 'static>(
         .is_some();
     let job =
         if ai { new_job } else { new_job_without_ai }(user, project.id, project.generation, &sha);
-    // One transaction holds the Project while the job is added: a block committed during the
-    // GitHub calls refuses the job, and a later one waits and then cancels it.
+    // One transaction holds the Project while the job is added, so a block committed during
+    // the GitHub calls refuses the job. A block that waits for this transaction may miss the
+    // new row when it cancels jobs; the job's own fence then refuses the old generation.
     let mut tx = state.pool.begin().await.map_err(internal)?;
     if guard_project(&mut tx, user, project.id, project.generation)
         .await

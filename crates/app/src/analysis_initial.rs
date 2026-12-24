@@ -3,8 +3,8 @@
 //! 매핑·기술 분석으로 후보를 만들어 같은 게시에 넣는다(#500, [`Interpretation`]).
 //!
 //! job은 자동으로 넣지 않는다(zaewc 2026-12-10, #114): 실제 코드 분석은 #99·#101 게이트가
-//! 열려 있어 동의 지점이 필요하다. 사용자용 "분석 시작" API와 저장소 이름·설치 token을 찾는
-//! 운영 `Locator`는 계약 이슈 뒤에 둔다. 그래서 `main`에는 아직 등록하지 않는다.
+//! 열려 있어 동의 지점이 필요하다. 저장소 이름·설치 token을 찾는 운영 `Locator`는
+//! `analysis_locator`에 있다(#607). 사용자용 "분석 시작" API(#608)와 `main` 등록(#609)은 아직 없다.
 //!
 //! 소스 작업 공간은 handler가 끝나면(성공·실패·취소) 지워진다(#101 원본 소스 정책).
 //! 로그와 job 오류에는 안정 코드만 남기고 payload·저장소 이름·token은 남기지 않는다.
@@ -58,7 +58,7 @@ pub fn new_job(owner_id: Uuid, project_id: Uuid, generation: i64, sha: &str) -> 
 }
 
 /// 프로젝트의 저장소 좌표와 짧은 수명의 설치 token을 찾는다. 프로젝트에는 저장소 ID만 있어
-/// 운영 구현은 GitHub에서 이름을 확인해야 한다(후속 이슈).
+/// 운영 구현(`analysis_locator`, #607)은 GitHub에서 이름을 확인한다.
 pub trait Locator: Send + Sync {
     fn locate(
         &self,

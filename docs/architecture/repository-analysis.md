@@ -40,6 +40,9 @@ analyzer/config 버전이다. 저장소 내용은 전부 데이터이며 지시�
 **[확인]** 2026-12-13 [통합 테스트](../../crates/app/tests/analysis_initial.rs): 마스킹된 입력(AWS 키 모양 값)에서도 lockfile의 `resolved` 버전이 유지되고 secret은 결과에 남지 않는다. **[추론]** inventory 마스킹은 secret 형식(AWS·GitHub·OpenAI token, 개인 키 머리글)과 개인정보 형식(이메일, 전화번호, 주민등록번호, 2026-12-21 #586)만 가린다(코드 확인). 버전은 점으로 나뉘어 전화번호 형식에 맞지 않고, base64 integrity 안의 `+` 뒤 숫자는 앞 글자가 영숫자라 제외되므로 integrity·checksum 값은 보통 바뀌지 않지만, manifest-v1은 그 값을 추출하지 않는다. 버전 붙이기(#402)는 범위 밖이다.
 **[확인]** 2026-12-10 zaewc(#114): job은 프로젝트 생성 때 자동으로 넣지 않는다. 사용자용 시작 API와 운영 `Locator`(저장소 이름·설치 token 조회)는 계약 이슈 뒤에 두므로, 아직 `main`에 등록하지 않는다. 코드 발췌 원문은 저장하지 않는다. 후보는 AI 단계가 설정된 job만 만든다(위 #500 2단계). **[확인]** 2026-12-09·10 후보 `detail` 형식(근거 참조와 flow)과 안정 ID 규칙은 wook10(#113)이 답하고 zaewc가 승인했다. 후보 생성·저장 연결은 #500에서 한다.
 
+**[확인]** 2026-12-24 #607: 운영 `Locator`는 [`repository_location`](../../crates/adapters/src/repository_location.rs)과 [`analysis_locator`](../../crates/app/src/analysis_locator.rs)에 있다(`main` 등록은 #609). GitHub를 부르기 전에 저장된 상태(프로젝트·Integration·설치 활성, 읽기 권한, 차단 없음, 접근 스냅샷에 저장소 포함)를 확인한다. token은 [`repository_ids`](https://docs.github.com/en/rest/apps/apps)로 그 저장소 하나에 한정하고, 이름은 저장된 표시 이름이 아니라 [설치 저장소 목록](https://docs.github.com/en/rest/apps/installations)의 현재 값을 쓴다(두 문서 2026-12-24 확인). 접근 거부는 `source_access_denied`(재시도 안 함), 한도와 장애는 `source_rate_limited`·`source_provider_unavailable`(재시도)이다. 근거: `crates/app/tests/analysis_locator.rs`(로컬 fixture, 실제 GitHub 호출은 검증하지 않음).
+**[확인]** 2026-12-24 소유자 결정(#607): job은 접근 스냅샷의 나이를 제한하지 않는다. 대기열에서 조회 route의 5분·15분(#498)보다 오래 기다릴 수 있어서다. 스냅샷 나이는 job을 넣는 시작 API(#608, 아직 없음)가 확인해야 하고, job은 현재 설치 접근을 다시 확인한다. 그래서 대기 중에 사용자 한 명의 GitHub 권한만 회수되면 job은 이를 알지 못한다. 결과를 읽을 때는 #498의 5분 창이 막는다.
+
 ## 근거 모델과 불확실성
 
 **[제안]** CodeReference는 project·snapshot·commit SHA·blob SHA·경로·범위·가능한 심볼을

@@ -277,6 +277,37 @@ pub async fn read_project(
     .await
 }
 
+/// GitHub ids an analysis job needs to fetch a Project's source (#607).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::FromRow)]
+pub struct SourceRepository {
+    pub installation_id: i64,
+    pub repository_id: i64,
+}
+
+/// Same stored conditions as `read_project`, plus the repository in the user's last access
+/// snapshot (any age). None means the source must not be requested. For jobs, which already
+/// passed the owner and generation guard; never expose the result to a client.
+pub async fn source_repository(
+    pool: &PgPool,
+    id: Uuid,
+) -> Result<Option<SourceRepository>, sqlx::Error> {
+    sqlx::query_as(concat!(
+        "SELECT i.installation_id, p.repository_id FROM projects p
+         JOIN project_members m ON m.project_id = p.id AND m.user_id = p.owner_id
+         JOIN github_integrations g ON g.id = p.integration_id AND g.user_id = p.owner_id
+         JOIN github_installations i ON i.id = g.installation_id
+         WHERE p.id = $1 AND m.role = 'owner'
+           AND p.connection_state = 'active' AND g.status = 'active'
+           AND g.verified_at IS NOT NULL AND i.status = 'active'
+           AND i.verified_at IS NOT NULL AND i.contents_read AND i.metadata_read
+           AND p.repository_id = ANY(g.accessible_repository_ids)",
+        not_denied!("p.repository_id")
+    ))
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+}
+
 /// How one listed Project may be opened (#59). Stored state only: the live recheck of
 /// current GitHub access stays with the single read (`access_project` plus `Lister`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

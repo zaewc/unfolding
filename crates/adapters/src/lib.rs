@@ -31,6 +31,7 @@ pub mod project_code_consent;
 pub mod project_deletion;
 pub mod project_overview;
 pub mod projects;
+pub mod repository_location;
 pub mod review_overrides;
 pub mod sessions;
 pub mod webhooks;

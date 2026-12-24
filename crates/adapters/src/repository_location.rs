@@ -18,7 +18,7 @@ use unfolding_domain::installation_token::{InstallationTokenProvider, TokenError
 use unfolding_domain::source::{CommitRef, InstallationToken};
 
 use crate::github_repositories::{MAX_PAGE, PER_PAGE};
-use crate::projects;
+use crate::projects::{self, SourceRepository};
 
 /// Carries no repository name, token or response body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,10 +60,7 @@ impl<P: InstallationTokenProvider + Sync> RepositoryLocator<P> {
         project_id: Uuid,
         sha: &str,
     ) -> Result<(CommitRef, InstallationToken), LocateError> {
-        let source = projects::source_repository(&self.pool, project_id)
-            .await
-            .map_err(|_| LocateError::Store)?
-            .ok_or(LocateError::Denied)?;
+        let source = self.stored(project_id).await?;
         let id = |value: i64| u64::try_from(value).map_err(|_| LocateError::Store);
         let token = self
             .tokens
@@ -80,11 +77,22 @@ impl<P: InstallationTokenProvider + Sync> RepositoryLocator<P> {
             })?
             .token;
         let found = self.find(&token, source.repository_id).await?;
+        // Access may have been blocked during the calls above; the token must not go out then.
+        if self.stored(project_id).await? != source {
+            return Err(LocateError::Denied);
+        }
         // Names are untrusted input: only validated ones reach a URL path.
         let commit =
             CommitRef::new(&found.owner.login, &found.name, sha).ok_or(LocateError::Unavailable)?;
         Ok((commit, token))
     }
+    async fn stored(&self, project_id: Uuid) -> Result<SourceRepository, LocateError> {
+        projects::source_repository(&self.pool, project_id)
+            .await
+            .map_err(|_| LocateError::Store)?
+            .ok_or(LocateError::Denied)
+    }
+
     /// GitHub does not document that this listing follows the token's repository limit, so
     /// it is paged like `Lister` instead of trusting one page.
     async fn find(

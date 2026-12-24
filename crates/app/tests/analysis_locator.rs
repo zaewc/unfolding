@@ -321,3 +321,27 @@ async fn a_database_failure_is_retried_without_calling_the_provider(pool: PgPool
     );
     assert!(tokens.asked.lock().unwrap().is_empty());
 }
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn a_block_during_the_provider_calls_withholds_the_token(pool: PgPool) {
+    async fn blocking(State(pool): State<PgPool>) -> axum::Json<Value> {
+        sqlx::query("UPDATE projects SET connection_state = 'suspended'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        axum::Json(repos(REPO, "synthetic-repo"))
+    }
+    let project = project(&pool).await;
+    let (mut locator, tokens) = locator(&pool, ok(), None).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    locator.api_base = format!("http://{}", listener.local_addr().unwrap());
+    let fixture = axum::Router::new()
+        .route("/installation/repositories", axum::routing::get(blocking))
+        .with_state(pool.clone());
+    tokio::spawn(async move { axum::serve(listener, fixture).await.unwrap() });
+    assert_eq!(
+        failure(&locator, project).await,
+        ("source_access_denied", false)
+    );
+    assert_eq!(tokens.asked.lock().unwrap().len(), 1);
+}

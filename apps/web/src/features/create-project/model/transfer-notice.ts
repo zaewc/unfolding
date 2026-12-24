@@ -23,7 +23,7 @@ export const TRANSFER_NOTICE = {
     {
       id: "recipient",
       term: "받는 곳",
-      text: "AI 공급자 JEB입니다. 공급자 안내상 광주소프트웨어마이스터고등학교의 국내 서버에서 처리하며, 다른 곳에 다시 맡기지 않습니다.",
+      text: "AI 공급자 JEB입니다. 처리 위치와 재위탁 여부는 동의를 받기 전에 확정해 안내합니다.",
     },
     {
       id: "retention",

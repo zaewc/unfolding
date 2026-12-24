@@ -29,15 +29,22 @@ use crate::worker::{JobError, Registry};
 pub const JOB_KIND: &str = "analysis_initial";
 /// 분석 단계가 바뀌면 올린다. snapshot 식별의 일부다.
 pub const ANALYZER_VERSION: &str = "analysis-v3";
-/// 아직 분석 설정이 없어 빈 설정의 SHA-256을 쓴다.
+/// AI 단계 없이 만든 snapshot의 설정. 빈 설정의 SHA-256이다.
 pub const EMPTY_CONFIG_HASH: &str =
     "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+/// AI 단계를 실행한 snapshot의 설정(`ai-stages-v1`의 SHA-256). AI 없이 게시한 SHA를 동의한 뒤
+/// 다시 분석하면 다른 snapshot이 되어야 후보가 저장된다(#608, 같은 식별의 snapshot은 불변).
+pub const AI_CONFIG_HASH: &str = "e4ba25d0f81ab34b4c4a33ac2331d2af431c2480b06600900944df8afade1978";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Payload {
     owner_id: String,
     sha: String,
     generation: i64,
+    /// 동의하지 않은 사용자의 AI 없는 분석(#608). 넣을 때 정한다: 실행할 때 동의가 없다고
+    /// 건너뛰면, 대기 중에 철회한 job이 후보 없는 snapshot으로 이전 게시를 덮는다.
+    #[serde(default)]
+    without_ai: bool,
 }
 
 /// 프로젝트의 고정 SHA 분석 job. 같은 프로젝트·SHA의 대기·실행·성공 job이 있으면 넣지 않는다.
@@ -46,6 +53,7 @@ pub fn new_job(owner_id: Uuid, project_id: Uuid, generation: i64, sha: &str) -> 
         owner_id: owner_id.to_string(),
         sha: sha.to_owned(),
         generation,
+        without_ai: false,
     };
     let mut job = NewJob::new(
         JOB_KIND,
@@ -54,6 +62,15 @@ pub fn new_job(owner_id: Uuid, project_id: Uuid, generation: i64, sha: &str) -> 
     job.project_id = Some(project_id);
     job.owner_id = Some(owner_id);
     job.dedupe_key = Some(format!("analysis:{project_id}:{sha}"));
+    job
+}
+
+/// AI 단계를 실행하지 않는 분석 job(#608). 코드를 공급자에 보내지 않으므로 전송 동의가 필요
+/// 없고, 기능·기술 후보는 만들지 않는다. 동의한 뒤의 분석을 막지 않게 dedupe 키가 다르다.
+pub fn new_job_without_ai(owner_id: Uuid, project_id: Uuid, generation: i64, sha: &str) -> NewJob {
+    let mut job = new_job(owner_id, project_id, generation, sha);
+    job.payload["without_ai"] = true.into();
+    job.dedupe_key = job.dedupe_key.map(|key| format!("{key}:without-ai"));
     job
 }
 
@@ -113,6 +130,19 @@ impl<L: Locator, S: CommitArchiveSource + Send + Sync, P: Provider + Sync>
         };
         let consent =
             stages::start(&self.pool, owner_id, project_id, payload.generation, job).await?;
+        // 같은 SHA에 후보가 있는 게시가 이미 있으면 후보 없는 snapshot으로 덮지 않는다(#608).
+        if payload.without_ai {
+            let current = analysis_snapshots::current(&self.pool, owner_id, project_id)
+                .await
+                .map_err(|_| fail("publish_unavailable", true))?;
+            if current.is_some_and(|c| {
+                c.target_sha == payload.sha
+                    && c.analyzer_version == ANALYZER_VERSION
+                    && c.config_hash == AI_CONFIG_HASH
+            }) {
+                return Ok(());
+            }
+        }
         let (commit, token) = self.locator.locate(project_id, &payload.sha).await?;
         if commit.sha() != payload.sha {
             return Err(fail("bad_payload", false));
@@ -130,7 +160,12 @@ impl<L: Locator, S: CommitArchiveSource + Send + Sync, P: Provider + Sync>
         )
         .await?;
         // 마스킹된 소스와 그래프는 메모리에서만 AI 단계로 넘기고 저장하지 않는다.
-        let candidates = match &self.interpretation {
+        let ai = self.interpretation.as_ref().filter(|_| !payload.without_ai);
+        let config_hash = match ai {
+            Some(_) => AI_CONFIG_HASH,
+            None => EMPTY_CONFIG_HASH,
+        };
+        let candidates = match ai {
             Some(ai) => {
                 let target = Target {
                     owner_id,
@@ -149,7 +184,7 @@ impl<L: Locator, S: CommitArchiveSource + Send + Sync, P: Provider + Sync>
             generation: payload.generation,
             target_sha: payload.sha,
             analyzer_version: ANALYZER_VERSION.into(),
-            config_hash: EMPTY_CONFIG_HASH.into(),
+            config_hash: config_hash.into(),
             job: Some(job),
             results: vec![manifest, parsed.routes],
             code_transfer_consent: consent,

@@ -16,7 +16,7 @@ use unfolding_adapters::credential_cipher::EnvelopeCipher;
 use unfolding_adapters::jobs::{self, Claimed};
 use unfolding_adapters::projects::{NewProject, create_project};
 use unfolding_app::analysis_initial::{
-    ANALYZER_VERSION, InitialAnalysis, JOB_KIND, Locator, new_job,
+    ANALYZER_VERSION, InitialAnalysis, JOB_KIND, Locator, new_job, new_job_without_ai,
 };
 use unfolding_app::analysis_interpretation::Interpretation;
 use unfolding_app::worker::JobError;
@@ -706,5 +706,65 @@ async fn a_used_up_user_cap_defers_the_job_without_a_provider_request(pool: PgPo
     assert!(wait <= Duration::from_secs(24 * 60 * 60), "{wait:?}");
     assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
     assert!(current(&pool, owner, id).await.unwrap().is_none());
+    assert_eq!(entries(&base), 0, "workspace must be removed");
+}
+
+/// #608: an analysis asked for without AI needs no consent, sends nothing and publishes no
+/// candidates. After consent the same SHA can be analysed again and gets its candidates.
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn an_analysis_without_ai_needs_no_consent_and_does_not_block_a_later_one(pool: PgPool) {
+    let base = workspace_base();
+    let (owner, id) = project(&pool).await;
+    let provider = Script::default();
+    let without_ai = new_job_without_ai(owner, id, 1, SHA_A);
+    let claim = async || {
+        jobs::claim(&pool, &[JOB_KIND.to_owned()], Duration::from_secs(60))
+            .await
+            .unwrap()
+            .unwrap()
+    };
+
+    assert!(jobs::enqueue(&pool, &without_ai).await.unwrap().is_some());
+    assert!(jobs::enqueue(&pool, &without_ai).await.unwrap().is_none());
+    let claimed = claim().await;
+    let (job_id, fence) = (claimed.id, claimed.fence);
+    ai_job(&pool, &base, provider.clone())
+        .run(claimed)
+        .await
+        .unwrap();
+    assert!(jobs::complete(&pool, job_id, fence).await.unwrap());
+    let first = current(&pool, owner, id).await.unwrap().unwrap();
+    assert_eq!(first.target_sha, SHA_A);
+    let stages: Vec<_> = first.results.iter().map(|r| r.stage.as_str()).collect();
+    assert_eq!(stages, ["manifest", "routes"]);
+    assert!(candidates(&pool, id).await.is_empty());
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
+    let reserved: i64 = sqlx::query_scalar("SELECT count(*) FROM ai_usage")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(reserved, 0);
+
+    ai_consents(&pool, owner, id).await;
+    let claimed = enqueue_and_claim(&pool, owner, id, 1, SHA_A).await;
+    ai_job(&pool, &base, provider).run(claimed).await.unwrap();
+    let second = current(&pool, owner, id).await.unwrap().unwrap();
+    assert_ne!(second.snapshot_id, first.snapshot_id);
+    assert_eq!(candidates(&pool, id).await.len(), 2);
+
+    // After a withdrawal, asking again for the same SHA keeps the candidates already published.
+    consent_row(&pool, owner, id, false).await;
+    sqlx::query("DELETE FROM jobs")
+        .execute(&pool)
+        .await
+        .unwrap();
+    jobs::enqueue(&pool, &without_ai).await.unwrap().unwrap();
+    let claimed = claim().await;
+    ai_job(&pool, &base, Script::default())
+        .run(claimed)
+        .await
+        .unwrap();
+    let kept = current(&pool, owner, id).await.unwrap().unwrap();
+    assert_eq!(kept.snapshot_id, second.snapshot_id);
     assert_eq!(entries(&base), 0, "workspace must be removed");
 }

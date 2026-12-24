@@ -10,8 +10,8 @@
 use std::time::Duration;
 
 use serde_json::Value;
-use sqlx::PgPool;
 use sqlx::types::Uuid;
+use sqlx::{PgExecutor, PgPool};
 
 /// A job to enqueue.
 #[derive(Debug, Clone)]
@@ -76,8 +76,12 @@ fn secs(d: Duration) -> f64 {
     d.as_secs_f64()
 }
 
-/// Inserts a job, or returns `None` when the dedupe key is already live or done.
-pub async fn enqueue(pool: &PgPool, job: &NewJob) -> Result<Option<Uuid>, sqlx::Error> {
+/// Inserts a job, or returns `None` when the dedupe key is already live or done. Takes a
+/// pool, or a transaction when the job must commit together with a check.
+pub async fn enqueue(
+    executor: impl PgExecutor<'_>,
+    job: &NewJob,
+) -> Result<Option<Uuid>, sqlx::Error> {
     sqlx::query_scalar!(
         r#"INSERT INTO jobs (kind, project_id, dedupe_key, payload, priority, max_attempts, owner_id)
            VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -93,7 +97,7 @@ pub async fn enqueue(pool: &PgPool, job: &NewJob) -> Result<Option<Uuid>, sqlx::
         job.max_attempts,
         job.owner_id,
     )
-    .fetch_optional(pool)
+    .fetch_optional(executor)
     .await
 }
 

@@ -97,7 +97,41 @@ impl<P: InstallationTokenProvider + Sync> Lister<P> {
             )
             .await?;
         self.find_repository(&access, repository_id).await?;
-        self.branch_exists(&access, repository_id, branch).await
+        self.branch(&access, repository_id, branch).await.map(drop)
+    }
+
+    /// The commit `branch` points at right now (#608), with the stored checks of
+    /// `verify_repository`. Read by the server so a client never chooses the commit.
+    pub async fn branch_head(
+        &self,
+        user_id: Uuid,
+        integration_id: Uuid,
+        repository_id: i64,
+        branch: &str,
+    ) -> Result<String, Error> {
+        if !valid_branch(branch) {
+            return Err(Error::NotFound);
+        }
+        let access = self
+            .authorize(
+                user_id,
+                integration_id,
+                Some(repository_id),
+                ACCESS_FRESH_SECS,
+            )
+            .await?;
+        self.branch(&access, repository_id, branch)
+            .await?
+            .commit
+            .map(|commit| commit.sha)
+            // Snapshots hold 40-digit lowercase object ids only.
+            .filter(|sha| {
+                sha.len() == 40
+                    && sha
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            })
+            .ok_or(Error::ProviderUnavailable)
     }
 
     /// Re-verifies, without a branch, that `repository_id` is still selectable for this
@@ -266,12 +300,12 @@ impl<P: InstallationTokenProvider + Sync> Lister<P> {
         })
     }
 
-    async fn branch_exists(
+    async fn branch(
         &self,
         access: &Access,
         repository_id: i64,
         branch: &str,
-    ) -> Result<(), Error> {
+    ) -> Result<Branch, Error> {
         let mut url =
             reqwest::Url::parse(&self.api_base).map_err(|_| Error::ProviderUnavailable)?;
         url.path_segments_mut()
@@ -301,20 +335,27 @@ impl<P: InstallationTokenProvider + Sync> Lister<P> {
             403 => return Err(Error::Forbidden),
             _ => return Err(Error::ProviderUnavailable),
         }
-        #[derive(Deserialize)]
-        struct Branch {
-            name: String,
-        }
         let found: Branch = response
             .json()
             .await
             .map_err(|_| Error::ProviderUnavailable)?;
         if found.name == branch {
-            Ok(())
+            Ok(found)
         } else {
             Err(Error::NotFound)
         }
     }
+}
+
+#[derive(Deserialize)]
+struct Branch {
+    name: String,
+    commit: Option<BranchCommit>,
+}
+
+#[derive(Deserialize)]
+struct BranchCommit {
+    sha: String,
 }
 
 struct Access {

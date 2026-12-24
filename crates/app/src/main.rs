@@ -183,7 +183,13 @@ async fn serve_api(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                     unfolding_adapters::github_installation_token::GithubAppCredentials::from_env()?
                 {
                     tracing::info!("github_project_routes_enabled");
-                    extra = extra.merge(unfolding_app::projects::routes(
+                    let project_routes = if config.analysis_enabled {
+                        tracing::info!("analysis_start_route_enabled");
+                        unfolding_app::projects::routes_with_analysis
+                    } else {
+                        unfolding_app::projects::routes
+                    };
+                    extra = extra.merge(project_routes(
                         unfolding_app::projects::ProjectState {
                             pool: pool.clone(),
                             policy: Default::default(),

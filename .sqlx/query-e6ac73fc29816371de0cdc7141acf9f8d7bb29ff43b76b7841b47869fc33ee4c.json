@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO operator_access_records\n               (operator_github_user_id, source_address, action, subject_user_ids)\n           SELECT github_user_id, $2::text::inet, $3, $4\n           FROM github_identities WHERE user_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e6ac73fc29816371de0cdc7141acf9f8d7bb29ff43b76b7841b47869fc33ee4c"
+}

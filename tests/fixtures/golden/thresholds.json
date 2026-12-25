@@ -1,4 +1,5 @@
 {
   "min": {"feature_recall": 0.7, "feature_precision": 0.8, "technology_recall": 0.8, "technology_precision": 0.8, "evidence_accuracy": 0.8},
-  "max": {"forbidden_technologies": 0, "forbidden_evidence": 0, "forbidden_strings": 0, "missing_references": 0}
+  "max": {"forbidden_technologies": 0, "forbidden_evidence": 0, "forbidden_strings": 0, "missing_references": 0},
+  "regression": {"mean_drop": 0.1, "repo_drop": 0.25, "repair_rate_rise": 0.2, "cost_rise": 0.25}
 }

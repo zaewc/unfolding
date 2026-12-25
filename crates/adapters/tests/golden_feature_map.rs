@@ -30,11 +30,15 @@ use unfolding_domain::analysis::extraction::inventory::{
     Config, Entry, EntryType, Outcome, inventory,
 };
 use unfolding_domain::analysis::interpretation::feature::Reference;
-use unfolding_domain::analysis::interpretation::mapper::{Mapping, Settings, map_features};
+use unfolding_domain::analysis::interpretation::mapper::{
+    MAPPER_VERSION, Mapping, Settings, map_features,
+};
 use unfolding_domain::analysis::interpretation::summary::{
     self, CacheError, Scope, SourceFile, SummaryCache, SummaryKey, summarize,
 };
-use unfolding_domain::analysis::interpretation::technology::{Analysis, analyze, cite};
+use unfolding_domain::analysis::interpretation::technology::{
+    ANALYST_VERSION, Analysis, analyze, cite,
+};
 use unfolding_domain::analysis::review::EvidenceLevel;
 use unfolding_domain::consent::{ConsentItem, Gate, TransferPermit};
 
@@ -54,12 +58,17 @@ const BUDGET_MICRO_CREDITS: u64 = 2_000 * 1_000_000;
 /// 정산된 비용을 더한다. 값을 모르는 호출은 따로 센다.
 #[derive(Default)]
 struct Tally {
+    calls: AtomicU64,
+    repairs: AtomicU64,
     micro_credits: AtomicU64,
     unknown: AtomicU64,
 }
 
 impl UsageLedger for Tally {
-    async fn begin(&self, _: &CallStart, _: Limits) -> Result<(), BeginError> {
+    async fn begin(&self, call: &CallStart, _: Limits) -> Result<(), BeginError> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        let repair = call.call_id.ends_with("-repair");
+        self.repairs.fetch_add(repair.into(), Ordering::Relaxed);
         Ok(())
     }
 
@@ -373,6 +382,29 @@ fn golden_result(commit: &str, mapping: &Mapping, analysis: &Analysis) -> serde_
     serde_json::json!({ "commit": commit, "features": features, "technologies": technologies })
 }
 
+/// 전후 비교(`scripts/compare_golden.py`)에 쓰는 실행 정보. 개수와 버전만 담고 코드는 담지 않는다.
+fn run_block(model: &str, ledger: &Tally, measured: &Measured) -> serde_json::Value {
+    let Measured {
+        mapping, analysis, ..
+    } = measured;
+    let kept = mapping.verified.features.len()
+        + analysis.technologies.len()
+        + analysis.patterns.len()
+        + analysis.withheld;
+    serde_json::json!({
+        "model": model,
+        "versions": [summary::SUMMARY_VERSION, mapping.version, analysis.version],
+        "calls": ledger.calls.load(Ordering::Relaxed),
+        "repairs": ledger.repairs.load(Ordering::Relaxed),
+        "micro_credits": ledger.micro_credits.load(Ordering::Relaxed),
+        "unknown_charges": ledger.unknown.load(Ordering::Relaxed),
+        "kept": kept,
+        "removed": mapping.verified.removed + analysis.removed,
+        "omitted_files": mapping.omitted.len(),
+        "unsummarized": measured.unsummarized,
+    })
+}
+
 /// 근거 부족으로 결과에서 빠진 기술의 이름과 근거. #444의 "Go 기술이 Insufficient로 걸러진다" 추정을 확인한다.
 fn filtered_technologies(analysis: &Analysis) -> Vec<serde_json::Value> {
     (analysis.technologies.iter())
@@ -417,9 +449,7 @@ async fn synthetic_golden_case_keeps_only_existing_references() {
     let summary_reply =
         serde_json::json!({ "files": [{ "id": 0, "summary": "Health endpoint." }] });
     let ledger = Tally::default();
-    let Measured {
-        mapping, analysis, ..
-    } = map_repository(
+    let measured = map_repository(
         &Fixed::new(vec![
             summary_reply.to_string(),
             reply.to_string(),
@@ -433,6 +463,24 @@ async fn synthetic_golden_case_keeps_only_existing_references() {
         MAX_INPUT_BYTES,
     )
     .await;
+    assert_eq!(
+        run_block("model", &ledger, &measured),
+        serde_json::json!({
+            "model": "model",
+            "versions": [summary::SUMMARY_VERSION, MAPPER_VERSION, ANALYST_VERSION],
+            "calls": 3,
+            "repairs": 0,
+            "micro_credits": 93_000,
+            "unknown_charges": 0,
+            "kept": 1 + measured.analysis.technologies.len() + 1,
+            "removed": 2,
+            "omitted_files": 0,
+            "unsummarized": 0,
+        })
+    );
+    let Measured {
+        mapping, analysis, ..
+    } = measured;
     // 고정 응답의 토큰(입력 1, 출력 1)이 요약·매퍼·분석 세 호출 모두 JEB 단가로 정산된다.
     assert_eq!(
         ledger.micro_credits.load(Ordering::Relaxed),
@@ -580,19 +628,16 @@ async fn write_golden_feature_results() {
         token,
     );
     std::fs::create_dir_all(&results).expect("결과 디렉터리");
-    let ledger = Tally::default();
+    let (mut spent, mut unknown) = (0, 0);
     for (name, commit, source, paths) in runs {
-        let spent = ledger.micro_credits.load(Ordering::Relaxed);
+        // 실행 정보를 저장소마다 남기려고 원장을 나눈다. 예산은 합계로 본다.
+        let ledger = Tally::default();
         assert!(
             spent < BUDGET_MICRO_CREDITS,
             "2,000크레딧에 닿아 {name}부터 멈춘다: {spent} micro-credits"
         );
         let call_id = format!("golden-{name}");
-        let Measured {
-            mapping,
-            analysis,
-            unsummarized,
-        } = map_repository(
+        let measured = map_repository(
             &provider,
             &ledger,
             &source,
@@ -602,6 +647,14 @@ async fn write_golden_feature_results() {
             MAX_INPUT_BYTES,
         )
         .await;
+        spent += ledger.micro_credits.load(Ordering::Relaxed);
+        unknown += ledger.unknown.load(Ordering::Relaxed);
+        let run = run_block(&model, &ledger, &measured);
+        let Measured {
+            mapping,
+            analysis,
+            unsummarized,
+        } = measured;
         println!(
             "{name}: features={} removed={} technologies={} patterns={} withheld_patterns={} omitted_files={} unsummarized={} total_micro_credits={} unknown_charges={}",
             mapping.verified.features.len(),
@@ -611,17 +664,18 @@ async fn write_golden_feature_results() {
             analysis.withheld,
             mapping.omitted.len(),
             unsummarized,
-            ledger.micro_credits.load(Ordering::Relaxed),
-            ledger.unknown.load(Ordering::Relaxed),
+            spent,
+            unknown,
         );
         println!(
             "{name}: filtered_technologies={}",
             serde_json::Value::Array(filtered_technologies(&analysis))
         );
+        let mut result = golden_result(&commit, &mapping, &analysis);
+        result["run"] = run;
         std::fs::write(
             results.join(format!("{name}.json")),
-            serde_json::to_string_pretty(&golden_result(&commit, &mapping, &analysis))
-                .expect("결과 JSON"),
+            serde_json::to_string_pretty(&result).expect("결과 JSON"),
         )
         .expect("결과 쓰기");
     }

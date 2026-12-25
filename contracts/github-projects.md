@@ -5,6 +5,7 @@
 > **[확인]** 2026-12-10 #378 소유자 결정: 정지·해제 Project는 같은 `POST /projects`로 재활성화(재분석 필요), 삭제 중은 404, 삭제 완료 뒤 새 Project. 구현 세부와 검증 상태는 #378 절에 있다.
 > **[확인]** 2026-12-09 #412 worker의 만료·폐기 세션과 연결 state 주기 정리를 기록했다. 세부는 #282 part A 절에 있다.
 > **[확인]** 2026-12-24 #608 분석 시작 `POST /projects/{project_id}/analysis`(기본 꺼짐)를 기록했다. 세부는 #608 절에 있다.
+> **[확인]** 2026-12-25 #69 분석 상태 `GET /projects/{project_id}/analysis`를 기록했다. 세부는 #69 절에 있다.
 > 근거: `crates/domain/src/github_integration.rs`, `crates/adapters/src/github_integrations.rs`,
 > `crates/adapters/migrations/20261201154000_create_github_integrations.sql`, `crates/adapters/src/projects.rs`,
 > `crates/adapters/migrations/20261201170000_create_projects.sql`, `crates/adapters/src/github_user_access.rs`, `crates/app/src/github_connect.rs`,
@@ -453,8 +454,29 @@ GitHub를 호출하지 않는 저장된 상태이므로 `active`가 현재 접�
 
 - 응답과 로그에 저장소 이름과 branch를 싣지 않는다.
 - **[미결정]** 재활성화한 Project나 이전 commit으로 되돌린 branch에서 같은 commit을 다시 분석하는 일은 #606에서 정한다. 이 API의 형식은 바뀌지 않으며, 그 전에는 성공한 job이 있으면 `started: false`다.
-- 진행 상태를 읽는 API는 아직 없다.
+- 진행 상태는 아래 #69의 `GET`으로 읽는다.
 - 근거: `crates/app/tests/analysis_start.rs`(GitHub는 로컬 fixture).
+
+## #69 분석 상태 `GET /projects/{project_id}/analysis`
+
+**[확인]** 2026-12-25 가장 최근 `analysis_initial` job의 상태를 읽는다. AI 한도에 막혀 대기하는 이유와 재개 시각을 사용자에게 알리기 위한 것이다.
+
+- #608의 시작 route와 함께 `UNFOLDING_ANALYSIS_ENABLED`가 `true`일 때만 열린다.
+- 검사와 오류는 `GET /projects/{project_id}`와 같다(#287). 분석 결과를 싣지 않으므로 사용자 접근 스냅샷은 파생 데이터의 5분이 아니라 Project 상태의 15분까지 받는다(#498 결정, `docs/security/developer-data-privacy.md`). 한도 대기는 5분보다 길다.
+- 성공은 200과 `no-store`, 본문은 `{"run": null | {...}}`이다. Project를 만들거나 다시 연결한 뒤(현재 generation) 시작한 분석이 없으면 `null`이다.
+
+| 필드 | 값 |
+| --- | --- |
+| `target_sha` | 분석하는 commit |
+| `ai` | 시작할 때 정한 AI 사용 여부. `false`면 기능·기술 후보를 만들지 않는다 |
+| `state` | `queued`, `running`, `cancel_requested`, `succeeded`, `failed`, `cancelled` |
+| `wait` | `queued`일 때만. `queue`(차례 대기), `budget`(플랫폼 일일 예산), `daily_limit`(공급자 일일 한도), `user_limit`(사용자별 일일 상한), `retry`(일시 오류 뒤 재시도) |
+| `resumes_at` | 다시 실행할 시각(UTC, RFC 3339). 대기 시각이 정해진 `queued`에만 있다. 이 시각 이후 worker가 가져가야 시작하므로 시작을 보장하지 않는다 |
+| `failure` | `failed`일 때만. `limit`(한도 대기가 최대 시간을 넘었거나 하루 한도보다 큰 호출), `scope_exceeded`, `permission_lost`, `commit_not_found`, `consent_required`, `source_unavailable`(GitHub 장애·한도), `source_unsupported`(안전하게 풀 수 없는 소스), `verification_failed`, `provider_unavailable`(AI 공급자), `internal` |
+
+- job의 내부 오류 코드, 저장소 이름, branch, 처리 단계는 싣지 않는다. 처리 단계는 job이 저장하지 않는다.
+- 서버는 읽을 때마다 GitHub에 접근을 다시 확인하므로 짧은 간격으로 반복해 부르지 않는다. 사용자별 한도(#509)는 `GET /projects/{project_id}`와 같이 걸지 않는다.
+- 근거: `crates/app/tests/analysis_status.rs`(GitHub는 로컬 fixture).
 
 ## #552 webhook이 늦은 재연결
 

@@ -6,6 +6,7 @@ pub mod analysis_locator;
 pub mod analysis_review;
 mod analysis_stages;
 mod analysis_start;
+mod analysis_status;
 pub mod auth;
 pub mod code_flow;
 pub mod config;

@@ -101,6 +101,48 @@ pub async fn enqueue(
     .await
 }
 
+/// The newest job of a kind for one Project, as its owner may see it (#69).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Latest {
+    pub payload: Value,
+    /// `queued`, `running`, `succeeded`, `failed` or `cancelled`.
+    pub state: String,
+    pub cancel_requested: bool,
+    /// The last failure or wait code; it stays set after a later attempt starts.
+    pub last_error: Option<String>,
+    /// When a delayed queued job runs again (UTC, RFC 3339). `None` once it is due.
+    pub resumes_at: Option<String>,
+}
+
+/// Newest job of `kind` that `owner` started for this Project at `generation` (its payload
+/// holds the generation). Jobs from before a block or reconnection are not returned.
+pub async fn latest(
+    pool: &PgPool,
+    kind: &str,
+    owner: Uuid,
+    project: Uuid,
+    generation: i64,
+) -> Result<Option<Latest>, sqlx::Error> {
+    sqlx::query_as!(
+        Latest,
+        r#"SELECT payload, state, cancel_requested, last_error,
+                  CASE WHEN state = 'queued' AND run_at > now()
+                       THEN to_char(run_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+                  END AS resumes_at
+           FROM jobs
+           WHERE owner_id = $1 AND project_id = $2 AND kind = $3
+             AND payload->'generation' = to_jsonb($4::bigint)
+           ORDER BY created_at DESC, id DESC
+           LIMIT 1"#,
+        owner,
+        project,
+        kind,
+        generation,
+    )
+    .fetch_optional(pool)
+    .await
+}
+
 /// Claims the most urgent runnable job of the given kinds: queued and due, or
 /// running with an expired lease and attempts left.
 pub async fn claim(

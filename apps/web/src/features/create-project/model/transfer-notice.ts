@@ -3,12 +3,10 @@
 // Any change to TRANSFER_NOTICE needs TRANSFER_NOTICE_VERSION + 1; the test pins the pair.
 
 /** The `notice_version` of the text below: an integer from 1. */
-export const TRANSFER_NOTICE_VERSION = 1;
+export const TRANSFER_NOTICE_VERSION = 2;
 
 export const TRANSFER_NOTICE = {
   title: "외부 AI로 코드 전송 (선택)",
-  status:
-    "준비 중입니다. 지금은 동의를 받지 않으며, 프로젝트를 만들어도 코드를 외부 AI로 보내지 않습니다. 아래는 임시 안내이고 동의를 받기 전에 바뀔 수 있습니다.",
   items: [
     {
       id: "data",
@@ -23,7 +21,7 @@ export const TRANSFER_NOTICE = {
     {
       id: "recipient",
       term: "받는 곳",
-      text: "AI 공급자 JEB입니다. 처리 위치와 재위탁 여부는 동의를 받기 전에 확정해 안내합니다.",
+      text: "AI 공급자 JEB입니다. 처리 위치와 재위탁 여부는 아직 확정해 안내하지 못했습니다.",
     },
     {
       id: "retention",
@@ -42,5 +40,11 @@ export const TRANSFER_NOTICE = {
     },
   ],
   consent: "저장소 코드를 외부 AI 공급자 JEB에 보내는 데 동의합니다",
-  unavailable: "준비 중 · 지금은 동의할 수 없습니다",
+} as const;
+
+/** Shown only while the box is disabled, so nobody consents to it: not part of the versioned text. */
+export const TRANSFER_UNAVAILABLE = {
+  status:
+    "준비 중입니다. 지금은 동의를 받지 않으며, 프로젝트를 만들어도 코드를 외부 AI로 보내지 않습니다. 아래는 임시 안내이고 동의를 받기 전에 바뀔 수 있습니다.",
+  label: "준비 중 · 지금은 동의할 수 없습니다",
 } as const;

@@ -1,13 +1,14 @@
-import { TRANSFER_NOTICE, TRANSFER_NOTICE_VERSION } from "../model/transfer-notice";
+import { TRANSFER_NOTICE, TRANSFER_NOTICE_VERSION, TRANSFER_UNAVAILABLE } from "../model/transfer-notice";
 
-// The checkbox has no `name`, so the form never submits it. It stays disabled while the
-// external AI transfer switch is off: the API refuses every grant then (#610).
-export function TransferNotice() {
+// The box submits the version shown next to it, and nothing when unchecked or disabled.
+// `available` is a hint: the API decides whether the consent is saved (#610).
+// autoComplete="off" keeps a browser from restoring an old check onto a changed notice.
+export function TransferNotice({ available }: { available: boolean }) {
   return (
     <div className="mt-8">
       <fieldset>
         <legend>{TRANSFER_NOTICE.title}</legend>
-        <p>{TRANSFER_NOTICE.status}</p>
+        {available ? null : <p>{TRANSFER_UNAVAILABLE.status}</p>}
         <dl id="transfer-notice" className="m-0 mb-4 text-sm wrap-anywhere break-keep">
           {TRANSFER_NOTICE.items.map((item) => (
             <div key={item.id} className="mb-3">
@@ -21,10 +22,17 @@ export function TransferNotice() {
           </div>
         </dl>
         <label className="choice">
-          <input type="checkbox" disabled aria-describedby="transfer-notice" />
+          <input
+            type="checkbox"
+            name="consent"
+            value={TRANSFER_NOTICE_VERSION}
+            disabled={!available}
+            autoComplete="off"
+            aria-describedby="transfer-notice"
+          />
           <span>
             <span className="choice-name">{TRANSFER_NOTICE.consent}</span>
-            <span className="choice-meta">{TRANSFER_NOTICE.unavailable}</span>
+            {available ? null : <span className="choice-meta">{TRANSFER_UNAVAILABLE.label}</span>}
           </span>
         </label>
       </fieldset>

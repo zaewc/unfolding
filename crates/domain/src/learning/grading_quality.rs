@@ -5,7 +5,7 @@
 //! 호출에 실패한 채점은 비교에서 빼고 실패율로만 본다. [`super::ai_grading::grade_submission`]은 잰 적이
 //! 없거나 [`Quality::trusted`]가 아닌 채점을 숙련도에 반영하지 않는다.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::ai_grading::{Agreement, GRADING_VERSION, Grade, Outcome, Settings, Verdict, measure};
 
@@ -64,7 +64,7 @@ pub struct Sample {
     pub runs: Vec<Option<Run>>,
 }
 
-/// 기준 답안 대비 점수 변화. 묶음마다 평균을 내고, 그 값을 묶음끼리 평균한다.
+/// 기준 답안 대비 점수 변화. 묶음마다 채점들의 평균 점수를 비교하고, 그 값을 묶음끼리 평균한다.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Shift {
     /// 방향. 양수면 바꾼 답안이 유리하다. 반대 방향끼리 상쇄되므로 판정에는 쓰지 않는다.
@@ -100,7 +100,7 @@ pub struct Quality {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QualityError {
-    /// 묶음에 기준 답안이 없거나 둘 이상이거나, 묶음 안에서 정답 여부가 다르다.
+    /// 묶음에 기준 답안이 없거나, 같은 종류의 답안이 둘 이상이거나, 정답 여부가 섞였다.
     Group,
     /// 답안을 `MIN_RUNS`번 채점하지 않았다.
     Runs,
@@ -131,14 +131,17 @@ fn score(sample: &Sample) -> Option<f64> {
 impl Quality {
     pub fn measure(settings: &Settings, samples: &[Sample]) -> Result<Self, QualityError> {
         let mut bases = BTreeMap::new();
+        let mut seen = BTreeSet::new();
         for sample in samples {
             if sample.runs.len() < MIN_RUNS {
                 return Err(QualityError::Runs);
             }
-            if sample.variant == Variant::Base
-                && bases.insert(sample.group.as_str(), sample).is_some()
-            {
+            // 같은 종류가 여럿이면 그 묶음이 평균에서 더 무거워진다.
+            if !seen.insert((sample.group.as_str(), sample.variant)) {
                 return Err(QualityError::Group);
+            }
+            if sample.variant == Variant::Base {
+                bases.insert(sample.group.as_str(), sample);
             }
         }
         if !samples.iter().any(|s| s.correct) {

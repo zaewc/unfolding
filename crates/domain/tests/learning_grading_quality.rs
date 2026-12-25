@@ -197,6 +197,9 @@ fn an_incomplete_answer_set_cannot_be_measured() {
     let mut two_bases = perfect();
     two_bases[1].variant = Base;
     assert_eq!(measure(&two_bases), Err(QualityError::Group));
+    let mut repeated = perfect();
+    repeated.push(repeated[2].clone());
+    assert_eq!(measure(&repeated), Err(QualityError::Group));
     let mut mixed = perfect();
     mixed[1].correct = false;
     assert_eq!(measure(&mixed), Err(QualityError::Group));

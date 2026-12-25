@@ -35,7 +35,7 @@
 | 후보 생성·사용자 검토 규칙 | `crates/domain/src/analysis/candidate_build.rs`, `review.rs` |
 | 레슨·개념 설명·AI 채점 | `crates/domain/src/learning/` |
 | 지표 스냅샷과 경보 | `crates/app/src/ops_metrics.rs` |
-| 평가 도구 | `scripts/eval_golden.py`, `scripts/replay_ai.py` |
+| 평가 도구 | `scripts/eval_golden.py`, `scripts/replay_ai.py`, `scripts/check_prompt_versions.py` |
 
 **[확인]** 요청 텍스트는 `Message`의 이름 있는 생성자(`instruction`, `data`, `text`)로만 만든다. 저장소 코드는 마스킹 증명 타입(`Masked`)으로만 보낼 수 있다. 근거: [#531](https://github.com/zaewc/unfolding/issues/531), [#569](https://github.com/zaewc/unfolding/issues/569), [개인정보 문서](security/developer-data-privacy.md). 한계(JSON `data`나 `text`에 넣은 원문은 컴파일러가 막지 못함)도 같은 문서에 적혀 있다.
 
@@ -44,6 +44,7 @@
 - **골든셋**: 고정 SHA 저장소의 기대 기능·기술과 채점 규칙은 [분석 골든셋](../tests/fixtures/golden/README.md)이다. `python3 scripts/eval_golden.py --self-test`로 채점기를 확인하고, 실제 분석 결과 채점 방법은 같은 문서의 "실행" 절을 따른다. 모델을 부르는 측정 테스트는 외부 전송이므로 별도 승인 후 실행한다([#47](https://github.com/zaewc/unfolding/issues/47), [#439](https://github.com/zaewc/unfolding/issues/439)).
 - **카세트 리플레이**: `python3 scripts/replay_ai.py`와 `--self-test`는 네트워크 없이 CI(`ai-replay` job)에서 돈다. **[확인]** 현재 카세트는 손으로 쓴 합성 응답이라 모델 품질이나 주입 방어를 검증하지 않는다([AI 카세트 리플레이](../tests/fixtures/ai-cassettes/README.md)). 프롬프트·입력이 바뀌면 `re-record needed`로 실패한다.
 - **출력 검증**: 모델 출력은 파서·참조 검사를 통과해야 하고 1회 수리 재시도만 한다. 테스트는 `crates/domain/tests/ai_output.rs`.
+- **프롬프트 버전 검사**: 프롬프트나 출력 형식을 바꾸면 그 파일의 `*_VERSION` 상수를 올리고 `python3 scripts/check_prompt_versions.py --update`를 실행해 `tests/fixtures/ai-prompt-versions.json`도 함께 커밋한다. 버전을 올리지 않거나 예전 버전 이름을 다시 쓰면 CI(`check` job)가 실패한다. **[확인]** 2026-12-25 파일 요약과 개념 설명은 버전이 캐시 키에 들어가므로(`crates/adapters/src/ai/summary_cache.rs`, `explanation_cache.rs`), 올리지 않으면 예전 프롬프트의 결과를 계속 쓰게 된다. 검사는 프롬프트와 같은 파일에 정의된 응답 타입까지만 본다. 다른 파일의 응답 타입, 사용자 메시지 구성, 코드로 된 검증, 모델 설정을 바꿀 때는 직접 버전을 올린다.
 - **[미결정]** 모델·프롬프트를 바꿀 때 골든셋으로 회귀를 비교하는 절차는 문서화돼 있지 않다. 이 공백은 [#579](https://github.com/zaewc/unfolding/issues/579)로 올렸다(6절).
 
 ## 5. 비용·운영

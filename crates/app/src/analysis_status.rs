@@ -2,8 +2,8 @@
 //! the owner learns that it waits for an AI limit and when it resumes.
 //!
 //! Same session, owner and live access checks as `GET /projects/{project_id}`. The body holds
-//! no result of the analysis, so the 15-minute user access window applies: a wait outlasts
-//! the 5 minutes that derived data allows. 200 `{run}` with `no-store`; `run` is null when the
+//! no result of the analysis, so the 15-minute user access window of Project state applies
+//! (#498): a wait outlasts the 5 minutes that derived data allows. 200 `{run}` with `no-store`; `run` is null when the
 //! Project was not analyzed since it was created or reconnected. Job error codes are mapped to
 //! the public reasons below and never returned as they are.
 
@@ -71,6 +71,10 @@ fn failure(code: Option<&str>) -> &'static str {
         | "ai_content_invalid" => "scope_exceeded",
         "source_access_denied" | "project_fenced" => "permission_lost",
         "source_commit_not_found" => "commit_not_found",
+        "source_provider_unavailable" | "source_rate_limited" => "source_unavailable",
+        "source_unsafe_path" | "source_name_collision" | "source_corrupt_archive" => {
+            "source_unsupported"
+        }
         "code_transfer_consent_required" => "consent_required",
         "ai_output_invalid" => "verification_failed",
         "ai_call_failed" | "ai_rate_limited" | "ai_lane_busy" => "provider_unavailable",
@@ -117,9 +121,12 @@ pub(crate) async fn get<P: InstallationTokenProvider + Send + Sync + 'static>(
     )
     .await
     {
-        Ok(job) => no_store(StatusView {
-            run: job.and_then(view),
-        }),
+        Ok(None) => no_store(StatusView { run: None }),
+        // A job without a commit is a broken row, not a missing analysis.
+        Ok(Some(job)) => match view(job) {
+            Some(run) => no_store(StatusView { run: Some(run) }),
+            None => ApiError::new(ErrorKind::Internal, id).into_response(),
+        },
         Err(_) => ApiError::new(ErrorKind::Internal, id).into_response(),
     }
 }
@@ -129,7 +136,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_limit_code_of_the_ai_stages_is_explained() {
+    fn job_codes_become_public_reasons() {
         for (code, expected) in [
             ("ai_budget_wait", "budget"),
             ("ai_quota_exhausted", "daily_limit"),
@@ -140,13 +147,26 @@ mod tests {
             // The code of an earlier attempt does not explain a job that is due.
             assert_eq!(wait(Some(code), false), "queue");
         }
-        for code in [
-            "ai_budget_wait",
-            "ai_quota_exhausted",
-            "ai_user_cap_reached",
-            "ai_budget_too_small",
+        for (code, expected) in [
+            ("ai_budget_wait", "limit"),
+            ("ai_quota_exhausted", "limit"),
+            ("ai_user_cap_reached", "limit"),
+            ("ai_budget_too_small", "limit"),
+            ("source_archive_too_large", "scope_exceeded"),
+            ("route_result_too_large", "scope_exceeded"),
+            ("source_access_denied", "permission_lost"),
+            ("source_commit_not_found", "commit_not_found"),
+            ("source_provider_unavailable", "source_unavailable"),
+            ("source_rate_limited", "source_unavailable"),
+            ("source_unsafe_path", "source_unsupported"),
+            ("code_transfer_consent_required", "consent_required"),
+            ("ai_output_invalid", "verification_failed"),
+            ("ai_call_failed", "provider_unavailable"),
+            ("ai_lane_busy", "provider_unavailable"),
+            ("publish_unavailable", "internal"),
+            ("lease_expired", "internal"),
         ] {
-            assert_eq!(failure(Some(code)), "limit");
+            assert_eq!(failure(Some(code)), expected, "{code}");
         }
         assert_eq!(failure(Some("ai_user_required")), "internal");
         assert_eq!(failure(None), "internal");

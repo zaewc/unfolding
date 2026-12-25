@@ -437,6 +437,24 @@ GUI 도구(VS Code의 커밋 버튼 등)에서 `pnpm`·`cargo`를 못 찾으면 
 - 범위 밖·숫자가 아닌 값은 설정 이름만 담은 오류로 시작을 거부한다.
 - **[미결정]** 수치는 #40에서 정한다.
 
+### 최초 분석의 AI 공급자 설정 (#609)
+
+**[확인]** 2026-12-24 [`analysis_ai_settings`](../crates/app/src/analysis_ai_settings.rs)가 `analysis_initial`의 AI 단계 설정을 읽고 검증한다. 아직 worker에 등록하지 않아 지금은 이 값을 읽는 프로세스가 없다.
+
+| 설정 | 값 |
+| --- | --- |
+| `UNFOLDING_JEB_TOKEN` | JEB 자격 증명(비밀 값). 오류와 `Debug`에 나오지 않는다 |
+| `UNFOLDING_JEB_MODEL` | 모델 이름. 요약·기능 매핑·기술 분석이 같은 모델을 쓴다 |
+| `UNFOLDING_JEB_INPUT_CREDITS` | 새 입력 100만 토큰당 크레딧(1~1000000 정수, 아래 두 설정도 같다) |
+| `UNFOLDING_JEB_CACHED_INPUT_CREDITS` | 캐시된 입력 100만 토큰당 크레딧 |
+| `UNFOLDING_JEB_OUTPUT_CREDITS` | 출력 100만 토큰당 크레딧 |
+
+- 다섯 개를 모두 설정하거나 모두 비운다. 일부만 있거나 값이 잘못되면 설정 이름만 담은 오류가 난다. 가격이 틀리면 예산 계산이 어긋나므로 기본값이 없다.
+- **[확인]** 2026-12-24 [JEB 공개 서비스 목록](https://jeb.https.gsmsv.site/api/services)의 `flash-next` 가격은 토큰당 새 입력 0.001, 캐시된 입력 0.0001, 출력 0.03크레딧이다. 위 설정으로는 `1000`, `100`, `30000`이다.
+- 모두 설정해도 `UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED`가 꺼져 있으면 공급자를 만들지 않는다.
+- **[제안]** 단계별 한도는 골든셋 평가(`crates/adapters/tests/golden_feature_map.rs`)에 쓴 값을 코드에 고정했다. 출력은 요약 4,000·매핑과 기술 분석 8,000토큰, 호출당 180초, 요약 묶음은 50,000바이트·20개·최대 50묶음, 매핑과 기술 분석 입력은 100,000바이트다. 운영에서 바꿀 근거가 생기면 설정으로 뺀다.
+- 원장의 계정과 서비스 이름은 `jeb-platform`과 `llm`으로 고정이다. 공급자가 키가 아니라 계정과 서비스 단위로 한도를 세므로([JEB 문서 확인 기록, 2026-11-28](architecture/ai-architecture.md)), 토큰을 바꿔도 서비스가 기록하는 하루 예산이 새로 시작되지 않는다.
+
 ## 문서 파싱 job — #291
 
 **[확인]** 2026-12-01 저장된 문서를 백그라운드로 파싱하고 결과를 저장한다(AI 호출·마스킹·OCR·UI 없음).

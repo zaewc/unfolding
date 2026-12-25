@@ -3,6 +3,10 @@
 //! `GET /ai/spend?from=YYYY-MM-DD&to=YYYY-MM-DD` answers only a session user whose
 //! GitHub id is in `UNFOLDING_OPERATOR_GITHUB_IDS`; everyone else gets 404, as if
 //! the route did not exist. An empty list leaves the route unmounted. Logs carry no ids.
+//! Every answer is recorded first as an operator access (#589); without the record there is
+//! no answer.
+
+use std::collections::BTreeSet;
 
 use axum::{
     Extension, Json, Router,
@@ -13,10 +17,11 @@ use axum::{
 use serde::Deserialize;
 use unfolding_adapters::ai::spend;
 use unfolding_adapters::db::PgPool;
-use unfolding_adapters::sessions;
+use unfolding_adapters::{operator_access, sessions};
 
 use crate::auth::signed_in_user;
 use crate::error::{ApiError, ErrorKind, RequestId};
+use crate::rate_limit::ClientIp;
 
 /// Widest range one request may read, in days.
 const MAX_DAYS: i64 = 366;
@@ -44,6 +49,7 @@ struct Range {
 async fn read(
     State(state): State<SpendState>,
     Extension(id): Extension<RequestId>,
+    ClientIp(source): ClientIp,
     headers: HeaderMap,
     range: Result<Query<Range>, QueryRejection>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
@@ -70,6 +76,20 @@ async fn read(
     let rows = spend::by_day(&state.pool, &range.from, &range.to)
         .await
         .map_err(|_| fail(ErrorKind::Internal))?;
+    let subjects: BTreeSet<_> = (rows.iter())
+        .filter_map(|row| row.user_id.as_deref()?.parse().ok())
+        .collect();
+    let subjects: Vec<_> = subjects.into_iter().collect();
+    // `ClientIp` falls back to the unspecified address; a record must not claim it.
+    if source.is_unspecified() {
+        return Err(fail(ErrorKind::Internal));
+    }
+    if !operator_access::record(&state.pool, user, source, "ai_spend.read", &subjects)
+        .await
+        .map_err(|_| fail(ErrorKind::Internal))?
+    {
+        return Err(fail(ErrorKind::Internal));
+    }
     Ok(Json(serde_json::json!({
         "from": range.from,
         "to": range.to,

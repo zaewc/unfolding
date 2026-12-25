@@ -381,12 +381,13 @@ GUI 도구(VS Code의 커밋 버튼 등)에서 `pnpm`·`cargo`를 못 찾으면 
 
 ## AI 사용액 운영자 보기 — #461
 
-**[확인]** 2026-12-10 #461 결정 A(이슈 코멘트): `UNFOLDING_OPERATOR_GITHUB_IDS`(쉼표로 구분한 GitHub 숫자 사용자 id, 기본 비어 있음)에 든 계정만 `GET /ai/spend?from=YYYY-MM-DD&to=YYYY-MM-DD`를 읽는다. 비어 있으면 라우트를 붙이지 않고, 로그인하지 않았거나 목록에 없는 사용자도 404를 받는다. 마이그레이션은 없다(출처: `crates/app/src/spend.rs`, `crates/app/tests/spend.rs`).
+**[확인]** 2026-12-10 #461 결정 A(이슈 코멘트): `UNFOLDING_OPERATOR_GITHUB_IDS`(쉼표로 구분한 GitHub 숫자 사용자 id, 기본 비어 있음)에 든 계정만 `GET /ai/spend?from=YYYY-MM-DD&to=YYYY-MM-DD`를 읽는다. 비어 있으면 라우트를 붙이지 않고, 로그인하지 않았거나 목록에 없는 사용자도 404를 받는다. 출처: `crates/app/src/spend.rs`, `crates/app/tests/spend.rs`.
 
 - 응답 `groups`는 정산된 `ai_usage` 행을 KST 정산일 × 사용자 × 프로젝트 × 서비스로 합친 micro-credit(`micro_credits`)과 호출 수(`calls`)다. usage를 모르는 호출은 예산과 같이 예약액으로 센다. 아직 `reserved`인 호출은 넣지 않는다.
 - 사용자나 프로젝트를 모르는 시스템 호출은 `user_id`·`project_id`가 `null`인 별도 묶음이다.
 - **[제안]** 공급자 계정(`account`)은 묶음 기준이 아니어서 계정이 달라도 합쳐진다. 계정별 보기가 필요하면 후속 이슈로 추가한다.
 - 범위는 최대 366일이다. 다만 `ai_usage`는 180일 뒤 지워지므로(#593) 그보다 오래된 구간은 비어 보인다. 응답에 프롬프트·저장소 내용은 없고, 로그에 사용자 id를 남기지 않는다.
+- **[확인]** 2026-12-25 #589: 응답하기 전에 운영자의 GitHub id, 시각, 접속 주소, 응답에 든 사용자 id를 `operator_access_records`에 남긴다. 기록하지 못하거나 접속 주소를 모르면 500이다. 거절한 요청(404, 400)은 남기지 않는다. 이 기록은 `ai_usage`와 함께 지워지지 않는다([보관 기간](security/developer-data-privacy.md#기록-종류별-보관-기간-589)).
 
 ## 요청 한도 — #509
 

@@ -13,7 +13,13 @@ use unfolding_app::spend::{SpendState, routes};
 const OPERATOR: i64 = 1001;
 const RANGE: &str = "/ai/spend?from=2026-12-09&to=2026-12-10";
 
+/// The router as the server runs it: every request has a peer address.
 fn app(pool: &PgPool) -> axum::Router {
+    let address = std::net::SocketAddr::from(([192, 0, 2, 7], 443));
+    app_without_peer(pool).layer(axum::Extension(axum::extract::ConnectInfo(address)))
+}
+
+fn app_without_peer(pool: &PgPool) -> axum::Router {
     router_with(routes(SpendState {
         pool: pool.clone(),
         policy: Policy::default(),
@@ -124,4 +130,93 @@ async fn spend_is_grouped_by_kst_day_user_and_service_with_a_system_group(pool: 
             ]
         })
     );
+}
+
+/// (operator, source, action, subjects) of every record, oldest first.
+async fn records(pool: &PgPool) -> Vec<(i64, String, String, Vec<Uuid>)> {
+    sqlx::query_as(
+        "SELECT operator_github_user_id, host(source_address), action, subject_user_ids
+           FROM operator_access_records ORDER BY id",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn an_answer_is_recorded_first_and_a_refusal_is_not(pool: PgPool) {
+    let app = app(&pool);
+    let (subject, other) = signed_in(&pool, 2002).await;
+    let (_, operator) = signed_in(&pool, OPERATOR).await;
+    seed(&pool, subject).await;
+
+    get(&app, RANGE, None).await;
+    get(&app, RANGE, Some(&other)).await;
+    get(&app, "/ai/spend?from=2026-12-09", Some(&operator)).await;
+    assert_eq!(records(&pool).await, [], "nothing was read");
+
+    assert_eq!(get(&app, RANGE, Some(&operator)).await.0, StatusCode::OK);
+    let empty = "/ai/spend?from=2026-01-01&to=2026-01-02";
+    assert_eq!(get(&app, empty, Some(&operator)).await.0, StatusCode::OK);
+    let row = |subjects| {
+        let (source, action) = ("192.0.2.7".to_owned(), "ai_spend.read".to_owned());
+        (OPERATOR, source, action, subjects)
+    };
+    assert_eq!(records(&pool).await, [row(vec![subject]), row(vec![])]);
+
+    // Without an address or a record there is no answer.
+    let (status, _) = get(&app_without_peer(&pool), RANGE, Some(&operator)).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(records(&pool).await.len(), 2);
+    sqlx::query("ALTER TABLE operator_access_records ADD CHECK (id < 0) NOT VALID")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, body) = get(&app, RANGE, Some(&operator)).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(!body.to_string().contains("micro_credits"));
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn records_stay_for_a_year_through_purges_and_account_deletion(pool: PgPool) {
+    let app = app(&pool);
+    let (subject, _) = signed_in(&pool, 2002).await;
+    let (operator_user, operator) = signed_in(&pool, OPERATOR).await;
+    seed(&pool, subject).await;
+    assert_eq!(get(&app, RANGE, Some(&operator)).await.0, StatusCode::OK);
+    let kept = records(&pool).await;
+
+    unfolding_app::purge::purge_once(&pool).await;
+    sqlx::query("DELETE FROM users WHERE id = ANY($1)")
+        .bind([subject, operator_user])
+        .execute(&pool)
+        .await
+        .unwrap();
+    for change in [
+        "UPDATE operator_access_records SET action = 'other'",
+        "DELETE FROM operator_access_records",
+        "TRUNCATE operator_access_records",
+    ] {
+        let error = sqlx::query(change).execute(&pool).await.unwrap_err();
+        assert!(error.to_string().contains("append-only"), "{change}");
+    }
+    assert_eq!(records(&pool).await, kept);
+
+    // Only rows past the year can go.
+    sqlx::query(
+        "INSERT INTO operator_access_records
+             (operator_github_user_id, accessed_at, source_address, action, subject_user_ids)
+         VALUES (1, now() - interval '1 year', '192.0.2.1', 'old', '{}'),
+                (1, now() - interval '364 days', '192.0.2.1', 'recent', '{}')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    for (action, removed) in [("old", true), ("recent", false)] {
+        let delete = sqlx::query("DELETE FROM operator_access_records WHERE action = $1")
+            .bind(action)
+            .execute(&pool)
+            .await;
+        assert_eq!(delete.is_ok(), removed, "{action}");
+    }
 }

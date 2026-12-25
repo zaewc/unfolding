@@ -313,7 +313,7 @@ async fn create<P: InstallationTokenProvider + Send + Sync + 'static>(
         Ensured::Created(project) => (StatusCode::CREATED, project),
         Ensured::Existing(project) | Ensured::Reactivated(project) => (StatusCode::OK, project),
     };
-    // Recorded after the Project exists. Without the user's own AI-text consent the Project
+    // Recorded after the Project exists. Without the user's own code consent the Project
     // stays and the request fails, so repeating it (200, existing) can finish the grant.
     if let Some(notice) = consent {
         record_consent(&state, project.id, user, true, notice.notice_version)
@@ -388,7 +388,7 @@ async fn record_consent<P>(
 
 /// `POST /projects/{id}/code-transfer-consent` (#558): the owner grants or withdraws the
 /// Project's consent to send its code to the external AI. Same Origin and owner rules as
-/// the other Project writes. A grant needs the user's own AI-text consent to be usable now
+/// the other Project writes. A grant needs the user's own code consent to be usable now
 /// (403 `code_transfer_consent_required`); a withdrawal always works. 204, `no-store`.
 async fn set_code_transfer_consent<P: InstallationTokenProvider + Send + Sync + 'static>(
     State(state): State<Arc<ProjectState<P>>>,

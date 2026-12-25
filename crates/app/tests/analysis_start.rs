@@ -313,19 +313,13 @@ async fn consent_decides_whether_the_job_may_use_ai(pool: PgPool) {
     assert_eq!(f.start().await.2["ai"], false);
     let store = PgConsentStore::new(pool.clone());
     store
-        .grant_attested(f.owner, ConsentItem::Storage, "kr", 1, Attestations::BOTH)
+        .grant_attested(f.owner, ConsentItem::AiCode, "p", 1, Attestations::BOTH)
         .await
         .unwrap();
-    for (item, scope) in [
-        (ConsentItem::Analysis, "local"),
-        (ConsentItem::AiText, "provider"),
-    ] {
-        store.grant(f.owner, item, scope, 1).await.unwrap();
-    }
     let record = |granted: bool| {
         sqlx::query(
             "INSERT INTO project_code_transfer_consents
-             (project_id, user_id, granted, notice_version, user_ai_text_revision)
+             (project_id, user_id, granted, notice_version, user_ai_code_revision)
              VALUES ($1, $2, $3, 1, CASE WHEN $3 THEN 1 END)",
         )
         .bind(f.project)

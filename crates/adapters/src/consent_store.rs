@@ -102,7 +102,7 @@ async fn append(
     .bind(state.revision)
     .bind(state.notice_version)
     .bind(&state.scope)
-    // Only a storage grant carries attestations; a withdrawal never does.
+    // Only a grant carries attestations; a withdrawal never does.
     .bind(action == "granted" && state.third_party_attested)
     .bind(action == "granted" && state.age_14_plus_attested)
     .execute(&mut *conn)
@@ -130,8 +130,8 @@ impl ConsentStore for PgConsentStore {
         if !valid_scope(scope) || notice_version < 1 {
             return Err(ConsentError::Invalid);
         }
-        let attested = item == ConsentItem::Storage;
-        if attested && !attestations.complete() {
+        let required = item.required_attestations();
+        if !attestations.covers(required) {
             return Err(ConsentError::AttestationRequired);
         }
         let mut tx = self.pool.begin().await.map_err(unavailable)?;
@@ -146,14 +146,18 @@ impl ConsentStore for PgConsentStore {
             Some(p) if p.scope == scope => p.revision,
             Some(p) => p.revision + 1,
         };
-        // A storage record without attestations (written before #304) is not
+        // A record without the required attestations (storage before #304) is not
         // "unchanged": the same-scope re-grant appends a row with the same
         // revision that carries them.
         let unchanged = previous.is_some_and(|p| {
             p.granted
                 && p.revision == revision
                 && p.notice_version == notice_version
-                && (!attested || (p.third_party_attested && p.age_14_plus_attested))
+                && (Attestations {
+                    third_party: p.third_party_attested,
+                    age_14_plus: p.age_14_plus_attested,
+                })
+                .covers(required)
         });
         if !unchanged {
             let state = ItemState {
@@ -161,8 +165,8 @@ impl ConsentStore for PgConsentStore {
                 revision,
                 notice_version,
                 scope: scope.to_owned(),
-                third_party_attested: attested,
-                age_14_plus_attested: attested,
+                third_party_attested: required.third_party,
+                age_14_plus_attested: required.age_14_plus,
             };
             append(&mut tx, user, item, "granted", &state).await?;
         }

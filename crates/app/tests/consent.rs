@@ -199,7 +199,7 @@ async fn external_ai_grants_are_refused_while_the_gate_is_off(pool: PgPool) {
         .await;
         assert_eq!(status, StatusCode::OK);
     }
-    for name in ["ai_text", "ai_image"] {
+    for name in ["ai_text", "ai_image", "ai_code"] {
         let uri = format!("/consents/{name}/grant");
         let (status, _) = call(
             &closed,
@@ -452,4 +452,27 @@ async fn image_grants_need_their_own_switch(pool: PgPool) {
     assert_eq!(item(&view, "ai_image")["granted"], true);
     assert_eq!(item(&view, "ai_image")["usable"], false);
     assert_eq!(item(&view, "ai_text")["usable"], true);
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn code_transfer_needs_only_the_age_confirmation(pool: PgPool) {
+    let cookie = signed_in(&pool).await;
+    let app = app(&pool, true);
+    let grant = |body| {
+        let uri = "/consents/ai_code/grant";
+        call(&app, "POST", uri, Some(&cookie), Some(WEB), Some(body))
+    };
+    let (status, error) = grant(json!({ "scope": "p", "notice_version": 1 })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(error["error"]["code"], "attestation_required");
+    let body = json!({ "scope": "p", "notice_version": 1, "age_14_plus_confirmed": true });
+    let (status, view) = grant(body).await;
+    assert_eq!(status, StatusCode::OK);
+    let code = item(&view, "ai_code");
+    assert_eq!(
+        (&code["usable"], &code["age_14_plus_attested"]),
+        (&json!(true), &json!(true))
+    );
+    assert_eq!(code["third_party_attested"], Value::Null);
+    assert_eq!(item(&view, "storage")["granted"], false);
 }

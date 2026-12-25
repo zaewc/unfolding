@@ -22,6 +22,12 @@ async fn user(pool: &PgPool) -> Uuid {
         .unwrap()
 }
 
+/// 만 14세 이상 확인만 담은 `ai_code` 동의. 문서 동의는 하나도 없다(#614).
+const AGE: Attestations = Attestations {
+    third_party: false,
+    age_14_plus: true,
+};
+
 /// 사용자 한 명이 소유한 활성 프로젝트를 만든다.
 async fn project(pool: &PgPool, owner_id: Uuid) -> Uuid {
     let installation_id: Uuid = sqlx::query_scalar(
@@ -55,11 +61,9 @@ async fn project(pool: &PgPool, owner_id: Uuid) -> Uuid {
 async fn user_consents(pool: &PgPool, user: Uuid) {
     let store = PgConsentStore::new(pool.clone());
     store
-        .grant_attested(user, Storage, "kr", 1, Attestations::BOTH)
+        .grant_attested(user, AiCode, "provider", 1, AGE)
         .await
         .unwrap();
-    store.grant(user, Analysis, "local", 1).await.unwrap();
-    store.grant(user, AiText, "provider", 1).await.unwrap();
 }
 
 async fn rows(pool: &PgPool) -> i64 {
@@ -70,9 +74,16 @@ async fn rows(pool: &PgPool) -> i64 {
 }
 
 #[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
-async fn a_grant_needs_the_users_own_ai_text_consent(pool: PgPool) {
+async fn a_grant_needs_the_users_own_code_consent_not_the_document_one(pool: PgPool) {
     let u = user(&pool).await;
     let p = project(&pool, u).await;
+    let store = PgConsentStore::new(pool.clone());
+    store
+        .grant_attested(u, Storage, "kr", 1, Attestations::BOTH)
+        .await
+        .unwrap();
+    store.grant(u, Analysis, "local", 1).await.unwrap();
+    store.grant(u, AiText, "provider", 1).await.unwrap();
     assert_eq!(
         record(&pool, &ON, p, u, true, 1).await.unwrap_err(),
         ConsentRecordError::UserConsentMissing
@@ -122,7 +133,7 @@ async fn the_project_consent_does_not_outlive_the_users_or_the_switch(pool: PgPo
     record(&pool, &ON, p, u, true, 1).await.unwrap();
     assert!(permit(&pool, &OFF, p, u).await.unwrap().is_none());
     PgConsentStore::new(pool.clone())
-        .withdraw(u, AiText)
+        .withdraw(u, AiCode)
         .await
         .unwrap();
     assert!(permit(&pool, &ON, p, u).await.unwrap().is_none());
@@ -136,4 +147,34 @@ async fn one_projects_consent_does_not_open_another(pool: PgPool) {
     record(&pool, &ON, a, u, true, 1).await.unwrap();
     let other = Uuid::max();
     assert!(permit(&pool, &ON, other, u).await.unwrap().is_none());
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn a_grant_from_before_the_code_consent_allows_nothing(pool: PgPool) {
+    let u = user(&pool).await;
+    let p = project(&pool, u).await;
+    user_consents(&pool, u).await;
+    let old_grant = || {
+        sqlx::query(
+            "INSERT INTO project_code_transfer_consents
+                 (project_id, user_id, granted, notice_version, user_ai_text_revision)
+             VALUES ($1, $2, true, 1, 1)",
+        )
+        .bind(p)
+        .bind(u)
+        .execute(&pool)
+    };
+    assert!(old_grant().await.is_err(), "new rows name the code consent");
+    sqlx::query(
+        "ALTER TABLE project_code_transfer_consents
+             DROP CONSTRAINT project_code_transfer_consents_grant_check",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    old_grant().await.unwrap();
+    assert!(current_grant(&pool, p).await.unwrap().is_none());
+    assert!(permit(&pool, &ON, p, u).await.unwrap().is_none());
+    record(&pool, &ON, p, u, true, 1).await.unwrap();
+    assert!(permit(&pool, &ON, p, u).await.unwrap().is_some());
 }

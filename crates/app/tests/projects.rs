@@ -1552,11 +1552,9 @@ async fn grant_user_consents(pool: &PgPool, integration: Uuid) {
         .unwrap();
     let store = PgConsentStore::new(pool.clone());
     store
-        .grant_attested(user, Storage, "kr", 1, Attestations::BOTH)
+        .grant_attested(user, AiCode, "provider", 1, Attestations::BOTH)
         .await
         .unwrap();
-    store.grant(user, Analysis, "local", 1).await.unwrap();
-    store.grant(user, AiText, "provider", 1).await.unwrap();
 }
 
 async fn consent_call(

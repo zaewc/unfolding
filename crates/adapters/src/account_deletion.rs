@@ -115,10 +115,10 @@ pub async fn run_until(pool: &PgPool, user: Uuid, last: Step) -> Result<AccountS
         return Ok(current);
     }
     if Step::Withdraw <= last {
-        PgConsentStore::new(pool.clone())
-            .withdraw(user, ConsentItem::Storage)
-            .await
-            .map_err(fail_at(Step::Withdraw))?;
+        let store = PgConsentStore::new(pool.clone());
+        for item in ConsentItem::ROOTS {
+            (store.withdraw(user, item).await).map_err(fail_at(Step::Withdraw))?;
+        }
     }
     if Step::Credentials <= last {
         credential_store::delete(pool, user)

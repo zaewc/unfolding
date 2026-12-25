@@ -234,11 +234,11 @@ ID·시크릿 쌍 검증은 단위 테스트가 확인하고, 데이터베이스
 
 | 경로 | 동작 |
 | --- | --- |
-| `GET /consents` | 항목 4개(`storage`·`analysis`·`ai_text`·`ai_image`)의 현재 상태, `usable`, 철회 generation. `storage`에는 두 확인의 존재 여부(`third_party_attested`·`age_14_plus_attested`, 불리언만) |
-| `POST /consents/{item}/grant` | 본문 `{scope, notice_version}`. 선행 항목이 없으면 400. `ai_text`·`ai_image`는 아래 플래그가 꺼져 있으면 403. `storage`는 `third_party_attested: true`와 `age_14_plus_confirmed: true`도 필요하고 하나라도 없거나 거짓이면 400 `attestation_required`(#304; 알 수 없는 필드는 거절, 생년월일·나이는 받지 않음) |
-| `POST /consents/{item}/withdraw` | 즉시 철회(뒤따르는 항목도 함께), generation 증가 |
+| `GET /consents` | 항목 5개(`storage`·`analysis`·`ai_text`·`ai_image`·`ai_code`)의 현재 상태, `usable`, 철회 generation. `storage`에는 두 확인의 존재 여부(`third_party_attested`·`age_14_plus_attested`, 불리언만), `ai_code`에는 `age_14_plus_attested`만 |
+| `POST /consents/{item}/grant` | 본문 `{scope, notice_version}`. 선행 항목이 없으면 400. `ai_text`·`ai_image`·`ai_code`는 아래 플래그가 꺼져 있으면 403. `ai_code`(저장소 코드 전송, #629)는 선행 항목이 없고 `age_14_plus_confirmed: true`가 필요하다. `storage`는 `third_party_attested: true`와 `age_14_plus_confirmed: true`도 필요하고 하나라도 없거나 거짓이면 400 `attestation_required`(#304; 알 수 없는 필드는 거절, 생년월일·나이는 받지 않음) |
+| `POST /consents/{item}/withdraw` | 즉시 철회(뒤따르는 항목도 함께), generation 증가. `ai_code`와 문서 항목은 서로 영향을 주지 않는다 |
 
-`UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED`(`true`/`false`, 기본 `false`)가 꺼져 있으면 기록이 있어도 C3·C4는 항상 사용 불가다. **[확인]** 2026-12-07 #99 소유자 조건부 승인(마스킹된 발췌만, 문서 개인정보 제외)이 기록됐다. 같은 날 소유자가 답변 출처·처리 지역/백업·법률 검토를 확인하고 #99를 닫았다([#99 종료 코멘트](https://github.com/zaewc/unfolding/issues/99#issuecomment-7479514602); 세부는 저장소에 기록되지 않았다). 승인 범위는 그대로이고 공급자 사본은 삭제를 약속하지 않는다. 기본값은 `false`이며 환경별로 소유자가 켠다. 플래그를 켜도 문서 개인정보·이미지(C4)는 승인 범위 밖이라 사용하지 않는다. **[확인]** 2026-12-08 #369: C4는 별도 스위치 `UNFOLDING_EXTERNAL_IMAGE_TRANSFER_ENABLED`(기본 `false`)가 켜지고 위 플래그도 켜져 있을 때만 부여·사용할 수 있다(출처: `crates/domain/src/consent.rs` `Gate::allows`, `crates/app/src/consent.rs` 부여 403, 각 테스트). **[제안]** 이 스위치는 이미지 전송 승인이 기록되기 전에는 켜지 않는다.
+`UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED`(`true`/`false`, 기본 `false`)가 꺼져 있으면 기록이 있어도 C3·C4와 `ai_code`는 항상 사용 불가다. **[확인]** 2026-12-07 #99 소유자 조건부 승인(마스킹된 발췌만, 문서 개인정보 제외)이 기록됐다. 같은 날 소유자가 답변 출처·처리 지역/백업·법률 검토를 확인하고 #99를 닫았다([#99 종료 코멘트](https://github.com/zaewc/unfolding/issues/99#issuecomment-7479514602); 세부는 저장소에 기록되지 않았다). 승인 범위는 그대로이고 공급자 사본은 삭제를 약속하지 않는다. 기본값은 `false`이며 환경별로 소유자가 켠다. 플래그를 켜도 문서 개인정보·이미지(C4)는 승인 범위 밖이라 사용하지 않는다. **[확인]** 2026-12-08 #369: C4는 별도 스위치 `UNFOLDING_EXTERNAL_IMAGE_TRANSFER_ENABLED`(기본 `false`)가 켜지고 위 플래그도 켜져 있을 때만 부여·사용할 수 있다(출처: `crates/domain/src/consent.rs` `Gate::allows`, `crates/app/src/consent.rs` 부여 403, 각 테스트). **[제안]** 이 스위치는 이미지 전송 승인이 기록되기 전에는 켜지 않는다.
 
 `UNFOLDING_ANALYSIS_ENABLED`(`true`/`false`, 기본 `false`)를 켜야 분석 시작 route(`POST /projects/{project_id}/analysis`, #608)가 열린다. **[확인]** 2026-12-24 worker는 아직 이 job을 처리하지 않는다(#609). AI를 쓰지 않아도 분석 결과가 저장되므로, 실제 저장소에서는 보관 법률 검토(#101)가 끝나기 전에 켜지 않는다. 외부 전송 스위치와는 별개다.
 

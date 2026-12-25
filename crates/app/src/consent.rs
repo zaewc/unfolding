@@ -2,15 +2,16 @@
 //! session cookie, never from the path or body, so one user cannot reach another's
 //! records.
 //!
-//! - `GET /consents` current state of the four items and the withdrawal generation.
+//! - `GET /consents` current state of the five items and the withdrawal generation.
 //! - `POST /consents/{item}/grant` body `{"scope": "<opaque id>", "notice_version": n}`;
 //!   for `storage` also `"third_party_attested": true, "age_14_plus_confirmed": true`
-//!   (either missing or false: 400 `attestation_required`) (#304).
+//!   (either missing or false: 400 `attestation_required`) (#304); for `ai_code` only the
+//!   age confirmation (#614).
 //! - `POST /consents/{item}/withdraw` takes effect immediately.
 //!
-//! Items: `storage`, `analysis`, `ai_text`, `ai_image`. Writes require `Origin` equal
+//! Items: `storage`, `analysis`, `ai_text`, `ai_image`, `ai_code`. Writes require `Origin` equal
 //! to the web origin (same rule as logout). While the external AI gate flag is off,
-//! granting `ai_text` or `ai_image` is refused (403). Logs carry no scope values.
+//! granting `ai_text`, `ai_image` or `ai_code` is refused (403). Logs carry no scope values.
 
 use axum::{
     Extension, Json, Router,
@@ -58,7 +59,7 @@ struct ItemView {
     /// Storage only: the current record carries the third-party attestation.
     /// Presence only, never a timestamp. `None` for other items.
     third_party_attested: Option<bool>,
-    /// Storage only: the current record carries the 14-or-older confirmation.
+    /// Storage and code only: the current record carries the 14-or-older confirmation.
     age_14_plus_attested: Option<bool>,
 }
 
@@ -82,7 +83,7 @@ fn view(snapshot: &Snapshot, gate: Gate) -> Response {
                 usable: gate.can_use(snapshot, item),
                 third_party_attested: (item == ConsentItem::Storage)
                     .then(|| state.is_some_and(|s| s.granted && s.third_party_attested)),
-                age_14_plus_attested: (item == ConsentItem::Storage)
+                age_14_plus_attested: (item.required_attestations().age_14_plus)
                     .then(|| state.is_some_and(|s| s.granted && s.age_14_plus_attested)),
             }
         })
@@ -138,7 +139,7 @@ struct GrantBody {
     /// Storage only: the user checked the third-party-information attestation.
     #[serde(default)]
     third_party_attested: bool,
-    /// Storage only: the user confirms being 14 or older (assertion, not a birth date).
+    /// Storage and code only: the user confirms being 14 or older (assertion, not a birth date).
     #[serde(default)]
     age_14_plus_confirmed: bool,
 }

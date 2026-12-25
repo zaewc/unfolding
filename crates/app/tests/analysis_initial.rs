@@ -205,19 +205,11 @@ fn ai_job(
     }
 }
 
-/// 사용자의 C1·분석·외부 AI 전송 동의(#178)와 프로젝트 코드 전송 동의(#558).
+/// 사용자의 코드 전송 동의(#614)와 프로젝트 코드 전송 동의(#558).
 async fn ai_consents(pool: &PgPool, owner: Uuid, id: Uuid) {
     let store = PgConsentStore::new(pool.clone());
     store
-        .grant_attested(owner, ConsentItem::Storage, "kr", 1, Attestations::BOTH)
-        .await
-        .unwrap();
-    store
-        .grant(owner, ConsentItem::Analysis, "local", 1)
-        .await
-        .unwrap();
-    store
-        .grant(owner, ConsentItem::AiText, "provider", 1)
+        .grant_attested(owner, ConsentItem::AiCode, "p", 1, Attestations::BOTH)
         .await
         .unwrap();
     consent_row(pool, owner, id, true).await;
@@ -516,7 +508,7 @@ async fn recorded_consent(pool: &PgPool, id: Uuid, sha: &str) -> Option<i64> {
 async fn consent_row(pool: &PgPool, owner: Uuid, id: Uuid, granted: bool) -> i64 {
     sqlx::query_scalar(
         "INSERT INTO project_code_transfer_consents
-           (project_id, user_id, granted, notice_version, user_ai_text_revision)
+           (project_id, user_id, granted, notice_version, user_ai_code_revision)
          VALUES ($1, $2, $3, 1, CASE WHEN $3 THEN 1 END) RETURNING seq",
     )
     .bind(id)
@@ -645,15 +637,23 @@ async fn without_consent_no_provider_request_is_made_and_nothing_is_published(po
     let published = candidates(&pool, id).await;
     assert!(!published.is_empty());
 
-    // A withdrawal while the next job waits in the queue.
-    let sha_c = "cccccccccccccccccccccccccccccccccccccccc";
-    let claimed = enqueue_and_claim(&pool, owner, id, 1, sha_c).await;
-    consent_row(&pool, owner, id, false).await;
-    let error = ai_job(&pool, &base, provider.clone())
-        .run(claimed)
-        .await
-        .unwrap_err();
-    assert_eq!(error.code, "code_transfer_consent_required");
+    // A withdrawal while the next job waits in the queue: the user's own code consent with the
+    // project grant still in place (#614), then the project's with the user's back.
+    let store = PgConsentStore::new(pool.clone());
+    for (users_own, sha) in [(true, "c".repeat(40)), (false, "e".repeat(40))] {
+        ai_consents(&pool, owner, id).await;
+        let claimed = enqueue_and_claim(&pool, owner, id, 1, &sha).await;
+        if users_own {
+            store.withdraw(owner, ConsentItem::AiCode).await.unwrap();
+        } else {
+            consent_row(&pool, owner, id, false).await;
+        }
+        let error = ai_job(&pool, &base, provider.clone())
+            .run(claimed)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "code_transfer_consent_required");
+    }
     assert_eq!(
         provider.calls.load(Ordering::SeqCst),
         calls,

@@ -43,10 +43,13 @@ async fn populated(pool: &PgPool, github_id: i64) -> (Uuid, String) {
     .execute(pool)
     .await
     .unwrap();
-    PgConsentStore::new(pool.clone())
-        .grant_attested(u, ConsentItem::Storage, "kr", 1, Attestations::BOTH)
-        .await
-        .unwrap();
+    // Both roots: neither withdrawal implies the other (#614).
+    for item in ConsentItem::ROOTS {
+        PgConsentStore::new(pool.clone())
+            .grant_attested(u, item, "kr", 1, Attestations::BOTH)
+            .await
+            .unwrap();
+    }
     let cipher = EnvelopeCipher::new("k1", [("k1".to_owned(), [1u8; 32])].into()).unwrap();
     unfolding_adapters::credential_store::save(pool, &cipher, u, "gho_secret_token")
         .await
@@ -125,14 +128,14 @@ async fn retry_after_a_midway_failure_completes(pool: PgPool) {
             .is_none()
     );
     // Consents were already withdrawn before the failing step.
-    let granted: i64 = sqlx::query_scalar(
+    let withdrawn: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM consent_records WHERE user_id = $1 AND action = 'withdrawn'",
     )
     .bind(u)
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(granted, 1);
+    assert_eq!(withdrawn, 2);
 
     sqlx::raw_sql("DROP TRIGGER boom ON github_credentials")
         .execute(&pool)

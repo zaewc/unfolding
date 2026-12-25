@@ -351,3 +351,42 @@ async fn attestation_columns_are_append_only_and_hold_no_birth_date(pool: PgPool
     let text = format!("{:?}", store.snapshot(u).await.unwrap());
     assert!(!text.contains(&u.to_string()));
 }
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn code_and_document_consents_do_not_touch_each_other(pool: PgPool) {
+    let store = PgConsentStore::new(pool.clone());
+    let u = user(&pool).await;
+    let age = Attestations {
+        age_14_plus: true,
+        ..Attestations::default()
+    };
+    assert_eq!(
+        store.grant(u, AiCode, "p", 1).await.unwrap_err(),
+        ConsentError::AttestationRequired
+    );
+    assert_eq!(rows(&pool).await, 0);
+    // No document consent is needed, and only the age is stored.
+    let code = store.grant_attested(u, AiCode, "p", 1, Attestations::BOTH);
+    let snapshot = code.await.unwrap();
+    let state = snapshot.state(AiCode).unwrap();
+    assert!(state.granted && state.age_14_plus_attested && !state.third_party_attested);
+    store.grant_attested(u, AiCode, "p", 1, age).await.unwrap();
+    assert_eq!(rows(&pool).await, 1, "an unchanged grant appends nothing");
+
+    store
+        .grant_attested(u, Storage, "kr", 1, Attestations::BOTH)
+        .await
+        .unwrap();
+    store.grant(u, Analysis, "local", 1).await.unwrap();
+    store.grant(u, AiText, "p", 1).await.unwrap();
+    for item in [AiText, Analysis, Storage] {
+        let after = store.withdraw(u, item).await.unwrap();
+        assert!(after.is_granted(AiCode) && !after.is_granted(item));
+    }
+    store
+        .grant_attested(u, Storage, "kr", 1, Attestations::BOTH)
+        .await
+        .unwrap();
+    let after = store.withdraw(u, AiCode).await.unwrap();
+    assert!(after.is_granted(Storage) && !after.is_granted(AiCode));
+}

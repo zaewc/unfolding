@@ -2,7 +2,7 @@
 //!
 //! Append-only: this module only INSERTs and SELECTs `project_code_transfer_consents`;
 //! the newest row for a Project is its current state. The Project consent never
-//! replaces the user's own `AiText` consent: a transfer needs both, checked together
+//! replaces the user's own `AiCode` consent: a transfer needs both, checked together
 //! just before the provider call ([`permit`]), so a withdrawal of either stops queued
 //! work. Callers must already have established that `user` owns `project`; nothing
 //! here reads a request path value as authority. Errors carry no ids or scope values.
@@ -15,7 +15,7 @@ use crate::consent_store::PgConsentStore;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum ConsentRecordError {
-    /// Granting needs the user's own `AiText` consent (with its chain) to be usable now.
+    /// Granting needs the user's own `AiCode` consent to be usable now.
     UserConsentMissing,
     Unavailable,
 }
@@ -25,7 +25,7 @@ fn unavailable<E>(_: E) -> ConsentRecordError {
 }
 
 /// Records a grant or a withdrawal for the Project. A grant is refused unless the
-/// user's `AiText` consent is usable right now; a withdrawal never needs anything.
+/// user's `AiCode` consent is usable right now; a withdrawal never needs anything.
 pub async fn record(
     pool: &PgPool,
     gate: &Gate,
@@ -39,16 +39,16 @@ pub async fn record(
             .snapshot(user)
             .await
             .map_err(unavailable)?;
-        if !gate.can_use(&snapshot, ConsentItem::AiText) {
+        if !gate.can_use(&snapshot, ConsentItem::AiCode) {
             return Err(ConsentRecordError::UserConsentMissing);
         }
-        snapshot.state(ConsentItem::AiText).map(|s| s.revision)
+        snapshot.state(ConsentItem::AiCode).map(|s| s.revision)
     } else {
         None
     };
     sqlx::query(
         "INSERT INTO project_code_transfer_consents
-           (project_id, user_id, granted, notice_version, user_ai_text_revision)
+           (project_id, user_id, granted, notice_version, user_ai_code_revision)
          VALUES ($1, $2, $3, $4, $5)",
     )
     .bind(project)
@@ -63,13 +63,14 @@ pub async fn record(
 }
 
 /// The id of the Project's current consent row when it is a grant: what an analysis
-/// snapshot records at job start. `None` when never given or withdrawn.
+/// snapshot records at job start. `None` when never given, withdrawn, or given on the
+/// user's `ai_text` consent before `ai_code` existed (#614).
 pub async fn current_grant(
     pool: &PgPool,
     project: Uuid,
 ) -> Result<Option<i64>, ConsentRecordError> {
     let row: Option<(i64, bool)> = sqlx::query_as(
-        "SELECT seq, granted FROM project_code_transfer_consents
+        "SELECT seq, granted AND user_ai_code_revision IS NOT NULL FROM project_code_transfer_consents
          WHERE project_id = $1 ORDER BY seq DESC LIMIT 1",
     )
     .bind(project)
@@ -80,8 +81,8 @@ pub async fn current_grant(
 }
 
 /// The permit the AI gateway requires for sending this Project's code, or `None`.
-/// It needs the Project's current grant, the user's own `AiText` consent (with its
-/// chain) and the transfer switch, all read now. Mint it just before the call.
+/// It needs the Project's current grant, the user's own `AiCode` consent and the
+/// transfer switch, all read now. Mint it just before the call.
 pub async fn permit(
     pool: &PgPool,
     gate: &Gate,
@@ -95,5 +96,5 @@ pub async fn permit(
         .snapshot(user)
         .await
         .map_err(unavailable)?;
-    Ok(gate.permit(&snapshot, ConsentItem::AiText))
+    Ok(gate.permit(&snapshot, ConsentItem::AiCode))
 }

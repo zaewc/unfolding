@@ -3,7 +3,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { createProjectAction, SubmitButton, TransferNotice } from "@/features/create-project";
 import { SignInButton } from "@/features/sign-in";
-import { listRepositories, readAiTextUsable, readSession, SESSION_COOKIE } from "@/shared/api";
+import { listRepositories, readAiCodeUsable, readSession, SESSION_COOKIE } from "@/shared/api";
 import { BrandBar } from "@/widgets/brand-bar";
 import {
   CONSENT_NOT_SAVED,
@@ -44,7 +44,7 @@ export async function RepositorySelectionPage({
   }
 
   // Runs alongside the list and never rejects; a slow or failed read only disables the checkbox.
-  const consentUsable = readAiTextUsable(token);
+  const consentUsable = readAiCodeUsable(token);
   const page = await listRepositories(token, integrationId, cursor);
   if (page.kind !== "ok") {
     return <Problem {...listProblem(page)} retry={retry} consentRefused={consentRefused} />;

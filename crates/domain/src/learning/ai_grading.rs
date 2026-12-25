@@ -14,6 +14,7 @@ use std::time::SystemTime;
 use serde::Deserialize;
 
 use super::assessment::{AnswerError, AssessmentVersion};
+use super::grading_quality::Quality;
 use super::mastery::Observation;
 use crate::ai::output::{StageError, complete_valid};
 use crate::ai::{CallContext, ChatRequest, Message, Provider, Role, UsageLedger};
@@ -314,19 +315,22 @@ pub enum Settled {
         observation: Observation,
         grade: Grade,
     },
-    /// 불확실하다. 관찰 없이 다시 답하게 하고 검토 대기로 둔다.
+    /// 불확실하거나, 채점 품질을 믿을 수 없다(#580). 관찰 없이 다시 답하게 하고 검토 대기로
+    /// 둔다. 뒤의 경우 `outcome`이 정답·오답이어도 숙련도에 반영하지 않는다.
     Review(Grade),
     /// 호출·검증 실패. 관찰 없이 재시도할 수 있다.
     Retry(StageError),
 }
 
 /// 제출을 채점해 관찰 또는 재시도로 바꾼다. 다른 버전에 낸 답안은 호출 없이 거절하고,
-/// 상한을 넘는 답안은 `Invalid`다.
+/// 상한을 넘는 답안은 `Invalid`다. `quality`는 이 설정으로 잰 채점 품질이다. 없거나 기준에 못
+/// 미치면 관찰을 남기지 않는다.
 pub async fn grade_submission(
     provider: &impl Provider,
     ledger: &impl UsageLedger,
     context: CallContext<'_>,
     settings: &Settings,
+    quality: Option<&Quality>,
     rubric: &Rubric,
     submission: Submission<'_>,
 ) -> Result<Settled, AnswerError> {
@@ -352,6 +356,10 @@ pub async fn grade_submission(
         Outcome::Incorrect => false,
         Outcome::Uncertain => return Ok(Settled::Review(grade)),
     };
+    // 빈 답안은 모델이 판정하지 않으므로 채점 품질과 상관없다.
+    if !submission.answer.trim().is_empty() && !quality.is_some_and(|q| q.trusted(settings)) {
+        return Ok(Settled::Review(grade));
+    }
     Ok(Settled::Observed {
         observation: Observation {
             attempt: submission.attempt.into(),

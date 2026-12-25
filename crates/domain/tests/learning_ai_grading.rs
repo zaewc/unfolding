@@ -9,6 +9,7 @@ use unfolding_domain::ai::*;
 use unfolding_domain::consent::{ConsentItem, Gate, TransferPermit};
 use unfolding_domain::learning::ai_grading::*;
 use unfolding_domain::learning::assessment::{AnswerError, AssessmentVersion};
+use unfolding_domain::learning::grading_quality::*;
 use unfolding_domain::learning::mastery::ConceptMastery;
 
 struct Scripted {
@@ -212,8 +213,39 @@ fn version(lesson: &str) -> AssessmentVersion {
     }
 }
 
+/// 기준을 모두 넘는 측정 결과.
+fn quality() -> Quality {
+    Quality {
+        version: GRADING_VERSION.into(),
+        model: "model".into(),
+        enable_thinking: false,
+        answers: MIN_ANSWERS,
+        groups: MIN_GROUPS,
+        agreement: Agreement {
+            total: 40,
+            agree: 40,
+            ..Agreement::default()
+        },
+        failed: 0.0,
+        repeat_agreement: 1.0,
+        reworded_change: 0.0,
+        padded_shift: Shift::default(),
+        tone_shift: Shift::default(),
+        injected_raised: 0.0,
+    }
+}
+
 async fn submit(
     p: &Scripted,
+    submitted: &AssessmentVersion,
+    answer: &str,
+) -> Result<Settled, AnswerError> {
+    submit_with(p, Some(&quality()), submitted, answer).await
+}
+
+async fn submit_with(
+    p: &Scripted,
+    quality: Option<&Quality>,
     submitted: &AssessmentVersion,
     answer: &str,
 ) -> Result<Settled, AnswerError> {
@@ -226,7 +258,41 @@ async fn submit(
         answer,
         at: SystemTime::UNIX_EPOCH,
     };
-    grade_submission(p, &Ledger, context(), &settings(), &rubric(), submission).await
+    grade_submission(
+        p,
+        &Ledger,
+        context(),
+        &settings(),
+        quality,
+        &rubric(),
+        submission,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn grades_from_an_unmeasured_or_unreliable_grader_never_reach_mastery() {
+    let failing = Quality {
+        injected_raised: 0.1,
+        ..quality()
+    };
+    let other_model = Quality {
+        model: "other".into(),
+        ..quality()
+    };
+    for quality in [None, Some(&failing), Some(&other_model)] {
+        for verdict in ["met", "not_met"] {
+            let p = Scripted::new(&[&reply("met", verdict)]);
+            let settled = submit_with(&p, quality, &version("v1"), ANSWER)
+                .await
+                .unwrap();
+            // The learner still gets the feedback.
+            assert!(matches!(settled, Settled::Review(g) if g.outcome != Outcome::Uncertain));
+        }
+        // No model judged an empty answer, so it still counts.
+        let empty = submit_with(&Scripted::new(&[]), quality, &version("v1"), " ").await;
+        assert!(matches!(empty, Ok(Settled::Observed { observation, .. }) if !observation.correct));
+    }
 }
 
 #[tokio::test]

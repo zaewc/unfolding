@@ -31,7 +31,8 @@ const OUTPUT: &str = "UNFOLDING_JEB_OUTPUT_CREDITS";
 const ACCOUNT: &str = "jeb-platform";
 const SERVICE: &str = "llm";
 
-/// Largest accepted price, credits per million tokens. Catches a value in the wrong unit.
+/// Largest accepted price, credits per million tokens. Only a bound: a price that is too low
+/// passes and makes the budget count too little.
 const MAX_CREDITS: u64 = 1_000_000;
 
 #[derive(Debug)]

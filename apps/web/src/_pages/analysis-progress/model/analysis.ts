@@ -60,7 +60,19 @@ export function readScreen(body: unknown, projectId: string, branch: string): An
   return run ? { kind: "run", projectId, run } : { kind: "error" };
 }
 
-/** Call it for a Project that was just read as active: a 404 then means the route is off. */
+async function errorCode(response: Response): Promise<unknown> {
+  try {
+    const body = (await response.json()) as { error?: { code?: unknown } } | null;
+    return body?.error?.code;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Call it for a Project that was just read as active: a 404 then means the route is off, or
+ * rarely that the Project went away in between. The screen names both.
+ */
 export async function fetchAnalysis(url: string, cookie: string, projectId: string, branch: string): Promise<AnalysisRead> {
   try {
     const response = await fetch(url, { headers: { cookie }, cache: "no-store", signal: AbortSignal.timeout(TIMEOUT_MS) });
@@ -69,6 +81,7 @@ export async function fetchAnalysis(url: string, cookie: string, projectId: stri
       case 401: return { kind: "signed-out" };
       case 403: return { kind: "revoked" };
       case 404: return { kind: "not-connected" };
+      case 503: return (await errorCode(response)) === "deletion_pending" ? { kind: "deleting" } : { kind: "error" };
       default: return { kind: "error" };
     }
   } catch {

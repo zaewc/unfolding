@@ -76,9 +76,9 @@ export interface RunView {
 
 const WAIT_COPY: Record<WaitReason, string> = {
   queue: "앞선 분석 작업이 끝나면 시작합니다.",
-  budget: "서비스 전체의 하루 AI 예산을 다 써서 대기 중입니다. 예산이 초기화되면 자동으로 다시 시작합니다.",
-  "daily-limit": "AI 공급자의 하루 한도에 도달해 대기 중입니다. 한도가 초기화되면 자동으로 다시 시작합니다.",
-  "user-limit": "오늘 내가 쓸 수 있는 AI 사용량을 다 써서 대기 중입니다. 상한이 초기화되면 자동으로 다시 시작합니다.",
+  budget: "서비스 전체의 하루 AI 예산을 다 써서 대기 중입니다. 예산이 초기화되면 차례가 오는 대로 자동으로 다시 시도합니다.",
+  "daily-limit": "AI 공급자의 하루 한도에 도달해 대기 중입니다. 한도가 초기화되면 차례가 오는 대로 자동으로 다시 시도합니다.",
+  "user-limit": "오늘 내가 쓸 수 있는 AI 사용량을 다 써서 대기 중입니다. 상한이 초기화되면 차례가 오는 대로 자동으로 다시 시도합니다.",
   retry: "일시적인 오류로 멈췄습니다. 자동으로 다시 시도합니다.",
 };
 
@@ -114,7 +114,7 @@ const FAILURE_COPY: Record<FailureReason, { title: string; body: string; actions
     actions: ["retry"],
   },
   "source-unavailable": {
-    title: "GitHub 일시 장애",
+    title: "GitHub 일시 장애 또는 요청 한도",
     body: "GitHub에서 코드를 가져오지 못했고 자동 재시도 상한에 도달했습니다. 분석 결과를 게시하지 않았습니다.",
     actions: ["retry"],
   },
@@ -166,7 +166,7 @@ export function describeRun(run: AnalysisRun): RunView {
         facts.push(`대기 순서 ${run.position}번째`);
       }
       if (run.resumesAt) {
-        facts.push(`${koreanTime(run.resumesAt)} 이후 다시 시작`);
+        facts.push(`${koreanTime(run.resumesAt)} 이후 다시 시도 예정`);
       }
       return { title: "시작 대기", body: WAIT_COPY[run.wait], facts, tone: "status", busy: true, stages: stagesFor(undefined, "none"), actions: ["cancel"] };
     case "running":

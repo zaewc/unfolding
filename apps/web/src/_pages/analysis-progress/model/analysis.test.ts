@@ -49,6 +49,9 @@ test("each refusal has its own screen", async () => {
     globalThis.fetch = () => Promise.resolve(new Response("{}", { status }));
     assert.equal((await fetchAnalysis("http://api/x", "c", PROJECT, "main")).kind, kind);
   }
+  const deleting = JSON.stringify({ error: { code: "deletion_pending" } });
+  globalThis.fetch = () => Promise.resolve(new Response(deleting, { status: 503 }));
+  assert.equal((await fetchAnalysis("http://api/x", "c", PROJECT, "main")).kind, "deleting");
   globalThis.fetch = () => Promise.reject(new Error("down"));
   assert.equal((await fetchAnalysis("http://api/x", "c", PROJECT, "main")).kind, "error");
 });

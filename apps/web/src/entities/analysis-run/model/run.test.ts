@@ -72,7 +72,7 @@ test("a limit wait names whose limit it is and when it resumes in Korean time", 
   for (const [wait, words] of [["budget", /서비스 전체/], ["daily-limit", /공급자/], ["user-limit", /내가/]] as const) {
     const view = describeRun({ ...base, kind: "queued", wait, resumesAt: "2026-12-01T15:00:00Z" });
     assert.match(view.body, words);
-    assert.match(view.body, /자동으로 다시 시작/);
+    assert.match(view.body, /자동으로 다시 시도/);
     assert.ok(view.facts.some((fact) => /2026년 12월 2일.*12:00.*한국 시간/.test(fact)), view.facts.join());
   }
 });

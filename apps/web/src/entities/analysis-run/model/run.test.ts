@@ -6,7 +6,7 @@ const base = { targetSha: "0123456789abcdef0123", branch: "main" };
 const SAMPLES: readonly AnalysisRun[] = [
   { ...base, kind: "queued", wait: "queue", position: 2 },
   { ...base, kind: "queued", wait: "budget" },
-  { ...base, kind: "queued", wait: "daily-limit", resumesAt: "2026-12-02 00:00 KST" },
+  { ...base, kind: "queued", wait: "daily-limit", resumesAt: "2026-12-01T15:00:00Z" },
   { ...base, kind: "running", stage: "extract", files: { done: 40, total: 120 } },
   { ...base, kind: "cancel-requested", stage: "interpret" },
   { ...base, kind: "cancelled", stage: "interpret" },
@@ -15,6 +15,14 @@ const SAMPLES: readonly AnalysisRun[] = [
   { ...base, kind: "failed", stage: "verify", reason: "verification-failed" },
   { ...base, kind: "failed", stage: "collect", reason: "permission-lost" },
   { ...base, kind: "awaiting-review" },
+  { ...base, kind: "done-without-ai" },
+  { ...base, kind: "queued", wait: "user-limit", resumesAt: "2026-12-01T15:00:00Z" },
+  { ...base, kind: "queued", wait: "retry" },
+  { ...base, kind: "running" },
+  { ...base, kind: "failed", reason: "limit" },
+  { ...base, kind: "failed", reason: "commit-not-found" },
+  { ...base, kind: "failed", reason: "consent-required" },
+  { ...base, kind: "failed", reason: "internal" },
   { ...base, kind: "ready" },
 ];
 
@@ -53,8 +61,26 @@ test("model offers learning actions only after analysis succeeds (commands stay 
   for (const run of SAMPLES) {
     const actions = describeRun(run).actions;
     assert.equal(actions.includes("open-review"), run.kind === "awaiting-review");
-    assert.equal(actions.includes("open-overview"), run.kind === "ready");
+    assert.equal(actions.includes("open-overview"), run.kind === "ready" || run.kind === "done-without-ai");
     assert.equal(actions.includes("cancel"), run.kind === "queued" || run.kind === "running");
+  }
+});
+
+test("a limit wait names whose limit it is and when it resumes in Korean time", () => {
+  for (const [wait, words] of [["budget", /서비스 전체/], ["daily-limit", /공급자/], ["user-limit", /내가/]] as const) {
+    const view = describeRun({ ...base, kind: "queued", wait, resumesAt: "2026-12-01T15:00:00Z" });
+    assert.match(view.body, words);
+    assert.match(view.body, /자동으로 다시 시작/);
+    assert.ok(view.facts.some((fact) => /2026년 12월 2일.*12:00.*한국 시간/.test(fact)), view.facts.join());
+  }
+});
+
+test("without a reported stage no stage is claimed", () => {
+  for (const run of [
+    { ...base, kind: "running" }, { ...base, kind: "cancelled" }, { ...base, kind: "failed", reason: "internal" },
+  ] satisfies AnalysisRun[]) {
+    assert.deepEqual(describeRun(run).stages, []);
+    assert.doesNotMatch(describeRun(run).title, /undefined/);
   }
 });
 

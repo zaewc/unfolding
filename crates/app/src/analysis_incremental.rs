@@ -1,0 +1,243 @@
+//! 증분 분석 job `analysis_incremental` (#574). push 병합(#61) 뒤 대상 SHA를 받아 현재 게시
+//! snapshot을 기준선으로 `decision::decide`(#64)를 돌리고, 결과에 따라 끝낸다:
+//!
+//! - `Noop`(같은 SHA): 게시하지 않는다.
+//! - `FullReanalysis`(기준선 유실·조상 아님·한도 초과·파이프라인 버전 변경): 같은 SHA의
+//!   `analysis_initial` job을 넣고 끝낸다. 그 job의 dedupe가 중복을 막는다.
+//! - `Incremental`: 공통 단계(`analysis_stages`)를 대상 SHA에 실행하고, 어느 기준선에서
+//!   만들었는지를 `incremental_base` 단계 결과로 더해 새 snapshot을 게시한다.
+//!
+//! 이 골격은 AI 단계를 실행하지 않는다(#500 PR B와 같은 게이트, zaewc 2026-12-21). 영향 집합
+//! 계산은 #411이 이 job 위에 붙인다. `analysis_initial`과 같은 이유로 `main`에는 아직 등록하지
+//! 않는다(#99·#101 게이트, 사용자용 시작 API·운영 `Locator`·`Ancestry`는 후속 이슈).
+//!
+//! 소스 작업 공간은 handler가 끝나면(성공·실패·취소) 지워진다(#101). 로그와 job 오류에는 안정
+//! 코드만 남긴다. 저장소 내용과 diff는 데이터로만 읽는다.
+
+use std::future::Future;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use unfolding_adapters::analysis_snapshots::{self, JobRef, NewSnapshot, StageResult};
+use unfolding_adapters::db::PgPool;
+use unfolding_adapters::jobs::{self, Claimed, NewJob};
+use unfolding_domain::analysis::incremental::decision::{self, Decision, Input, Reason};
+use unfolding_domain::source::{CommitArchiveSource, SourceLimits};
+use uuid::Uuid;
+
+use crate::analysis_initial::{self, ANALYZER_VERSION, EMPTY_CONFIG_HASH, Locator};
+use crate::analysis_stages::{self as stages, fail, valid_sha};
+use crate::worker::{JobError, Registry};
+
+pub const JOB_KIND: &str = "analysis_incremental";
+/// `analysis_snapshot_results.stage`. 이 snapshot을 만든 기준선(#114 2026-12-23 기록).
+pub const BASE_STAGE: &str = "incremental_base";
+pub const BASE_SCHEMA_VERSION: &str = "incremental-base-v1";
+/// **[제안]** 기준선에서 대상까지 이 수보다 커밋이 많으면 전체 분석으로 넘긴다.
+pub const DEFAULT_COMPARE_COMMIT_LIMIT: u32 = 250;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Payload {
+    owner_id: String,
+    sha: String,
+    generation: i64,
+}
+
+/// push 병합 결과의 대상 SHA로 증분 분석 job을 만든다. 같은 프로젝트·SHA·분석기 버전은 대기·
+/// 실행·성공 job이 있으면 다시 넣지 않는다.
+pub fn new_job(owner_id: Uuid, project_id: Uuid, generation: i64, sha: &str) -> NewJob {
+    let payload = Payload {
+        owner_id: owner_id.to_string(),
+        sha: sha.to_owned(),
+        generation,
+    };
+    let mut job = NewJob::new(
+        JOB_KIND,
+        serde_json::to_value(payload).expect("payload serializes"),
+    );
+    job.project_id = Some(project_id);
+    job.owner_id = Some(owner_id);
+    job.dedupe_key = Some(format!("{JOB_KIND}:{project_id}:{sha}:{ANALYZER_VERSION}"));
+    job
+}
+
+/// 기준선 SHA와 대상 SHA의 관계. 저장소 좌표는 운영 구현이 프로젝트에서 찾는다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Comparison {
+    /// 기준선이 대상의 조상인지.
+    pub is_ancestor: bool,
+    /// 조상일 때 그 사이의 커밋 수. 모르면 `None`이고 전체 분석으로 넘어간다.
+    pub commit_count: Option<u32>,
+}
+
+/// 두 SHA를 비교한다. 운영 구현(GitHub compare)은 운영 `Locator`와 같은 후속 이슈다.
+pub trait Ancestry: Send + Sync {
+    fn compare(
+        &self,
+        project_id: Uuid,
+        base_sha: &str,
+        target_sha: &str,
+    ) -> impl Future<Output = Result<Comparison, JobError>> + Send;
+}
+
+pub struct IncrementalAnalysis<L, A, S> {
+    pub pool: PgPool,
+    pub locator: L,
+    pub ancestry: A,
+    pub source: S,
+    pub limits: SourceLimits,
+    /// 작업 공간을 만들 비공개 디렉터리.
+    pub workspace_base: PathBuf,
+    pub compare_commit_limit: u32,
+}
+
+/// `analysis_incremental` handler를 등록한다.
+pub fn register<L, A, S>(registry: &mut Registry, job: IncrementalAnalysis<L, A, S>)
+where
+    L: Locator + 'static,
+    A: Ancestry + 'static,
+    S: CommitArchiveSource + Send + Sync + 'static,
+{
+    let job = Arc::new(job);
+    registry.register(JOB_KIND, move |claimed| {
+        let job = job.clone();
+        async move { job.run(claimed).await }
+    });
+}
+
+const fn reason_code(reason: Reason) -> &'static str {
+    match reason {
+        Reason::SameSha => "same_sha",
+        Reason::PipelineVersionChanged => "pipeline_version_changed",
+        Reason::BranchChanged => "branch_changed",
+        Reason::BaselineSnapshotMissing => "baseline_snapshot_missing",
+        Reason::BaselineNotAncestor => "baseline_not_ancestor",
+        Reason::CompareLimitExceeded => "compare_limit_exceeded",
+        Reason::AncestorWithinLimit => "ancestor_within_limit",
+    }
+}
+
+/// 프로젝트는 브랜치 하나를 고정하고(`selected_branch`), 다른 브랜치는 새 프로젝트다. 그래서
+/// 이 job 안에서는 브랜치가 바뀌지 않는다. **[추론]**
+const PROJECT_BRANCH: &str = "selected_branch";
+
+impl<L: Locator, A: Ancestry, S: CommitArchiveSource + Send + Sync> IncrementalAnalysis<L, A, S> {
+    /// 한 번 실행한다. 차단·generation 변경·lease 상실이면 아무것도 게시하지 않고 이전 게시를
+    /// 그대로 둔다.
+    pub async fn run(&self, claimed: Claimed) -> Result<(), JobError> {
+        let project_id = claimed.project_id.ok_or(fail("bad_payload", false))?;
+        let payload: Payload = serde_json::from_value(claimed.payload.clone())
+            .map_err(|_| fail("bad_payload", false))?;
+        let owner_id =
+            Uuid::parse_str(&payload.owner_id).map_err(|_| fail("bad_payload", false))?;
+        if !valid_sha(&payload.sha) {
+            return Err(fail("bad_payload", false));
+        }
+        let job = JobRef {
+            id: claimed.id,
+            fence: claimed.fence,
+        };
+        let consent =
+            stages::start(&self.pool, owner_id, project_id, payload.generation, job).await?;
+        let baseline = analysis_snapshots::current(&self.pool, owner_id, project_id)
+            .await
+            .map_err(|_| fail("publish_unavailable", true))?;
+
+        // 기준선이 없으면 버전 비교를 건너뛰어 사유가 `baseline_snapshot_missing`이 되게 한다
+        // (`decide`는 버전을 기준선 유무보다 먼저 본다).
+        let (base_sha, base_version) = baseline.as_ref().map_or(("", ANALYZER_VERSION), |b| {
+            (b.target_sha.as_str(), b.analyzer_version.as_str())
+        });
+        // 비교는 기준선이 있고 판단에 쓰일 때만 요청한다.
+        let comparison =
+            if baseline.is_some() && base_sha != payload.sha && base_version == ANALYZER_VERSION {
+                self.ancestry
+                    .compare(project_id, base_sha, &payload.sha)
+                    .await?
+            } else {
+                Comparison {
+                    is_ancestor: false,
+                    commit_count: None,
+                }
+            };
+        let outcome = decision::decide(
+            &Input {
+                branch_before: PROJECT_BRANCH,
+                branch_after: PROJECT_BRANCH,
+                baseline_sha: base_sha,
+                target_sha: &payload.sha,
+                baseline_snapshot_exists: baseline.is_some(),
+                is_ancestor: comparison.is_ancestor,
+                compare_commit_count: comparison.commit_count,
+                pipeline_version_baseline: base_version,
+            },
+            &decision::Config {
+                compare_commit_limit: self.compare_commit_limit,
+                pipeline_version_current: ANALYZER_VERSION,
+            },
+        );
+        let baseline = match (outcome.decision, baseline) {
+            (Decision::Noop, _) => return Ok(()),
+            (Decision::FullReanalysis, _) | (Decision::Incremental, None) => {
+                let full = analysis_initial::new_job(
+                    owner_id,
+                    project_id,
+                    payload.generation,
+                    &payload.sha,
+                );
+                // 대기·실행 중인 같은 job이 있으면 `None`이고 그 job이 게시한다. 이미 성공한 같은
+                // job이 있어도 `None`인데, 그 결과가 지금 게시돼 있지 않을 수 있다(force push로
+                // branch를 이전 SHA로 되돌린 경우). 이 경우 되돌린 SHA가 다시 게시되지 않는 문제는
+                // 게시 조건·dedupe 정책과 함께 #606에서 고친다.
+                jobs::enqueue(&self.pool, &full)
+                    .await
+                    .map_err(|_| fail("publish_unavailable", true))?;
+                return Ok(());
+            }
+            (Decision::Incremental, Some(baseline)) => baseline,
+        };
+
+        let (commit, token) = self.locator.locate(project_id, &payload.sha).await?;
+        if commit.sha() != payload.sha {
+            return Err(fail("bad_payload", false));
+        }
+        let stages::Collected {
+            workspace,
+            manifest,
+            parsed,
+        } = stages::collect_and_parse(
+            &self.source,
+            &commit,
+            &token,
+            &self.limits,
+            &self.workspace_base,
+        )
+        .await?;
+        let base = StageResult {
+            stage: BASE_STAGE.into(),
+            schema_version: BASE_SCHEMA_VERSION.into(),
+            result: json!({
+                "base_sha": baseline.target_sha,
+                "base_snapshot_id": baseline.snapshot_id.to_string(),
+                "decision_reason": reason_code(outcome.reason),
+                "reuse_blob_cache": outcome.reuse_blob_cache,
+            }),
+        };
+        let snapshot = NewSnapshot {
+            project_id,
+            generation: payload.generation,
+            target_sha: payload.sha,
+            analyzer_version: ANALYZER_VERSION.into(),
+            config_hash: EMPTY_CONFIG_HASH.into(),
+            job: Some(job),
+            results: vec![manifest, parsed.routes, base],
+            code_transfer_consent: consent,
+            candidates: Vec::new(),
+        };
+        let published = analysis_snapshots::publish(&self.pool, owner_id, &snapshot).await;
+        drop(workspace);
+        stages::finish(published)
+    }
+}

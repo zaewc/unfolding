@@ -1,15 +1,19 @@
 import { cookies } from "next/headers";
 import Link from "next/link";
-import { createProjectAction, SubmitButton } from "@/features/create-project";
+import { Suspense } from "react";
+import { createProjectAction, SubmitButton, TransferNotice } from "@/features/create-project";
 import { SignInButton } from "@/features/sign-in";
-import { listRepositories, readSession, SESSION_COOKIE } from "@/shared/api";
+import { listRepositories, readAiTextUsable, readSession, SESSION_COOKIE } from "@/shared/api";
 import { BrandBar } from "@/widgets/brand-bar";
 import {
+  CONSENT_NOT_SAVED,
   CREATE_ERRORS,
+  type ListProblem,
   listProblem,
   readCreateError,
   readCursor,
   readIntegration,
+  retryPath,
 } from "../model/selection";
 
 export async function RepositorySelectionPage({
@@ -24,6 +28,10 @@ export async function RepositorySelectionPage({
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   const session = await readSession(token);
   const here = integrationId === null ? "/connect/github" : `/connect/github/${integrationId}`;
+  const cursor = readCursor(query.cursor);
+  const consentRefused = query.error === CONSENT_NOT_SAVED.code;
+  // Retry the page that failed, not the first page, and keep the refused consent on it.
+  const retry = retryPath(here, cursor, consentRefused);
 
   if (session.kind !== "signed-in" || token === undefined || integrationId === null) {
     const problem =
@@ -32,16 +40,14 @@ export async function RepositorySelectionPage({
         : session.kind === "unavailable"
           ? listProblem({ kind: "unavailable" })
           : listProblem({ kind: "forbidden" });
-    return <Problem title={problem.title} body={problem.body} next={problem.next} here={here} />;
+    return <Problem {...problem} retry={retry} consentRefused={consentRefused} />;
   }
 
-  const cursor = readCursor(query.cursor);
+  // Runs alongside the list and never rejects; a slow or failed read only disables the checkbox.
+  const consentUsable = readAiTextUsable(token);
   const page = await listRepositories(token, integrationId, cursor);
   if (page.kind !== "ok") {
-    const problem = listProblem(page);
-    // Retry the page that failed, not the first page.
-    const retry = cursor === null ? here : `${here}?cursor=${encodeURIComponent(cursor)}`;
-    return <Problem title={problem.title} body={problem.body} next={problem.next} here={retry} />;
+    return <Problem {...listProblem(page)} retry={retry} consentRefused={consentRefused} />;
   }
 
   const createError = readCreateError(query.error);
@@ -61,6 +67,7 @@ export async function RepositorySelectionPage({
             ) : null}
           </p>
         )}
+        {consentRefused ? <ConsentRefusal /> : null}
         {page.stale ? (
           <p role="status">
             목록이 최신이 아닐 수 있습니다. 고른 저장소에 지금도 접근할 수 있는지는 프로젝트를 만들 때 서버가 판단합니다.
@@ -114,6 +121,9 @@ export async function RepositorySelectionPage({
               <span>다른 브랜치 (비워 두면 기본 브랜치)</span>
               <input name="branch" type="text" maxLength={255} autoComplete="off" spellCheck={false} />
             </label>
+            <Suspense fallback={<TransferNotice available={false} />}>
+              <ConsentNotice usable={consentUsable} />
+            </Suspense>
             {selectable.length === 0 ? (
               <p>공개 저장소가 없어 지금은 프로젝트를 만들 수 없습니다.</p>
             ) : (
@@ -138,17 +148,26 @@ export async function RepositorySelectionPage({
   );
 }
 
+/** Streamed on its own so a slow consent read never holds back the repository form. */
+async function ConsentNotice({ usable }: { usable: Promise<boolean> }) {
+  return <TransferNotice available={await usable} />;
+}
+
+function ConsentRefusal() {
+  return (
+    <p role="alert" className="problem">
+      <strong>{CONSENT_NOT_SAVED.title}</strong> {CONSENT_NOT_SAVED.body}
+    </p>
+  );
+}
+
 function Problem({
   title,
   body,
   next,
-  here,
-}: {
-  title: string;
-  body: string;
-  next: "retry" | "reconnect" | "sign-in";
-  here: string;
-}) {
+  retry,
+  consentRefused,
+}: ListProblem & { retry: string; consentRefused: boolean }) {
   return (
     <>
       <BrandBar />
@@ -157,6 +176,7 @@ function Problem({
         <p role="alert" className="problem">
           <strong>오류</strong> {body}
         </p>
+        {consentRefused ? <ConsentRefusal /> : null}
         <p className="action">
           {next === "sign-in" ? <SignInButton /> : null}
           {next === "reconnect" ? (
@@ -166,7 +186,7 @@ function Problem({
           ) : null}
           {next === "retry" ? (
             // A plain anchor on purpose: a full reload asks the API again.
-            <a className="button" href={here}>
+            <a className="button" href={retry}>
               다시 시도
             </a>
           ) : null}

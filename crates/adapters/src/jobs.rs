@@ -10,8 +10,8 @@
 use std::time::Duration;
 
 use serde_json::Value;
-use sqlx::PgPool;
 use sqlx::types::Uuid;
+use sqlx::{PgExecutor, PgPool};
 
 /// A job to enqueue.
 #[derive(Debug, Clone)]
@@ -76,8 +76,12 @@ fn secs(d: Duration) -> f64 {
     d.as_secs_f64()
 }
 
-/// Inserts a job, or returns `None` when the dedupe key is already live or done.
-pub async fn enqueue(pool: &PgPool, job: &NewJob) -> Result<Option<Uuid>, sqlx::Error> {
+/// Inserts a job, or returns `None` when the dedupe key is already live or done. Takes a
+/// pool, or a transaction when the job must commit together with a check.
+pub async fn enqueue(
+    executor: impl PgExecutor<'_>,
+    job: &NewJob,
+) -> Result<Option<Uuid>, sqlx::Error> {
     sqlx::query_scalar!(
         r#"INSERT INTO jobs (kind, project_id, dedupe_key, payload, priority, max_attempts, owner_id)
            VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -92,6 +96,48 @@ pub async fn enqueue(pool: &PgPool, job: &NewJob) -> Result<Option<Uuid>, sqlx::
         job.priority,
         job.max_attempts,
         job.owner_id,
+    )
+    .fetch_optional(executor)
+    .await
+}
+
+/// The newest job of a kind for one Project, as its owner may see it (#69).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Latest {
+    pub payload: Value,
+    /// `queued`, `running`, `succeeded`, `failed` or `cancelled`.
+    pub state: String,
+    pub cancel_requested: bool,
+    /// The last failure or wait code; it stays set after a later attempt starts.
+    pub last_error: Option<String>,
+    /// When a delayed queued job runs again (UTC, RFC 3339). `None` once it is due.
+    pub resumes_at: Option<String>,
+}
+
+/// Newest job of `kind` that `owner` started for this Project at `generation` (its payload
+/// holds the generation). Jobs from before a block or reconnection are not returned.
+pub async fn latest(
+    pool: &PgPool,
+    kind: &str,
+    owner: Uuid,
+    project: Uuid,
+    generation: i64,
+) -> Result<Option<Latest>, sqlx::Error> {
+    sqlx::query_as!(
+        Latest,
+        r#"SELECT payload, state, cancel_requested, last_error,
+                  CASE WHEN state = 'queued' AND run_at > now()
+                       THEN to_char(run_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+                  END AS resumes_at
+           FROM jobs
+           WHERE owner_id = $1 AND project_id = $2 AND kind = $3
+             AND payload->'generation' = to_jsonb($4::bigint)
+           ORDER BY created_at DESC, id DESC
+           LIMIT 1"#,
+        owner,
+        project,
+        kind,
+        generation,
     )
     .fetch_optional(pool)
     .await

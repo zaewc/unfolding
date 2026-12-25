@@ -240,6 +240,8 @@ ID·시크릿 쌍 검증은 단위 테스트가 확인하고, 데이터베이스
 
 `UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED`(`true`/`false`, 기본 `false`)가 꺼져 있으면 기록이 있어도 C3·C4는 항상 사용 불가다. **[확인]** 2026-12-07 #99 소유자 조건부 승인(마스킹된 발췌만, 문서 개인정보 제외)이 기록됐다. 같은 날 소유자가 답변 출처·처리 지역/백업·법률 검토를 확인하고 #99를 닫았다([#99 종료 코멘트](https://github.com/zaewc/unfolding/issues/99#issuecomment-7479514602); 세부는 저장소에 기록되지 않았다). 승인 범위는 그대로이고 공급자 사본은 삭제를 약속하지 않는다. 기본값은 `false`이며 환경별로 소유자가 켠다. 플래그를 켜도 문서 개인정보·이미지(C4)는 승인 범위 밖이라 사용하지 않는다. **[확인]** 2026-12-08 #369: C4는 별도 스위치 `UNFOLDING_EXTERNAL_IMAGE_TRANSFER_ENABLED`(기본 `false`)가 켜지고 위 플래그도 켜져 있을 때만 부여·사용할 수 있다(출처: `crates/domain/src/consent.rs` `Gate::allows`, `crates/app/src/consent.rs` 부여 403, 각 테스트). **[제안]** 이 스위치는 이미지 전송 승인이 기록되기 전에는 켜지 않는다.
 
+`UNFOLDING_ANALYSIS_ENABLED`(`true`/`false`, 기본 `false`)를 켜야 분석 시작 route(`POST /projects/{project_id}/analysis`, #608)가 열린다. **[확인]** 2026-12-24 worker는 아직 이 job을 처리하지 않는다(#609). AI를 쓰지 않아도 분석 결과가 저장되므로, 실제 저장소에서는 보관 법률 검토(#101)가 끝나기 전에 켜지 않는다. 외부 전송 스위치와는 별개다.
+
 쿠키는 HttpOnly·SameSite=Lax이고 웹 origin이 https이면 Secure가 붙는다(콜백은 github.com에서 오는 최상위 GET이라 Lax로 충분하다).
 `state` 쿠키는 성공·state 불일치·GitHub 거절·잘못된 쿼리(중복 파라미터 포함)를 가리지 않고 콜백이 한 번 처리되면 만료시킨다. 응답은 `no-store`다.
 오류 응답과 로그에는 code·state·토큰·시크릿이 없다(콜백은 정적 라우트 이름만 기록).
@@ -379,12 +381,13 @@ GUI 도구(VS Code의 커밋 버튼 등)에서 `pnpm`·`cargo`를 못 찾으면 
 
 ## AI 사용액 운영자 보기 — #461
 
-**[확인]** 2026-12-10 #461 결정 A(이슈 코멘트): `UNFOLDING_OPERATOR_GITHUB_IDS`(쉼표로 구분한 GitHub 숫자 사용자 id, 기본 비어 있음)에 든 계정만 `GET /ai/spend?from=YYYY-MM-DD&to=YYYY-MM-DD`를 읽는다. 비어 있으면 라우트를 붙이지 않고, 로그인하지 않았거나 목록에 없는 사용자도 404를 받는다. 마이그레이션은 없다(출처: `crates/app/src/spend.rs`, `crates/app/tests/spend.rs`).
+**[확인]** 2026-12-10 #461 결정 A(이슈 코멘트): `UNFOLDING_OPERATOR_GITHUB_IDS`(쉼표로 구분한 GitHub 숫자 사용자 id, 기본 비어 있음)에 든 계정만 `GET /ai/spend?from=YYYY-MM-DD&to=YYYY-MM-DD`를 읽는다. 비어 있으면 라우트를 붙이지 않고, 로그인하지 않았거나 목록에 없는 사용자도 404를 받는다. 출처: `crates/app/src/spend.rs`, `crates/app/tests/spend.rs`.
 
 - 응답 `groups`는 정산된 `ai_usage` 행을 KST 정산일 × 사용자 × 프로젝트 × 서비스로 합친 micro-credit(`micro_credits`)과 호출 수(`calls`)다. usage를 모르는 호출은 예산과 같이 예약액으로 센다. 아직 `reserved`인 호출은 넣지 않는다.
 - 사용자나 프로젝트를 모르는 시스템 호출은 `user_id`·`project_id`가 `null`인 별도 묶음이다.
 - **[제안]** 공급자 계정(`account`)은 묶음 기준이 아니어서 계정이 달라도 합쳐진다. 계정별 보기가 필요하면 후속 이슈로 추가한다.
 - 범위는 최대 366일이다. 다만 `ai_usage`는 180일 뒤 지워지므로(#593) 그보다 오래된 구간은 비어 보인다. 응답에 프롬프트·저장소 내용은 없고, 로그에 사용자 id를 남기지 않는다.
+- **[확인]** 2026-12-25 #589: 응답하기 전에 운영자의 GitHub id, 시각, 접속 주소, 응답에 든 사용자 id를 `operator_access_records`에 남긴다. 기록하지 못하거나 접속 주소를 모르면 500이다. 거절한 요청(404, 400)은 남기지 않는다. 이 기록은 `ai_usage`와 함께 지워지지 않는다([보관 기간](security/developer-data-privacy.md#기록-종류별-보관-기간-589)).
 
 ## 요청 한도 — #509
 
@@ -393,7 +396,7 @@ GUI 도구(VS Code의 커밋 버튼 등)에서 `pnpm`·`cargo`를 못 찾으면 
 | 설정(`<burst>/<초>`, 각 1~86400) | 기본 | 대상과 키 |
 | --- | --- | --- |
 | `UNFOLDING_RATE_LIMIT_AUTH` | `20/60` | `GET /auth/github/login`·`/callback`, 클라이언트 IP별(두 라우트가 버킷 공유, burst 2 이상만 허용). 거절된 callback은 처리하지 않으므로 state 쿠키를 지우지 않는다 |
-| `UNFOLDING_RATE_LIMIT_GITHUB` | `30/60` | `POST /projects`·저장소 목록, 사용자별(버킷 공유, GitHub 쿼터 보호) |
+| `UNFOLDING_RATE_LIMIT_GITHUB` | `30/60` | `POST /projects`·저장소 목록·`POST /projects/{project_id}/analysis`, 사용자별(버킷 공유, GitHub 쿼터 보호) |
 | `UNFOLDING_RATE_LIMIT_DOCUMENTS` | `10/60` | `POST /documents`·`POST /documents/{id}/preview`, 사용자별(버킷 공유) |
 | `UNFOLDING_RATE_LIMIT_WEBHOOK_FAILURES` | `10/60` | `POST /webhooks/github` 서명 실패, 클라이언트 IP별. 한도를 넘은 실패는 401 대신 429다. HMAC은 항상 검사하므로 같은 주소의 위조 요청이 정상 전달을 막지 못한다 |
 
@@ -434,6 +437,24 @@ GUI 도구(VS Code의 커밋 버튼 등)에서 `pnpm`·`cargo`를 못 찾으면 
 - 사용자별 상한을 끄는 값은 없다. 사용자 위임 계정은 이 설정을 쓰지 않고 `user_daily_micro_credits: None`을 넘긴다.
 - 범위 밖·숫자가 아닌 값은 설정 이름만 담은 오류로 시작을 거부한다.
 - **[미결정]** 수치는 #40에서 정한다.
+
+### 최초 분석의 AI 공급자 설정 (#609)
+
+**[확인]** 2026-12-24 [`analysis_ai_settings`](../crates/app/src/analysis_ai_settings.rs)가 `analysis_initial`의 AI 단계 설정을 읽고 검증한다. 아직 worker에 등록하지 않아 지금은 이 값을 읽는 프로세스가 없다.
+
+| 설정 | 값 |
+| --- | --- |
+| `UNFOLDING_JEB_TOKEN` | JEB 자격 증명(비밀 값). 오류와 `Debug`에 나오지 않는다 |
+| `UNFOLDING_JEB_MODEL` | 모델 이름. 요약·기능 매핑·기술 분석이 같은 모델을 쓴다 |
+| `UNFOLDING_JEB_INPUT_CREDITS` | 새 입력 100만 토큰당 크레딧(1~1000000 정수, 아래 두 설정도 같다) |
+| `UNFOLDING_JEB_CACHED_INPUT_CREDITS` | 캐시된 입력 100만 토큰당 크레딧 |
+| `UNFOLDING_JEB_OUTPUT_CREDITS` | 출력 100만 토큰당 크레딧 |
+
+- 다섯 개를 모두 설정하거나 모두 비운다. 일부만 있거나 값이 잘못되면 설정 이름만 담은 오류가 난다. 가격이 틀리면 예산 계산이 어긋나므로 기본값이 없다.
+- **[확인]** 2026-12-24 [JEB 공개 서비스 목록](https://jeb.https.gsmsv.site/api/services)의 `flash-next` 가격은 토큰당 새 입력 0.001, 캐시된 입력 0.0001, 출력 0.03크레딧이다. 위 설정으로는 `1000`, `100`, `30000`이다.
+- 모두 설정해도 `UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED`가 꺼져 있으면 공급자를 만들지 않는다.
+- **[제안]** 단계별 한도는 골든셋 평가(`crates/adapters/tests/golden_feature_map.rs`)에 쓴 값을 코드에 고정했다. 출력은 요약 4,000·매핑과 기술 분석 8,000토큰, 호출당 180초, 요약 묶음은 50,000바이트·20개·최대 50묶음, 매핑과 기술 분석 입력은 100,000바이트다. 운영에서 바꿀 근거가 생기면 설정으로 뺀다.
+- 원장의 계정과 서비스 이름은 `jeb-platform`과 `llm`으로 고정이다. 공급자가 키가 아니라 계정과 서비스 단위로 한도를 세므로([JEB 문서 확인 기록, 2026-11-28](architecture/ai-architecture.md)), 토큰을 바꿔도 서비스가 기록하는 하루 예산이 새로 시작되지 않는다.
 
 ## 문서 파싱 job — #291
 

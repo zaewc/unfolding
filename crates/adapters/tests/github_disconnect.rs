@@ -289,3 +289,30 @@ async fn a_reconnect_holding_its_session_lock_finishes_before_the_disconnect(poo
     );
     assert_eq!(integration(&pool, f.integration).await.0, "disconnected");
 }
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn a_disconnect_cancels_a_job_added_while_it_waited_for_the_project(pool: PgPool) {
+    let f = fixture(&pool, 1).await;
+    // A start in flight: it holds the project and has not added its job yet (#608).
+    let mut holder = pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM projects WHERE id = $1 FOR SHARE")
+        .bind(f.projects[0])
+        .fetch_one(&mut *holder)
+        .await
+        .unwrap();
+    let racing = tokio::spawn({
+        let (pool, user) = (pool.clone(), f.user);
+        async move { disconnect(&pool, user).await }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!racing.is_finished());
+    let added: Uuid =
+        sqlx::query_scalar("INSERT INTO jobs (kind, project_id) VALUES ('x', $1) RETURNING id")
+            .bind(f.projects[0])
+            .fetch_one(&mut *holder)
+            .await
+            .unwrap();
+    holder.commit().await.unwrap();
+    assert_eq!(racing.await.unwrap().unwrap(), 2);
+    assert_eq!(job(&pool, added).await, ("cancelled".into(), true));
+}

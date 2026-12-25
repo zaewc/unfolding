@@ -14,6 +14,7 @@ export async function create(form: FormData): Promise<void> {
     integration,
     repository: form.get("repository"),
     branch: form.get("branch"),
+    consent: form.get("consent"),
   });
   if (selection === null) {
     redirect(isUuid(integration) ? selectionPath(integration, "invalid") : "/connect/github");

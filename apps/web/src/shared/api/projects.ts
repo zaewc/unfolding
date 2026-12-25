@@ -44,9 +44,12 @@ export type RepositoryPage =
  * created is 201. existing is 200: the same project again. reactivated is 200 with a
  * generation above 1: a suspended project came back and needs re-analysis (an active
  * project reactivated earlier also reads this way, so the wording stays hedged).
+ * consent-required: the project exists, but the code transfer consent sent with it was
+ * not saved. The error body has no project id.
  */
 export type ProjectCreation =
   | { kind: "created" | "existing" | "reactivated"; projectId: string }
+  | { kind: "consent-required" }
   | Failure;
 
 async function errorCode(response: Response): Promise<string | null> {
@@ -145,7 +148,13 @@ export async function listRepositories(
 
 export async function createProject(
   token: string,
-  input: { integrationId: string; repositoryId: number; branch: string },
+  input: {
+    integrationId: string;
+    repositoryId: number;
+    branch: string;
+    /** The notice the user agreed to, or null when the user did not check the box. */
+    noticeVersion: number | null;
+  },
 ): Promise<ProjectCreation> {
   try {
     const response = await fetch(`${apiOrigin()}/projects`, {
@@ -159,10 +168,16 @@ export async function createProject(
         integration_id: input.integrationId,
         repository_id: input.repositoryId,
         branch: input.branch,
+        ...(input.noticeVersion === null
+          ? {}
+          : { code_transfer_consent: { notice_version: input.noticeVersion } }),
       }),
       cache: "no-store",
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
+    if (response.status === 403 && (await errorCode(response)) === "code_transfer_consent_required") {
+      return { kind: "consent-required" };
+    }
     // 201 new or 200 for the same owner+repository+branch: both hand off the same id.
     if (response.status !== 200 && response.status !== 201) {
       return await failure(response);

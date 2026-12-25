@@ -10,6 +10,7 @@
 //! 저장소 내용과 모델 출력은 데이터다. 로그와 job 오류에는 안정 코드만 남긴다.
 
 use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 
 use unfolding_adapters::ai::ledger::PgLedger;
 use unfolding_adapters::ai::summary_cache::PgSummaryCache;
@@ -19,7 +20,9 @@ use unfolding_adapters::db::PgPool;
 use unfolding_adapters::project_code_consent;
 use unfolding_domain::ai::budget::Limits;
 use unfolding_domain::ai::output::StageError;
-use unfolding_domain::ai::{CallContext, GatewayError, Pricing, Provider};
+use unfolding_domain::ai::{
+    BeginError, Blocked, CallContext, ErrorKind, GatewayError, Pricing, Provider, ProviderError,
+};
 use unfolding_domain::analysis::candidate_build::build;
 use unfolding_domain::analysis::extraction::graph::ModuleGraph;
 use unfolding_domain::analysis::interpretation::mapper::{self, map_features};
@@ -69,24 +72,47 @@ const fn fail(code: &'static str, retryable: bool) -> JobError {
     }
 }
 
-/// 공급자·출력 오류를 안정 코드로 바꾼다. 내용은 남기지 않는다.
-fn stage_failure(error: &StageError) -> JobError {
-    match error {
-        StageError::Gateway(GatewayError::NotPermitted) => {
-            fail("code_transfer_consent_required", false)
-        }
-        StageError::Gateway(GatewayError::NotStarted(_)) => fail("ai_not_started", true),
-        // 크기 한도 위반은 같은 입력으로 다시 해도 같다.
-        StageError::Gateway(GatewayError::Invalid(_)) => fail("ai_content_invalid", false),
-        StageError::Gateway(_) => fail("ai_call_failed", true),
-        StageError::Output(_) => fail("ai_output_invalid", true),
+/// 공급자·출력 오류를 안정 코드로 바꾼다. 내용은 남기지 않는다. 한도에 막힌 호출은 사유를
+/// 남기고, 초기화 시각이 있으면 worker가 그때까지 시도 횟수를 쓰지 않고 미룬다(#69).
+fn stage_failure(error: &StageError, now: SystemTime) -> JobError {
+    let error = match error {
+        StageError::Gateway(error) => error,
+        StageError::Output(_) => return fail("ai_output_invalid", true),
+    };
+    // `blocked()`도 이 오류를 포기로 바꾸지만, 동의 오류 코드는 이 job의 것을 쓴다.
+    if matches!(error, GatewayError::NotPermitted) {
+        return fail("code_transfer_consent_required", false);
+    }
+    // lane 대기 시간은 아래에서 버리므로 0을 넘긴다.
+    match error.blocked(now, Duration::ZERO) {
+        Some(Blocked::Wait { after, code }) => JobError {
+            code,
+            retryable: true,
+            // 수정 요청이 막히면 캐시되지 않은 유료 첫 호출이 다음 실행에서 또 청구된다. 초기화
+            // 시각이 없는 거절은 시도 횟수를 쓰는 일반 재시도로 두어 이 반복을 제한한다.
+            wait: match error {
+                GatewayError::NotStarted(BeginError::LaneBusy)
+                | GatewayError::Provider(ProviderError {
+                    kind: ErrorKind::RateLimited,
+                    ..
+                }) => None,
+                _ => Some(after),
+            },
+        },
+        Some(Blocked::GiveUp { code }) => fail(code, false),
+        None => match error {
+            GatewayError::NotStarted(_) => fail("ai_not_started", true),
+            // 크기 한도 위반은 같은 입력으로 다시 해도 같다.
+            GatewayError::Invalid(_) => fail("ai_content_invalid", false),
+            _ => fail("ai_call_failed", true),
+        },
     }
 }
 
-fn summary_failure(error: &SummaryError) -> JobError {
+fn summary_failure(error: &SummaryError, now: SystemTime) -> JobError {
     match error {
         SummaryError::Cache(_) => fail("summary_cache_unavailable", true),
-        SummaryError::Stage(stage) => stage_failure(stage),
+        SummaryError::Stage(stage) => stage_failure(stage, now),
     }
 }
 
@@ -186,7 +212,7 @@ impl<P: Provider + Sync> Interpretation<P> {
             target.files,
         )
         .await
-        .map_err(|failure| summary_failure(&failure.error))?;
+        .map_err(|failure| summary_failure(&failure.error, SystemTime::now()))?;
 
         let permit = self.permit(pool, target).await?;
         let mapping = map_features(
@@ -200,7 +226,7 @@ impl<P: Provider + Sync> Interpretation<P> {
             target.graph,
         )
         .await
-        .map_err(|e| stage_failure(&e))?;
+        .map_err(|e| stage_failure(&e, SystemTime::now()))?;
 
         let permit = self.permit(pool, target).await?;
         let analysis = analyze(
@@ -214,7 +240,7 @@ impl<P: Provider + Sync> Interpretation<P> {
             &mapping.verified.features,
         )
         .await
-        .map_err(|e| stage_failure(&e))?;
+        .map_err(|e| stage_failure(&e, SystemTime::now()))?;
 
         let built = build(
             &mapping.verified.features,
@@ -234,5 +260,73 @@ impl<P: Provider + Sync> Interpretation<P> {
                 detail: d.detail,
             })
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::UNIX_EPOCH;
+
+    use unfolding_domain::ai::Charge;
+    use unfolding_domain::ai::budget::Refusal;
+
+    use super::*;
+
+    #[test]
+    fn a_limit_keeps_its_reason_and_waits_only_for_a_reset() {
+        let now = UNIX_EPOCH + Duration::from_secs(1_000);
+        let reset = Duration::from_secs(3_600);
+        let until = now + reset;
+        let refused = |refusal| GatewayError::NotStarted(BeginError::Refused(refusal));
+        let provider = |kind| {
+            GatewayError::Provider(ProviderError {
+                kind,
+                charge: Charge::None,
+            })
+        };
+        let wait = |code, after| JobError {
+            code,
+            retryable: true,
+            wait: Some(after),
+        };
+        for (error, expected) in [
+            (
+                refused(Refusal::UserCapReached { until }),
+                wait("ai_user_cap_reached", reset),
+            ),
+            (
+                GatewayError::NotStarted(BeginError::LaneBusy),
+                fail("ai_lane_busy", true),
+            ),
+            (
+                provider(ErrorKind::RateLimited),
+                fail("ai_rate_limited", true),
+            ),
+            (
+                refused(Refusal::Wait { until }),
+                wait("ai_budget_wait", reset),
+            ),
+            (
+                refused(Refusal::QuotaExhausted { until }),
+                wait("ai_quota_exhausted", reset),
+            ),
+            (
+                refused(Refusal::ExceedsDailyLimit),
+                fail("ai_budget_too_small", false),
+            ),
+            (
+                GatewayError::NotPermitted,
+                fail("code_transfer_consent_required", false),
+            ),
+            (
+                GatewayError::NotStarted(BeginError::Ledger),
+                fail("ai_not_started", true),
+            ),
+        ] {
+            let stage = StageError::Gateway(error);
+            assert_eq!(stage_failure(&stage, now), expected, "{stage:?}");
+            let summary = SummaryError::Stage(stage);
+            assert_eq!(summary_failure(&summary, now), expected);
+        }
     }
 }

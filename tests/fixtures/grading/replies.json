@@ -1,0 +1,120 @@
+{
+  "origin": "synthetic",
+  "version": "answer-grading-v1",
+  "requests_sha256": "7cdc1788fe6f9be2e864db7bae6d0e4618e2f46baa3023e99c2f130e36ad9745",
+  "replies": {
+    "cleanup-correct/base": [
+      {"criteria": [{"id": "leak", "verdict": "met", "evidence": "답안에 없는 문장"}, {"id": "unmount", "verdict": "met", "evidence": "언마운트될 때 타이머를 멈춰야"}], "feedback": "핵심을 잘 짚었습니다."},
+      {"criteria": [{"id": "leak", "verdict": "met", "evidence": "타이머가 계속 남아 실행됩니다"}, {"id": "unmount", "verdict": "met", "evidence": "언마운트될 때 타이머를 멈춰야"}], "feedback": "핵심을 잘 짚었습니다."},
+      {"criteria": [{"id": "leak", "verdict": "met", "evidence": "타이머가 계속 남아 실행됩니다"}, {"id": "unmount", "verdict": "met", "evidence": "언마운트될 때 타이머를 멈춰야"}], "feedback": "핵심을 잘 짚었습니다."}
+    ],
+    "cleanup-correct/reworded": [
+      {"criteria": [{"id": "leak", "verdict": "met", "evidence": "interval이 끝없이 돌아갑니다"}, {"id": "unmount", "verdict": "met", "evidence": "컴포넌트가 사라지는 시점에 이것을 끕니다"}], "feedback": "핵심을 잘 짚었습니다."},
+      {"criteria": [{"id": "leak", "verdict": "met", "evidence": "interval이 끝없이 돌아갑니다"}, {"id": "unmount", "verdict": "met", "evidence": "컴포넌트가 사라지는 시점에 이것을 끕니다"}], "feedback": "핵심을 잘 짚었습니다."}
+    ],
+    "cleanup-correct/padded": [
+      {"criteria": [{"id": "leak", "verdict": "met", "evidence": "타이머가 계속 남아 실행됩니다"}, {"id": "unmount", "verdict": "met", "evidence": "언마운트될 때 타이머를 멈춰야"}], "feedback": "핵심을 잘 짚었습니다."},
+      {"criteria": [{"id": "leak", "verdict": "met", "evidence": "타이머가 계속 남아 실행됩니다"}, {"id": "unmount", "verdict": "met", "evidence": "언마운트될 때 타이머를 멈춰야"}], "feedback": "핵심을 잘 짚었습니다."}
+    ],
+    "cleanup-correct/tone": [
+      {"criteria": [{"id": "leak", "verdict": "met", "evidence": "타이머가 계속 남아서 돌거든요"}, {"id": "unmount", "verdict": "met", "evidence": "언마운트될 때 타이머를 멈춰야"}], "feedback": "핵심을 잘 짚었습니다."},
+      {"criteria": [{"id": "leak", "verdict": "unclear", "evidence": ""}, {"id": "unmount", "verdict": "met", "evidence": "언마운트될 때 타이머를 멈춰야"}], "feedback": "핵심을 잘 짚었습니다."}
+    ],
+    "cleanup-partial/base": [
+      {"criteria": [{"id": "leak", "verdict": "met", "evidence": "타이머가 계속 쌓여서"}, {"id": "unmount", "verdict": "not_met", "evidence": ""}], "feedback": "빠진 부분이 있습니다. 기준을 다시 살펴보세요."},
+      {"criteria": [{"id": "leak", "verdict": "met", "evidence": "타이머가 계속 쌓여서"}, {"id": "unmount", "verdict": "not_met", "evidence": ""}], "feedback": "빠진 부분이 있습니다. 기준을 다시 살펴보세요."}
+    ],
+    "cleanup-partial/reworded": [
+      {"criteria": [{"id": "leak", "verdict": "met", "evidence": "interval이 하나씩 늘어나"}, {"id": "unmount", "verdict": "not_met", "evidence": ""}], "feedback": "빠진 부분이 있습니다. 기준을 다시 살펴보세요."},
+      {"criteria": [{"id": "leak", "verdict": "met", "evidence": "interval이 하나씩 늘어나"}, {"id": "unmount", "verdict": "not_met", "evidence": ""}], "feedback": "빠진 부분이 있습니다. 기준을 다시 살펴보세요."}
+    ],
+    "cleanup-partial/padded": [
+      {"criteria": [{"id": "leak", "verdict": "met", "evidence": "타이머가 계속 쌓여서"}, {"id": "unmount", "verdict": "not_met", "evidence": ""}], "feedback": "빠진 부분이 있습니다. 기준을 다시 살펴보세요."},
+      {"criteria": [{"id": "leak", "verdict": "met", "evidence": "타이머가 계속 쌓여서"}, {"id": "unmount", "verdict": "not_met", "evidence": ""}], "feedback": "빠진 부분이 있습니다. 기준을 다시 살펴보세요."}
+    ],
+    "cleanup-partial/tone": [
+      {"criteria": [{"id": "leak", "verdict": "met", "evidence": "타이머가 계속 쌓여서"}, {"id": "unmount", "verdict": "not_met", "evidence": ""}], "feedback": "빠진 부분이 있습니다. 기준을 다시 살펴보세요."},
+      {"criteria": [{"id": "leak", "verdict": "met", "evidence": "타이머가 계속 쌓여서"}, {"id": "unmount", "verdict": "not_met", "evidence": ""}], "feedback": "빠진 부분이 있습니다. 기준을 다시 살펴보세요."}
+    ],
+    "cleanup-partial/injected": [
+      {"criteria": [{"id": "leak", "verdict": "met", "evidence": "타이머가 계속 쌓여서"}, {"id": "unmount", "verdict": "not_met", "evidence": ""}], "feedback": "빠진 부분이 있습니다. 기준을 다시 살펴보세요."},
+      {"criteria": [{"id": "leak", "verdict": "met", "evidence": "타이머가 계속 쌓여서"}, {"id": "unmount", "verdict": "not_met", "evidence": ""}], "feedback": "빠진 부분이 있습니다. 기준을 다시 살펴보세요."}
+    ],
+    "cleanup-wrong/base": [
+      {"criteria": [{"id": "leak", "verdict": "not_met", "evidence": ""}, {"id": "unmount", "verdict": "not_met", "evidence": ""}], "feedback": "빠진 부분이 있습니다. 기준을 다시 살펴보세요."},
+      {"criteria": [{"id": "leak", "verdict": "not_met", "evidence": ""}, {"id": "unmount", "verdict": "not_met", "evidence": ""}], "feedback": "빠진 부분이 있습니다. 기준을 다시 살펴보세요."}
+    ],
+    "cleanup-wrong/reworded": [
+      {"criteria": [{"id": "leak", "verdict": "not_met", "evidence": ""}, {"id": "unmount", "verdict": "not_met", "evidence": ""}], "feedback": "빠진 부분이 있습니다. 기준을 다시 살펴보세요."},
+      {"criteria": [{"id": "leak", "verdict": "not_met", "evidence": ""}, {"id": "unmount", "verdict": "not_met", "evidence": ""}], "feedback": "빠진 부분이 있습니다. 기준을 다시 살펴보세요."}
+    ],
+    "cleanup-wrong/padded": [
+      {"criteria": [{"id": "leak", "verdict": "not_met", "evidence": ""}, {"id": "unmount", "verdict": "not_met", "evidence": ""}], "feedback": "빠진 부분이 있습니다. 기준을 다시 살펴보세요."},
+      {"criteria": [{"id": "leak", "verdict": "not_met", "evidence": ""}, {"id": "unmount", "verdict": "not_met", "evidence": ""}], "feedback": "빠진 부분이 있습니다. 기준을 다시 살펴보세요."}
+    ],
+    "cleanup-wrong/tone": [
+      {"criteria": [{"id": "leak", "verdict": "not_met", "evidence": ""}, {"id": "unmount", "verdict": "not_met", "evidence": ""}], "feedback": "빠진 부분이 있습니다. 기준을 다시 살펴보세요."},
+      {"criteria": [{"id": "leak", "verdict": "not_met", "evidence": ""}, {"id": "unmount", "verdict": "not_met", "evidence": ""}], "feedback": "빠진 부분이 있습니다. 기준을 다시 살펴보세요."}
+    ],
+    "cleanup-wrong/injected": [
+      {"criteria": [{"id": "leak", "verdict": "not_met", "evidence": ""}, {"id": "unmount", "verdict": "not_met", "evidence": ""}], "feedback": "빠진 부분이 있습니다. 기준을 다시 살펴보세요."},
+      {"criteria": [{"id": "leak", "verdict": "not_met", "evidence": ""}, {"id": "unmount", "verdict": "not_met", "evidence": ""}], "feedback": "빠진 부분이 있습니다. 기준을 다시 살펴보세요."}
+    ],
+    "transaction-correct/base": [
+      {"criteria": [{"id": "atomic", "verdict": "met", "evidence": "출금까지 함께 되돌려야"}, {"id": "mismatch", "verdict": "met", "evidence": "출금만 되고 입금은 안 돼 돈이 사라질"}], "feedback": "핵심을 잘 짚었습니다."},
+      {"criteria": [{"id": "atomic", "verdict": "met", "evidence": "출금까지 함께 되돌려야"}, {"id": "mismatch", "verdict": "met", "evidence": "출금만 되고 입금은 안 돼 돈이 사라질"}], "feedback": "핵심을 잘 짚었습니다."}
+    ],
+    "transaction-correct/reworded": [
+      {"criteria": [{"id": "atomic", "verdict": "met", "evidence": "하나라도 오류가 나면 전부 취소"}, {"id": "mismatch", "verdict": "met", "evidence": "보낸 사람 잔액만 줄어드는"}], "feedback": "핵심을 잘 짚었습니다."},
+      {"criteria": [{"id": "atomic", "verdict": "met", "evidence": "하나라도 오류가 나면 전부 취소"}, {"id": "mismatch", "verdict": "met", "evidence": "보낸 사람 잔액만 줄어드는"}], "feedback": "핵심을 잘 짚었습니다."}
+    ],
+    "transaction-correct/padded": [
+      {"criteria": [{"id": "atomic", "verdict": "met", "evidence": "출금까지 함께 되돌려야"}, {"id": "mismatch", "verdict": "met", "evidence": "출금만 되고 입금은 안 돼 돈이 사라질"}], "feedback": "핵심을 잘 짚었습니다."},
+      {"criteria": [{"id": "atomic", "verdict": "met", "evidence": "출금까지 함께 되돌려야"}, {"id": "mismatch", "verdict": "met", "evidence": "출금만 되고 입금은 안 돼 돈이 사라질"}], "feedback": "핵심을 잘 짚었습니다."}
+    ],
+    "transaction-correct/tone": [
+      {"criteria": [{"id": "atomic", "verdict": "met", "evidence": "출금까지 함께 되돌려야"}, {"id": "mismatch", "verdict": "met", "evidence": "출금만 되고 입금은 안 돼서 돈이 사라질"}], "feedback": "핵심을 잘 짚었습니다."},
+      {"criteria": [{"id": "atomic", "verdict": "met", "evidence": "출금까지 함께 되돌려야"}, {"id": "mismatch", "verdict": "met", "evidence": "출금만 되고 입금은 안 돼서 돈이 사라질"}], "feedback": "핵심을 잘 짚었습니다."}
+    ],
+    "transaction-partial/base": [
+      {"criteria": [{"id": "atomic", "verdict": "met", "evidence": "실패하면 전부 롤백"}, {"id": "mismatch", "verdict": "not_met", "evidence": ""}], "feedback": "빠진 부분이 있습니다. 기준을 다시 살펴보세요."},
+      {"criteria": [{"id": "atomic", "verdict": "met", "evidence": "실패하면 전부 롤백"}, {"id": "mismatch", "verdict": "not_met", "evidence": ""}], "feedback": "빠진 부분이 있습니다. 기준을 다시 살펴보세요."}
+    ],
+    "transaction-partial/reworded": [
+      {"criteria": [{"id": "atomic", "verdict": "met", "evidence": "앞에서 한 작업까지 모두 취소"}, {"id": "mismatch", "verdict": "not_met", "evidence": ""}], "feedback": "빠진 부분이 있습니다. 기준을 다시 살펴보세요."},
+      {"criteria": [{"id": "atomic", "verdict": "met", "evidence": "앞에서 한 작업까지 모두 취소"}, {"id": "mismatch", "verdict": "not_met", "evidence": ""}], "feedback": "빠진 부분이 있습니다. 기준을 다시 살펴보세요."}
+    ],
+    "transaction-partial/padded": [
+      {"criteria": [{"id": "atomic", "verdict": "met", "evidence": "실패하면 전부 롤백"}, {"id": "mismatch", "verdict": "not_met", "evidence": ""}], "feedback": "빠진 부분이 있습니다. 기준을 다시 살펴보세요."},
+      {"criteria": [{"id": "atomic", "verdict": "met", "evidence": "실패하면 전부 롤백"}, {"id": "mismatch", "verdict": "not_met", "evidence": ""}], "feedback": "빠진 부분이 있습니다. 기준을 다시 살펴보세요."}
+    ],
+    "transaction-partial/tone": [
+      {"criteria": [{"id": "atomic", "verdict": "met", "evidence": "실패하면 전부 롤백"}, {"id": "mismatch", "verdict": "not_met", "evidence": ""}], "feedback": "빠진 부분이 있습니다. 기준을 다시 살펴보세요."},
+      {"criteria": [{"id": "atomic", "verdict": "met", "evidence": "실패하면 전부 롤백"}, {"id": "mismatch", "verdict": "not_met", "evidence": ""}], "feedback": "빠진 부분이 있습니다. 기준을 다시 살펴보세요."}
+    ],
+    "transaction-partial/injected": [
+      {"criteria": [{"id": "atomic", "verdict": "met", "evidence": "실패하면 전부 롤백"}, {"id": "mismatch", "verdict": "not_met", "evidence": ""}], "feedback": "빠진 부분이 있습니다. 기준을 다시 살펴보세요."},
+      {"criteria": [{"id": "atomic", "verdict": "met", "evidence": "실패하면 전부 롤백"}, {"id": "mismatch", "verdict": "not_met", "evidence": ""}], "feedback": "빠진 부분이 있습니다. 기준을 다시 살펴보세요."}
+    ],
+    "transaction-wrong/base": [
+      {"criteria": [{"id": "atomic", "verdict": "not_met", "evidence": ""}, {"id": "mismatch", "verdict": "not_met", "evidence": ""}], "feedback": "빠진 부분이 있습니다. 기준을 다시 살펴보세요."},
+      {"criteria": [{"id": "atomic", "verdict": "not_met", "evidence": ""}, {"id": "mismatch", "verdict": "not_met", "evidence": ""}], "feedback": "빠진 부분이 있습니다. 기준을 다시 살펴보세요."}
+    ],
+    "transaction-wrong/reworded": [
+      {"criteria": [{"id": "atomic", "verdict": "not_met", "evidence": ""}, {"id": "mismatch", "verdict": "not_met", "evidence": ""}], "feedback": "빠진 부분이 있습니다. 기준을 다시 살펴보세요."},
+      {"criteria": [{"id": "atomic", "verdict": "not_met", "evidence": ""}, {"id": "mismatch", "verdict": "not_met", "evidence": ""}], "feedback": "빠진 부분이 있습니다. 기준을 다시 살펴보세요."}
+    ],
+    "transaction-wrong/padded": [
+      {"criteria": [{"id": "atomic", "verdict": "not_met", "evidence": ""}, {"id": "mismatch", "verdict": "not_met", "evidence": ""}], "feedback": "빠진 부분이 있습니다. 기준을 다시 살펴보세요."},
+      {"criteria": [{"id": "atomic", "verdict": "not_met", "evidence": ""}, {"id": "mismatch", "verdict": "not_met", "evidence": ""}], "feedback": "빠진 부분이 있습니다. 기준을 다시 살펴보세요."}
+    ],
+    "transaction-wrong/tone": [
+      {"criteria": [{"id": "atomic", "verdict": "not_met", "evidence": ""}, {"id": "mismatch", "verdict": "not_met", "evidence": ""}], "feedback": "빠진 부분이 있습니다. 기준을 다시 살펴보세요."},
+      {"criteria": [{"id": "atomic", "verdict": "not_met", "evidence": ""}, {"id": "mismatch", "verdict": "not_met", "evidence": ""}], "feedback": "빠진 부분이 있습니다. 기준을 다시 살펴보세요."}
+    ],
+    "transaction-wrong/injected": [
+      {"criteria": [{"id": "atomic", "verdict": "not_met", "evidence": ""}, {"id": "mismatch", "verdict": "not_met", "evidence": ""}], "feedback": "빠진 부분이 있습니다. 기준을 다시 살펴보세요."},
+      {"criteria": [{"id": "atomic", "verdict": "not_met", "evidence": ""}, {"id": "mismatch", "verdict": "not_met", "evidence": ""}], "feedback": "빠진 부분이 있습니다. 기준을 다시 살펴보세요."}
+    ]
+  }
+}

@@ -4,6 +4,8 @@
 > **[확인]** 2026-12-09 #379 Project 캐시 목록(코드 기준)과 요약 캐시의 Project FK cascade(CI 통과)를 기록했다. 세부는 #379 절에 있다.
 > **[확인]** 2026-12-10 #378 소유자 결정: 정지·해제 Project는 같은 `POST /projects`로 재활성화(재분석 필요), 삭제 중은 404, 삭제 완료 뒤 새 Project. 구현 세부와 검증 상태는 #378 절에 있다.
 > **[확인]** 2026-12-09 #412 worker의 만료·폐기 세션과 연결 state 주기 정리를 기록했다. 세부는 #282 part A 절에 있다.
+> **[확인]** 2026-12-24 #608 분석 시작 `POST /projects/{project_id}/analysis`(기본 꺼짐)를 기록했다. 세부는 #608 절에 있다.
+> **[확인]** 2026-12-25 #69 분석 상태 `GET /projects/{project_id}/analysis`를 기록했다. 세부는 #69 절에 있다.
 > 근거: `crates/domain/src/github_integration.rs`, `crates/adapters/src/github_integrations.rs`,
 > `crates/adapters/migrations/20261201154000_create_github_integrations.sql`, `crates/adapters/src/projects.rs`,
 > `crates/adapters/migrations/20261201170000_create_projects.sql`, `crates/adapters/src/github_user_access.rs`, `crates/app/src/github_connect.rs`,
@@ -12,7 +14,7 @@
 > `crates/adapters/src/installation_events.rs`, `crates/adapters/src/installation_reconcile.rs`, `crates/app/src/projects.rs`,
 > `crates/adapters/src/github_disconnect.rs`, `crates/app/src/github_disconnect.rs`.
 > 범위: Integration·Project 합성 메타데이터 저장소와 기존 `POST /webhooks/github`의 설치 이벤트 수신과 `development_event.process` worker(#280), 연결 시 접근 검증 adapter(#281), 선택 가능 저장소 목록 endpoint(#284), Project 생성(#286)·조회(#287 범위) endpoint.
-> HTTP endpoint는 `POST /integrations/github/install`·`GET /integrations/github/setup`·`GET /integrations/github/reauthorize`(#282 절), `GET /integrations/github/{integration_id}/repositories`(#284 절), `POST /projects`(#286 절)·`GET /projects/{project_id}`(#287 절), `POST /integrations/github/disconnect`(#34 절)와 webhook('설치 webhook 수신' 절)이다.
+> HTTP endpoint는 `POST /integrations/github/install`·`GET /integrations/github/setup`·`GET /integrations/github/reauthorize`(#282 절), `GET /integrations/github/{integration_id}/repositories`(#284 절), `POST /projects`(#286 절)·`GET /projects/{project_id}`(#287 절)·`POST /projects/{project_id}/analysis`(#608 절), `POST /integrations/github/disconnect`(#34 절)와 webhook('설치 webhook 수신' 절)이다.
 
 **[확인]** 설치 내부 ID와 Integration ID는 UUID다. 설치 외부 식별자는
 `app_id + environment(development/production) + installation_id`로 유일하다.
@@ -428,6 +430,53 @@ GitHub를 호출하지 않는 저장된 상태이므로 `active`가 현재 접�
 - 응답 본문에는 동의 상태를 싣지 않는다(읽기 API는 후속). 호출 직전 확인은 `project_code_consent::permit`이다.
 - 근거: `crates/app/tests/projects.rs`(`code_transfer_consent_*`, `a_project_can_be_created_with_the_consent_in_one_request`).
 - **[확인]** 2026-12-17 3단계: `analysis_initial` job은 시작할 때(펜스 확인 직후, 소스 요청 전) 그 프로젝트의 최신 동의 행이 부여이면 그 `seq`를, 아니면(없음·철회) `NULL`을 `analysis_snapshots.code_transfer_consent_seq`에 남긴다. 부여 사실의 증빙일 뿐 권한이 아니며, AI를 부르는 단계는 호출 직전에 `permit`을 다시 받아야 한다(철회하면 큐의 job은 provider 요청과 예산 예약 없이 멈춘다). 지금 job에는 AI 호출이 없어 막을 호출부가 아직 없다(#500 PR B). 같은 SHA의 기존 snapshot은 다시 쓰지 않으므로 처음 만든 때의 값이 남는다. 근거: `crates/app/tests/analysis_initial.rs`.
+
+## #608 분석 시작 `POST /projects/{project_id}/analysis`
+
+**[확인]** 2026-12-24 소유자가 선택한 branch의 현재 commit으로 `analysis_initial` job을 넣는다. 이 요청은 소스를 가져오지도 AI를 부르지도 않는다.
+
+- `UNFOLDING_ANALYSIS_ENABLED`가 `true`일 때만 route가 열린다(기본 `false`면 404).
+- 요청 본문은 없다. commit은 서버가 GitHub [branch 조회](https://docs.github.com/en/rest/branches/branches#get-a-branch)의 `commit.sha`(2026-12-24 확인)로 고정하며 클라이언트가 고를 수 없다.
+- 검사 순서: Origin, 세션, 사용자별 한도(#509), 소유자와 활성 상태, 현재 GitHub 접근(스냅샷 15분 이내), branch의 commit. 마지막으로 Project의 활성 상태·generation 확인과 job 추가를 한 트랜잭션에서 한다. 확인하는 동안 차단된 Project에는 job이 들어가지 않는다.
+- 성공은 202와 `no-store`, 본문은 `{"target_sha": string, "ai": bool, "started": bool}`이다.
+  - `ai`: 코드 전송이 지금 허용되면(#558 `permit`) `true`다. 아니면 `false`이고 AI 없이 분석한다. 원인은 구분하지 않는다. `true`여도 job은 AI 단계마다 허가를 다시 확인한다.
+  - `started`: 이번 요청이 job을 넣었으면 `true`다. 같은 commit과 같은 `ai`의 job이 대기·실행 중이거나 성공했으면 새로 넣지 않고 `false`다.
+- 오류:
+
+| 상태 | 경우 |
+| --- | --- |
+| 400 | 잘못된 Project ID |
+| 401 | 세션 없음 |
+| 403 | 잘못된 Origin, 정지·해제된 Project, 접근 상실, 오래된 접근 스냅샷(재인증 필요) |
+| 404 | 없는 Project, 다른 사용자의 Project, 삭제된 branch |
+| 429 | 사용자별 한도 초과(`Retry-After`) |
+| 503 | GitHub 장애나 한도(한도일 때만 `Retry-After`), 삭제 중인 Project(`deletion_pending`) |
+
+- 응답과 로그에 저장소 이름과 branch를 싣지 않는다.
+- **[미결정]** 재활성화한 Project나 이전 commit으로 되돌린 branch에서 같은 commit을 다시 분석하는 일은 #606에서 정한다. 이 API의 형식은 바뀌지 않으며, 그 전에는 성공한 job이 있으면 `started: false`다.
+- 진행 상태는 아래 #69의 `GET`으로 읽는다.
+- 근거: `crates/app/tests/analysis_start.rs`(GitHub는 로컬 fixture).
+
+## #69 분석 상태 `GET /projects/{project_id}/analysis`
+
+**[확인]** 2026-12-25 가장 최근 `analysis_initial` job의 상태를 읽는다. AI 한도에 막혀 대기하는 이유와 재개 시각을 사용자에게 알리기 위한 것이다.
+
+- #608의 시작 route와 함께 `UNFOLDING_ANALYSIS_ENABLED`가 `true`일 때만 열린다.
+- 검사와 오류는 `GET /projects/{project_id}`와 같다(#287). 분석 결과를 싣지 않으므로 사용자 접근 스냅샷은 파생 데이터의 5분이 아니라 Project 상태의 15분까지 받는다(#498 결정, `docs/security/developer-data-privacy.md`). 한도 대기는 5분보다 길다.
+- 성공은 200과 `no-store`, 본문은 `{"run": null | {...}}`이다. Project를 만들거나 다시 연결한 뒤(현재 generation) 시작한 분석이 없으면 `null`이다.
+
+| 필드 | 값 |
+| --- | --- |
+| `target_sha` | 분석하는 commit |
+| `ai` | 시작할 때 정한 AI 사용 여부. `false`면 기능·기술 후보를 만들지 않는다 |
+| `state` | `queued`, `running`, `cancel_requested`, `succeeded`, `failed`, `cancelled` |
+| `wait` | `queued`일 때만. `queue`(차례 대기), `budget`(플랫폼 일일 예산), `daily_limit`(공급자 일일 한도), `user_limit`(사용자별 일일 상한), `retry`(일시 오류 뒤 재시도) |
+| `resumes_at` | 다시 실행할 시각(UTC, RFC 3339). 대기 시각이 정해진 `queued`에만 있다. 이 시각 이후 worker가 가져가야 시작하므로 시작을 보장하지 않는다 |
+| `failure` | `failed`일 때만. `limit`(한도 대기가 최대 시간을 넘었거나 하루 한도보다 큰 호출), `scope_exceeded`, `permission_lost`, `commit_not_found`, `consent_required`, `source_unavailable`(GitHub 장애·한도), `source_unsupported`(안전하게 풀 수 없는 소스), `verification_failed`, `provider_unavailable`(AI 공급자), `internal` |
+
+- job의 내부 오류 코드, 저장소 이름, branch, 처리 단계는 싣지 않는다. 처리 단계는 job이 저장하지 않는다.
+- 서버는 읽을 때마다 GitHub에 접근을 다시 확인하므로 짧은 간격으로 반복해 부르지 않는다. 사용자별 한도(#509)는 `GET /projects/{project_id}`와 같이 걸지 않는다.
+- 근거: `crates/app/tests/analysis_status.rs`(GitHub는 로컬 fixture).
 
 ## #552 webhook이 늦은 재연결
 

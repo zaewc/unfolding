@@ -277,6 +277,37 @@ pub async fn read_project(
     .await
 }
 
+/// GitHub ids an analysis job needs to fetch a Project's source (#607).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::FromRow)]
+pub struct SourceRepository {
+    pub installation_id: i64,
+    pub repository_id: i64,
+}
+
+/// Same stored conditions as `read_project`, plus the repository in the user's last access
+/// snapshot (any age). None means the source must not be requested. For jobs, which already
+/// passed the owner and generation guard; never expose the result to a client.
+pub async fn source_repository(
+    pool: &PgPool,
+    id: Uuid,
+) -> Result<Option<SourceRepository>, sqlx::Error> {
+    sqlx::query_as(concat!(
+        "SELECT i.installation_id, p.repository_id FROM projects p
+         JOIN project_members m ON m.project_id = p.id AND m.user_id = p.owner_id
+         JOIN github_integrations g ON g.id = p.integration_id AND g.user_id = p.owner_id
+         JOIN github_installations i ON i.id = g.installation_id
+         WHERE p.id = $1 AND m.role = 'owner'
+           AND p.connection_state = 'active' AND g.status = 'active'
+           AND g.verified_at IS NOT NULL AND i.status = 'active'
+           AND i.verified_at IS NOT NULL AND i.contents_read AND i.metadata_read
+           AND p.repository_id = ANY(g.accessible_repository_ids)",
+        not_denied!("p.repository_id")
+    ))
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+}
+
 /// How one listed Project may be opened (#59). Stored state only: the live recheck of
 /// current GitHub access stays with the single read (`access_project` plus `Lister`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -445,16 +476,7 @@ pub async fn request_deletion(
     .bind(project_id)
     .execute(&mut *tx)
     .await?;
-    sqlx::query(
-        "UPDATE jobs SET
-           state = CASE WHEN state = 'queued' THEN 'cancelled' ELSE state END,
-           finished_at = CASE WHEN state = 'queued' THEN now() ELSE finished_at END,
-           cancel_requested = true, updated_at = now()
-         WHERE project_id = $1 AND state IN ('queued', 'running')",
-    )
-    .bind(project_id)
-    .execute(&mut *tx)
-    .await?;
+    cancel_jobs(&mut tx, &[project_id]).await?;
     tx.commit().await?;
     Ok(DeletionRequest::Started)
 }
@@ -514,7 +536,7 @@ async fn restrict(
     target: &str,
     repositories: &[i64],
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
+    let restricted: Vec<Uuid> = sqlx::query_scalar(
         // Rows are locked in id order first, so concurrent fences cannot deadlock.
         "WITH locked AS (
            SELECT p.id FROM projects p
@@ -524,23 +546,37 @@ async fn restrict(
              AND (($4 = 'suspended' AND p.connection_state = 'active')
                OR ($4 = 'disconnected' AND p.connection_state IN ('active', 'suspended')
                    AND p.repository_id = ANY($5)))
-           ORDER BY p.id FOR UPDATE OF p),
-         hit AS (
-           UPDATE projects p SET connection_state = $4, generation = p.generation + 1,
-               updated_at = now()
-           FROM locked WHERE p.id = locked.id
-           RETURNING p.id)
-         UPDATE jobs SET
-           state = CASE WHEN state = 'queued' THEN 'cancelled' ELSE state END,
-           finished_at = CASE WHEN state = 'queued' THEN now() ELSE finished_at END,
-           cancel_requested = true, updated_at = now()
-         WHERE project_id IN (SELECT id FROM hit) AND state IN ('queued', 'running')",
+           ORDER BY p.id FOR UPDATE OF p)
+         UPDATE projects p SET connection_state = $4, generation = p.generation + 1,
+             updated_at = now()
+         FROM locked WHERE p.id = locked.id
+         RETURNING p.id",
     )
     .bind(scope.0)
     .bind(scope.1)
     .bind(installation_id)
     .bind(target)
     .bind(repositories)
+    .fetch_all(&mut **tx)
+    .await?;
+    cancel_jobs(tx, &restricted).await
+}
+
+/// Cancels the queued jobs of these Projects and asks running ones to stop. Must be its own
+/// statement after the one that locked the Projects: that one may have waited for a
+/// transaction that added a job, and under READ COMMITTED only a later statement sees it.
+pub(crate) async fn cancel_jobs(
+    tx: &mut Transaction<'_, Postgres>,
+    projects: &[Uuid],
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE jobs SET
+           state = CASE WHEN state = 'queued' THEN 'cancelled' ELSE state END,
+           finished_at = CASE WHEN state = 'queued' THEN now() ELSE finished_at END,
+           cancel_requested = true, updated_at = now()
+         WHERE project_id = ANY($1) AND state IN ('queued', 'running')",
+    )
+    .bind(projects)
     .execute(&mut **tx)
     .await?;
     Ok(())

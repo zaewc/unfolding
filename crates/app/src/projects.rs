@@ -71,6 +71,28 @@ pub fn routes<P>(state: ProjectState<P>) -> Router
 where
     P: InstallationTokenProvider + Send + Sync + 'static,
 {
+    router().with_state(Arc::new(state))
+}
+
+/// `routes` plus `/projects/{project_id}/analysis`: start (#608) and status (#69), for
+/// deployments where analysis is enabled. Elsewhere the path does not exist and no job can
+/// queue up.
+pub fn routes_with_analysis<P>(state: ProjectState<P>) -> Router
+where
+    P: InstallationTokenProvider + Send + Sync + 'static,
+{
+    router()
+        .route(
+            "/projects/{project_id}/analysis",
+            post(crate::analysis_start::post::<P>).get(crate::analysis_status::get::<P>),
+        )
+        .with_state(Arc::new(state))
+}
+
+fn router<P>() -> Router<Arc<ProjectState<P>>>
+where
+    P: InstallationTokenProvider + Send + Sync + 'static,
+{
     Router::new()
         .route("/projects", post(create::<P>).get(list::<P>))
         .route("/projects/{project_id}", get(read::<P>).delete(remove::<P>))
@@ -103,7 +125,6 @@ where
             post(crate::analysis_review::post::<P>),
         )
         .layer(DefaultBodyLimit::max(4096))
-        .with_state(Arc::new(state))
 }
 
 #[derive(Deserialize)]
@@ -225,7 +246,7 @@ async fn list<P: InstallationTokenProvider + Send + Sync + 'static>(
     })
 }
 
-fn rate_limited(error: ApiError) -> Response {
+pub(crate) fn rate_limited(error: ApiError) -> Response {
     let mut response = error.into_response();
     response
         .headers_mut()

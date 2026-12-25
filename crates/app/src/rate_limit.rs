@@ -165,7 +165,7 @@ impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
 pub struct Limits {
     /// `GET /auth/github/login` and `/callback`, per client IP.
     pub auth_per_ip: Rule,
-    /// `POST /projects` and the repository list, per user (GitHub quota).
+    /// `POST /projects`, the repository list and the analysis start, per user (GitHub quota).
     pub github_per_user: Rule,
     /// `POST /documents` and `POST /documents/{id}/preview`, per user.
     pub documents_per_user: Rule,

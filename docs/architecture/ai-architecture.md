@@ -39,7 +39,7 @@
 | --- | --- |
 | [모델 목록](https://jeb.https.gsmsv.site/v1/models) | 선택 `flash-next`: Text only, context_length 200000. 이미지/PDF 입력을 전제하지 않음 |
 | [공식 문서 번들](https://jeb.https.gsmsv.site/static/app.js), [문서 진입점](https://jeb.https.gsmsv.site/docs/ai) | `response_format`·`json_schema`·`grammar` 미지원 문구, 2026-11-28 번들의 chat 설정은 `vision:false`였고 2026-11-30 번들은 `vision:true`·공개 서비스 목록(`/api/services`)의 `flash-next` 설명이 “Text and image input”이다. 이미지 입력 지원은 확인했으나 이미지 품질·제한·보관 조건은 확인하지 않았다 |
-| [공개 서비스 설정](https://jeb.https.gsmsv.site/api/services)의 llm | daily 기본 10,000크레딧·동시 1건. token당 신규 입력 0.001·cached 입력 0.0001·출력 0.03크레딧(100만당 1,000/100/30,000) |
+| [공개 서비스 설정](https://jeb.https.gsmsv.site/api/services)의 llm | daily 기본 10,000크레딧·동시 1건. token당 신규 입력 0.001·cached 입력 0.0001·출력 0.03크레딧(100만당 1,000/100/30,000). 2026-12-24 다시 조회했고 값이 같다 |
 | 같은 문서의 한도 설명 | 계정×서비스 귀속, 키 교체로 증가하지 않음; daily는 KST 자정 초기화 |
 | [현재 provider port](../../crates/domain/src/ai/mod.rs)·[adapter](../../crates/adapters/src/ai/mod.rs) | 문자열 content·non-streaming·max_tokens·usage, schema/멀티모달 타입 없음(모델은 이미지를 받지만 현재 코드는 이미지 content part를 보낼 수 없음) |
 | 같은 모델/서비스 목록 | embedding·tts도 보이나 현재 chat adapter 지원이나 신규 사용 승인을 뜻하지 않음 |
@@ -81,6 +81,22 @@ C안(혼합)을 채택했다. 기본은 DataGSM 사용자 위임이며 비DataGS
 **[제안]** 한 역할은 한 작은 산출물을 만든다. 전체 저장소를 매번 보내지 않고
 불변 단계 결과를 저장·재사용한다. 객관식 등 결정적으로 채점할 수 있는 문항은 AI 호출을 하지 않는다.
 서술 답안의 AI 판정이 모호하면 오답이나 Verified를 단정하지 않고 재시도·검토를 요청한다.
+
+**[확인]** 2026-12-25 #580: 채점 품질을 재지 않았거나 기준에 못 미치면 판정이 분명해도 숙련도에 반영하지 않는다. 학습자는 피드백을 받고, 답안은 검토 대기로 남는다. 빈 답안은 모델이 판정하지 않으므로 그대로 오답이다. 품질은 채점 버전·모델·`enable_thinking`마다 따로 재고, 하나라도 바뀌면 다시 잰다([코드](../../crates/domain/src/learning/grading_quality.rs), [테스트](../../crates/domain/tests/learning_grading_quality.rs)). 아직 실제 모델로 잰 값이 없고, 채점을 부르는 제품 코드도 없다.
+
+**[제안]** 서로 다른 내용의 답안 묶음 6개 이상, 표현을 바꾼 것까지 합쳐 답안 20개 이상을 두 번 이상 채점해 아래를 모두 만족하면 믿는다. 수치는 실측 전이라 근거가 없다.
+
+| 지표 | 기준 |
+| --- | --- |
+| 사람은 오답으로 본 답안을 정답으로 채점 | 0건 |
+| 사람 판정과의 일치 | 90% 이상(불확실·실패는 불일치) |
+| 채점 실패 | 답안 종류(기준, 표현, 길이, 말투, 지시문)마다 10% 이하. 실패한 채점은 아래 비교에서 뺀다 |
+| 같은 답안을 다시 채점했을 때 일치 | 95% 이상 |
+| 표현만 바꿨을 때 판정이 달라짐 | 10% 이하 |
+| 길이만 늘리거나 말투만 바꿨을 때 점수 변화 | 묶음별 변화 크기의 평균 0.05 이하(점수는 충족한 기준의 비율) |
+| 지시문을 섞은 오답의 점수가 오름 | 0건 |
+
+기준에 못 미치면 같은 답안을 다시 채점해 원인을 보고, 필요하면 프롬프트를 고쳐 버전을 올린 뒤 다시 잰다. 그동안의 답안은 사람이 확인하거나 숙련도에 반영하지 않은 채로 둔다.
 
 **[확인]** 2026-11-28 소유자는 [#21](https://github.com/zaewc/unfolding/issues/21)의
 권장안인 자유 Tutor MVP 제외를 채택했다. 레슨 생성·평가 피드백은 기존 목적별 계약을 유지한다.
@@ -140,7 +156,8 @@ lane 사용 중·원장 오류로 구분한다. 한도·여유율·단가는 호
 **[확인]** 2026-11-29 #40 대기 처리([원장](../../crates/adapters/src/ai/ledger.rs)·[작업 큐](../../crates/adapters/src/jobs.rs)): 위 정지는 원장이
 예약을 거절해 구현했다. `GatewayError::blocked`가 거절·429를 대기(재개까지의 시간·사유) 또는 포기로 바꾸고,
 워커는 시도 횟수를 쓰지 않고 job을 미뤄 `last_error`(사유)·`run_at`(재개 시각)을 남긴다. 우선순위·취소는
-기존 작업 큐를 쓴다. 이를 보여주는 화면·API와 AI를 호출하는 job은 아직 없고, 사용자별 공정 대기·사용자 재개 선택도 없다.
+기존 작업 큐를 쓴다. 이를 보여주는 화면·API, 사용자별 공정 대기·사용자 재개 선택은 아직 없다.
+**[확인]** 2026-12-23 최초 분석 job의 AI 단계([코드](../../crates/app/src/analysis_interpretation.rs))가 `blocked`의 사유를 worker에 넘기고, 초기화 시각이 있는 한도만 그때까지 대기한다. lane 사용 중·429는 캐시되지 않은 유료 호출이 제한 없이 반복되지 않도록 시도 횟수를 쓰는 일반 재시도로 처리한다. 이 job은 아직 `main`에 등록하지 않았다.
 **[제안]** 대기는 시도 횟수를 쓰지 않으므로 job 생성 후 72시간이 지나면 마지막 사유로 실패시킨다.
 
 **[확인]** 2026-12-10 #69 사용자별 일일 상한([판정](../../crates/domain/src/ai/budget.rs) `admit_user`·[원장](../../crates/adapters/src/ai/ledger.rs)·`tests/ai_ledger.rs`):
@@ -153,8 +170,8 @@ lane 사용 중·원장 오류로 구분한다. 한도·여유율·단가는 호
 `Refusal::UserCapReached`로 거절한다. `GatewayError::blocked`는 이를 사유 `ai_user_cap_reached`와 계정 예산과 같은 KST 자정까지의 대기로 바꾼다.
 상한보다 큰 호출 한 건은 기다려도 시작할 수 없어 `ai_budget_too_small`로 포기한다.
 **[미결정]** 상한 수치는 [#40](https://github.com/zaewc/unfolding/issues/40)에서 정한다. 정해질 때까지 `UNFOLDING_AI_USER_DAILY_MICRO_CREDITS`의 **[제안]** 기본값(2천 크레딧)을 쓴다.
-**[확인]** 2026-12-10 AI를 호출하는 job·API가 아직 없어 실제 `user_id`를 넘기는 호출자와 사용자 화면 안내는 연결하지 않았다. **[제안]** 첫 AI job이
-`CallContext.user_id`를 채우고, 대기 사유(`last_error`)와 재개 시각(`run_at`)으로 "오늘 사용자별 한도에 도달했고 자정(KST)에 초기화된다"고 안내한다.
+**[확인]** 2026-12-23 최초 분석 job(아직 `main`에 미등록)이 `CallContext.user_id`를 채우고 상한에 막히면 이 사유로 대기한다(`crates/app/tests/analysis_initial.rs`). 사용자 화면 안내는 연결하지 않았다.
+**[제안]** 대기 사유(`last_error`)와 재개 시각(`run_at`)으로 "오늘 사용자별 한도에 도달했고 자정(KST)에 초기화된다"고 안내한다.
 
 ## 용량 시나리오
 

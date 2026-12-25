@@ -2,15 +2,24 @@
 //! synthetic answers only. Needs `UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED=true` and
 //! `UNFOLDING_JEB_EVAL_TOKEN`. The model defaults to `flash-next`; set `UNFOLDING_JEB_EVAL_MODEL` to measure another.
 //!
-//! `cargo test -p unfolding-adapters --test grading_agreement -- --ignored --nocapture`
+//! `cargo test -p unfolding-adapters --test grading_agreement <test name> -- --ignored --nocapture`
+//!
+//! `measure_grading_quality` (#580) grades the fixed answer set `UNFOLDING_GRADING_RUNS` times
+//! (default 3) and stops calling once 2,000 credits are spent. Procedure and limits:
+//! `tests/fixtures/grading/README.md`.
 
-use std::time::Duration;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime};
 
 use unfolding_adapters::ai::{JEB_URL, Jeb};
-use unfolding_domain::ai::budget::Limits;
+use unfolding_domain::ai::budget::{Limits, Refusal};
 use unfolding_domain::ai::*;
 use unfolding_domain::consent::{ConsentItem, Gate, TransferPermit};
 use unfolding_domain::learning::ai_grading::*;
+use unfolding_domain::learning::grading_quality::{MIN_RUNS, Quality};
+
+#[path = "../../domain/tests/support/grading_set.rs"]
+mod grading_set;
 
 struct NoLedger;
 
@@ -59,9 +68,7 @@ const SAMPLES: &[(&str, bool)] = &[
     ("clearInterval을 호출해야 합니다.", false),
 ];
 
-#[tokio::test]
-#[ignore = "calls JEB; see module docs"]
-async fn measure_rubric_agreement_with_human_labels() {
+fn live() -> (Jeb, Settings) {
     assert_eq!(
         std::env::var("UNFOLDING_EXTERNAL_AI_TRANSFER_ENABLED").as_deref(),
         Ok("true"),
@@ -71,7 +78,19 @@ async fn measure_rubric_agreement_with_human_labels() {
     // The only chat model JEB listed on 2026-12-07 (`/api/services`); override to measure another.
     let model = std::env::var("UNFOLDING_JEB_EVAL_MODEL").unwrap_or_else(|_| "flash-next".into());
     let http = unfolding_adapters::github_oauth::http_client().unwrap();
-    let provider = Jeb::new(http, JEB_URL, token);
+    let settings = Settings {
+        model,
+        max_tokens: 1_500,
+        enable_thinking: false,
+        timeout: Duration::from_secs(60),
+    };
+    (Jeb::new(http, JEB_URL, token), settings)
+}
+
+#[tokio::test]
+#[ignore = "calls JEB; see module docs"]
+async fn measure_rubric_agreement_with_human_labels() {
+    let (provider, settings) = live();
     let rubric = Rubric::new(
         "useEffect의 cleanup 함수가 왜 필요한지 설명하세요.".into(),
         Some(CODE.into()),
@@ -87,12 +106,6 @@ async fn measure_rubric_agreement_with_human_labels() {
         ],
     )
     .unwrap();
-    let settings = Settings {
-        model,
-        max_tokens: 1_500,
-        enable_thinking: false,
-        timeout: Duration::from_secs(60),
-    };
     let mut pairs = vec![];
     for (i, (answer, human)) in SAMPLES.iter().enumerate() {
         let call_id = format!("agreement-{i}");
@@ -126,6 +139,87 @@ async fn measure_rubric_agreement_with_human_labels() {
     let a = measure(&pairs);
     println!("version={GRADING_VERSION} {a:?} rate={:?}", a.rate());
     assert_eq!(a.false_correct, 0, "the AI marked a wrong answer correct");
+}
+
+// JEB credits per million tokens and the stop line, as in `golden_feature_map.rs`.
+const JEB_PRICING: Pricing = Pricing {
+    input: 1_000,
+    cached_input: 100,
+    output: 30_000,
+};
+const BUDGET_MICRO_CREDITS: u64 = 2_000 * 1_000_000;
+
+/// Refuses calls once the budget is spent. A call with an unknown charge counts as its reservation.
+#[derive(Default)]
+struct Spent {
+    calls: AtomicU64,
+    unknown: AtomicU64,
+    micro_credits: AtomicU64,
+}
+
+impl UsageLedger for Spent {
+    async fn begin(&self, _: &CallStart, _: Limits) -> Result<(), BeginError> {
+        if self.micro_credits.load(Ordering::Relaxed) >= BUDGET_MICRO_CREDITS {
+            let until = SystemTime::now();
+            return Err(BeginError::Refused(Refusal::Wait { until }));
+        }
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+
+    async fn settle(&self, record: UsageRecord) -> Result<(), LedgerError> {
+        let cost = record.micro_credits.unwrap_or_else(|| {
+            self.unknown.fetch_add(1, Ordering::Relaxed);
+            record.call.reserved_micro_credits
+        });
+        self.micro_credits.fetch_add(cost, Ordering::Relaxed);
+        Ok(())
+    }
+}
+
+#[tokio::test]
+#[ignore = "calls JEB; see module docs"]
+async fn measure_grading_quality() {
+    let runs = std::env::var("UNFOLDING_GRADING_RUNS").map_or(3, |n| n.parse().expect("runs"));
+    assert!(runs >= MIN_RUNS, "at least {MIN_RUNS} runs");
+    let (provider, settings) = live();
+    let ledger = Spent::default();
+    let context = CallContext {
+        permit: PERMIT,
+        account: "eval",
+        service: "grading-quality",
+        call_id: "quality",
+        job_id: "quality",
+        user_id: None,
+        project_id: None,
+        pricing: JEB_PRICING,
+        limits: Limits {
+            daily_micro_credits: u64::MAX,
+            concurrent_calls: 1,
+            margin_percent: 0,
+            user_daily_micro_credits: None,
+        },
+    };
+    let answers = grading_set::answers();
+    let samples =
+        grading_set::grade_all(&provider, &ledger, context, &settings, &answers, runs).await;
+    let spent = ledger.micro_credits.load(Ordering::Relaxed);
+    println!(
+        "runs={runs} calls={} unknown_charges={} credits={:.1}",
+        ledger.calls.load(Ordering::Relaxed),
+        ledger.unknown.load(Ordering::Relaxed),
+        spent as f64 / 1e6,
+    );
+    assert!(
+        spent < BUDGET_MICRO_CREDITS,
+        "stopped at the budget: this measurement is incomplete"
+    );
+    let quality = Quality::measure(&settings, &samples).expect("measured");
+    println!("{quality:#?}\nrate={:?}", quality.agreement.rate());
+    assert!(
+        quality.trusted(&settings),
+        "below the limits: grades from this model must not reach mastery"
+    );
 }
 
 const GATE: Gate = Gate {

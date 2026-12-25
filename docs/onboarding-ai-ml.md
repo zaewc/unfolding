@@ -46,6 +46,7 @@
 - **출력 검증**: 모델 출력은 파서·참조 검사를 통과해야 하고 1회 수리 재시도만 한다. 테스트는 `crates/domain/tests/ai_output.rs`.
 - **프롬프트 버전 검사**: 프롬프트나 출력 형식을 바꾸면 그 파일의 `*_VERSION` 상수를 올리고 `python3 scripts/check_prompt_versions.py --update`를 실행해 `tests/fixtures/ai-prompt-versions.json`도 함께 커밋한다. 버전을 올리지 않거나 예전 버전 이름을 다시 쓰면 CI(`check` job)가 실패한다. **[확인]** 2026-12-25 파일 요약과 개념 설명은 버전이 캐시 키에 들어가므로(`crates/adapters/src/ai/summary_cache.rs`, `explanation_cache.rs`), 올리지 않으면 예전 프롬프트의 결과를 계속 쓰게 된다. 검사는 프롬프트와 같은 파일에 정의된 응답 타입까지만 본다. 다른 파일의 응답 타입, 사용자 메시지 구성, 코드로 된 검증, 모델 설정을 바꿀 때는 직접 버전을 올린다.
 - **변경 전후 비교**: 모델이나 프롬프트를 바꾸면 `scripts/compare_golden.py`로 같은 골든셋의 전후 점수를 비교한다. 회귀 기준(**[제안]**)과 예외 절차는 [분석 골든셋](../tests/fixtures/golden/README.md)의 "변경 전후 비교" 절에 있다.
+- **채점 품질**: AI 채점의 일관성과 편향은 [채점 답안 세트](../tests/fixtures/grading/README.md)로 잰다. 재생 테스트 `cargo test -p unfolding-domain --test learning_grading_replay`는 CI에서 돌고, 실제 모델 측정은 승인 후 실행한다. 재지 않았거나 기준(**[제안]**)에 못 미치는 채점은 숙련도에 반영하지 않는다.
 
 ## 5. 비용·운영
 
@@ -60,7 +61,6 @@
 | 후보 | 성격 | 메모 |
 | --- | --- | --- |
 | [#69](https://github.com/zaewc/unfolding/issues/69) 사용자별 AI 상한과 운영 비용 보기 | 설계·검증 | 원장 판정은 이미 있다. 첫 AI job 전에는 실측 비용이 없다 |
-| [#580](https://github.com/zaewc/unfolding/issues/580) AI 채점 일관성·편향 측정 | 평가 | 채점 흐름은 [#56](https://github.com/zaewc/unfolding/issues/56), [#382](https://github.com/zaewc/unfolding/issues/382) |
 | 관측성 마무리 [#68](https://github.com/zaewc/unfolding/issues/68) | 운영 | 대시보드·알림 채널은 배포 환경 결정 뒤 |
 | 묶음 [#113](https://github.com/zaewc/unfolding/issues/113) | 조율 | AI 해석·검증·평가 파이프라인 작업의 전체 목록 |
 

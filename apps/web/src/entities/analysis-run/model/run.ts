@@ -15,7 +15,8 @@ export type StageId = (typeof ANALYSIS_STAGES)[number]["id"];
 export type WaitReason = "queue" | "budget" | "daily-limit" | "user-limit" | "retry";
 export type FailureReason =
   | "scope-exceeded" | "provider-unavailable" | "verification-failed" | "permission-lost"
-  | "limit" | "commit-not-found" | "consent-required" | "internal";
+  | "limit" | "commit-not-found" | "consent-required"
+  | "source-unavailable" | "source-unsupported" | "internal";
 
 interface RunBase { readonly targetSha: string; readonly branch: string }
 
@@ -111,6 +112,16 @@ const FAILURE_COPY: Record<FailureReason, { title: string; body: string; actions
     title: "분석할 commit 없음",
     body: "저장소에서 이 commit을 찾지 못했습니다. branch가 바뀌었을 수 있습니다.",
     actions: ["retry"],
+  },
+  "source-unavailable": {
+    title: "GitHub 일시 장애",
+    body: "GitHub에서 코드를 가져오지 못했고 자동 재시도 상한에 도달했습니다. 분석 결과를 게시하지 않았습니다.",
+    actions: ["retry"],
+  },
+  "source-unsupported": {
+    title: "읽을 수 없는 소스",
+    body: "저장소에 안전하게 풀 수 없는 경로나 파일이 있어 분석을 중단했습니다.",
+    actions: [],
   },
   "consent-required": {
     title: "코드 전송 동의 필요",

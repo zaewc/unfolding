@@ -22,6 +22,8 @@ const SAMPLES: readonly AnalysisRun[] = [
   { ...base, kind: "failed", reason: "limit" },
   { ...base, kind: "failed", reason: "commit-not-found" },
   { ...base, kind: "failed", reason: "consent-required" },
+  { ...base, kind: "failed", reason: "source-unavailable" },
+  { ...base, kind: "failed", reason: "source-unsupported" },
   { ...base, kind: "failed", reason: "internal" },
   { ...base, kind: "ready" },
 ];

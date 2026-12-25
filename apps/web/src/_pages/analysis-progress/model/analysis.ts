@@ -13,6 +13,7 @@ const WAITS: Readonly<Record<string, WaitReason>> = {
 const FAILURES: Readonly<Record<string, FailureReason>> = {
   limit: "limit", scope_exceeded: "scope-exceeded", permission_lost: "permission-lost",
   commit_not_found: "commit-not-found", consent_required: "consent-required",
+  source_unavailable: "source-unavailable", source_unsupported: "source-unsupported",
   verification_failed: "verification-failed", provider_unavailable: "provider-unavailable", internal: "internal",
 };
 

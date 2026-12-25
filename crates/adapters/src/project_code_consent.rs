@@ -80,6 +80,43 @@ pub async fn current_grant(
     Ok(row.and_then(|(seq, granted)| granted.then_some(seq)))
 }
 
+/// What the owner sees for one Project (#630).
+#[derive(Debug, PartialEq, Eq)]
+pub struct Status {
+    /// The notice of the current grant, or `None` when there is no grant (see
+    /// [`current_grant`]).
+    pub notice_version: Option<i32>,
+    /// The user's own `AiCode` consent can be used now and the transfer switch is on, so a
+    /// grant would be accepted.
+    pub user_consent_usable: bool,
+}
+
+/// Two separate reads, for display only: nothing may be sent on this, see [`permit`].
+pub async fn status(
+    pool: &PgPool,
+    gate: &Gate,
+    project: Uuid,
+    user: Uuid,
+) -> Result<Status, ConsentRecordError> {
+    let latest: Option<(i32, bool)> = sqlx::query_as(
+        "SELECT notice_version, granted AND user_ai_code_revision IS NOT NULL
+         FROM project_code_transfer_consents
+         WHERE project_id = $1 ORDER BY seq DESC LIMIT 1",
+    )
+    .bind(project)
+    .fetch_optional(pool)
+    .await
+    .map_err(unavailable)?;
+    let snapshot = PgConsentStore::new(pool.clone())
+        .snapshot(user)
+        .await
+        .map_err(unavailable)?;
+    Ok(Status {
+        notice_version: latest.and_then(|(version, granted)| granted.then_some(version)),
+        user_consent_usable: gate.can_use(&snapshot, ConsentItem::AiCode),
+    })
+}
+
 /// The permit the AI gateway requires for sending this Project's code, or `None`.
 /// It needs the Project's current grant, the user's own `AiCode` consent and the
 /// transfer switch, all read now. Mint it just before the call.

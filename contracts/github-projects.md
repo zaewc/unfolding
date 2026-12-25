@@ -425,10 +425,12 @@ GitHub를 호출하지 않는 저장된 상태이므로 `active`가 현재 접�
 **[확인]** 2026-12-17 설계는 `docs/security/developer-data-privacy.md`의 "프로젝트 단위 코드 전송 동의 설계 (#558)", 저장은 `project_code_transfer_consents`(append-only, 최신 행이 현재 상태)다.
 
 - `POST /projects/{project_id}/code-transfer-consent` 본문 `{"granted": bool, "notice_version": int>0}`(다른 필드는 400). Origin 검사와 소유자 확인(`owned_project`)은 다른 Project 쓰기와 같다. 성공은 204와 `no-store`, 소유자가 아니면 404, 형식 오류는 400.
-- 부여(`granted: true`)는 사용자 본인의 `ai_code` 동의가 있고 전송 스위치가 켜져 있을 때만 받는다(2026-12-25 #629. 문서용 `ai_text`는 보지 않으며, 그 위에서 받은 예전 부여는 전송을 허가하지 않는다). 아니면 403 `code_transfer_consent_required`이며 아무것도 기록하지 않는다. 원인(사용자 동의 없음·스위치 꺼짐)은 구분해 알리지 않는다. 철회(`false`)는 항상 받는다.
+- **[확인]** 2026-12-25 #630: `GET /projects/{project_id}/code-transfer-consent`는 소유자에게 현재 상태 `{"granted": bool, "notice_version": int|null, "user_consent_usable": bool}`를 `no-store`로 돌려준다. `notice_version`은 유효한 부여가 있을 때만 있다. `user_consent_usable`은 사용자 본인의 `ai_code` 동의가 있고 전송 스위치도 켜져 있을 때만 `true`다. `false`이면 새 부여는 403이고 기존 부여로도 전송하지 않는다. 확인 순서는 ID 형식(400), 세션(401), 소유자(404)다.
+- 조회와 철회는 저장된 소유자만 확인하고 GitHub 접근은 확인하지 않는다. 그래서 GitHub 장애나 정지·해제된 Project에서도 된다. 삭제 중이면 조회도 철회도 503 `deletion_pending`이다(삭제 요청이 job을 취소하고, 삭제가 끝나면 동의 기록도 지워진다). 부여는 다른 Project 쓰기처럼 현재 GitHub 접근을 확인한다.
+- 부여(`granted: true`)는 사용자 본인의 `ai_code` 동의가 있고 전송 스위치가 켜져 있을 때만 받는다(2026-12-25 #629. 문서용 `ai_text`는 보지 않으며, 그 위에서 받은 예전 부여는 전송을 허가하지 않는다). 아니면 403 `code_transfer_consent_required`이며 아무것도 기록하지 않는다. 원인(사용자 동의 없음·스위치 꺼짐)은 구분해 알리지 않는다. 철회(`false`)는 삭제 중일 때만 빼고 항상 받는다.
 - `POST /projects`의 선택 필드 `code_transfer_consent: {"notice_version": int>0}`: Project를 만든 뒤 부여를 기록한다. 사용자 동의가 없으면 Project는 남고 요청은 403이다. 사용자 동의를 한 뒤 같은 요청을 다시 보내면 200(기존 Project)과 함께 부여가 기록된다. 필드가 없으면 아무것도 기록하지 않는다.
-- 응답 본문에는 동의 상태를 싣지 않는다(읽기 API는 후속). 호출 직전 확인은 `project_code_consent::permit`이다.
-- 근거: `crates/app/tests/projects.rs`(`code_transfer_consent_*`, `a_project_can_be_created_with_the_consent_in_one_request`).
+- 위 `GET`을 뺀 응답 본문에는 동의 상태를 싣지 않는다. 호출 직전 확인은 `project_code_consent::permit`이다.
+- 근거: `crates/app/tests/projects.rs`(`code_transfer_consent_*`, `a_project_can_be_created_with_the_consent_in_one_request`, `the_owner_reads_and_withdraws_the_consent_even_without_github`), `crates/adapters/tests/project_code_consent.rs`(전송 허가).
 - **[확인]** 2026-12-17 3단계: `analysis_initial` job은 시작할 때(펜스 확인 직후, 소스 요청 전) 그 프로젝트의 최신 동의 행이 부여이면 그 `seq`를, 아니면(없음·철회) `NULL`을 `analysis_snapshots.code_transfer_consent_seq`에 남긴다. 부여 사실의 증빙일 뿐 권한이 아니며, AI를 부르는 단계는 호출 직전에 `permit`을 다시 받아야 한다(철회하면 큐의 job은 provider 요청과 예산 예약 없이 멈춘다). 지금 job에는 AI 호출이 없어 막을 호출부가 아직 없다(#500 PR B). 같은 SHA의 기존 snapshot은 다시 쓰지 않으므로 처음 만든 때의 값이 남는다. 근거: `crates/app/tests/analysis_initial.rs`.
 
 ## #608 분석 시작 `POST /projects/{project_id}/analysis`

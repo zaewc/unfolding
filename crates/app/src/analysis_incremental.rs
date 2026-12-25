@@ -187,7 +187,10 @@ impl<L: Locator, A: Ancestry, S: CommitArchiveSource + Send + Sync> IncrementalA
                     payload.generation,
                     &payload.sha,
                 );
-                // 이미 대기·실행·성공한 같은 job이 있으면 `None`이고, 그것으로 충분하다.
+                // 대기·실행 중인 같은 job이 있으면 `None`이고 그 job이 게시한다. 이미 성공한 같은
+                // job이 있어도 `None`인데, 그 결과가 지금 게시돼 있지 않을 수 있다(force push로
+                // branch를 이전 SHA로 되돌린 경우). 이 경우 되돌린 SHA가 다시 게시되지 않는 문제는
+                // 게시 조건·dedupe 정책과 함께 #606에서 고친다.
                 jobs::enqueue(&self.pool, &full)
                     .await
                     .map_err(|_| fail("publish_unavailable", true))?;

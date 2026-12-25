@@ -19,6 +19,7 @@ jobs:
       - name: Check golden set evaluator and cassette replay offline
         run: |
           python3 scripts/eval_golden.py --self-test
+          python3 scripts/compare_golden.py --self-test
           python3 scripts/replay_ai.py --self-test
           python3 scripts/replay_ai.py
       - name: Check that changed AI prompts have a new version

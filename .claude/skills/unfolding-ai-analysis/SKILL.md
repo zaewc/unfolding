@@ -20,5 +20,7 @@ description: Designs or reviews unfolding prompts, repository-analysis stages an
 7. Evaluate changed behavior on small fixtures: real use vs manifest-only,
    malicious repository text, missing evidence, stale versions and retry failures.
    Compare measured quality/cost; do not substitute model confidence for evidence.
+   For a changed prompt, reply format or model, raise the version and follow the
+   before/after procedure in `tests/fixtures/golden/README.md`.
 8. Report validated outputs, measured usage and unverified provider behavior.
    Planning issues do not make live model calls or start product implementation.

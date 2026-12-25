@@ -74,7 +74,7 @@ where
     router().with_state(Arc::new(state))
 }
 
-/// `routes` plus `POST /projects/{project_id}/analysis` (#608), for deployments where
+/// `routes` plus `/projects/{project_id}/analysis`: start (#608) and status (#69), for deployments where
 /// analysis is enabled. Elsewhere the path does not exist and no job can queue up.
 pub fn routes_with_analysis<P>(state: ProjectState<P>) -> Router
 where
@@ -83,7 +83,7 @@ where
     router()
         .route(
             "/projects/{project_id}/analysis",
-            post(crate::analysis_start::post::<P>),
+            post(crate::analysis_start::post::<P>).get(crate::analysis_status::get::<P>),
         )
         .with_state(Arc::new(state))
 }

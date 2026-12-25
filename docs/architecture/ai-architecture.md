@@ -39,7 +39,7 @@
 | --- | --- |
 | [모델 목록](https://jeb.https.gsmsv.site/v1/models) | 선택 `flash-next`: Text only, context_length 200000. 이미지/PDF 입력을 전제하지 않음 |
 | [공식 문서 번들](https://jeb.https.gsmsv.site/static/app.js), [문서 진입점](https://jeb.https.gsmsv.site/docs/ai) | `response_format`·`json_schema`·`grammar` 미지원 문구, 2026-11-28 번들의 chat 설정은 `vision:false`였고 2026-11-30 번들은 `vision:true`·공개 서비스 목록(`/api/services`)의 `flash-next` 설명이 “Text and image input”이다. 이미지 입력 지원은 확인했으나 이미지 품질·제한·보관 조건은 확인하지 않았다 |
-| [공개 서비스 설정](https://jeb.https.gsmsv.site/api/services)의 llm | daily 기본 10,000크레딧·동시 1건. token당 신규 입력 0.001·cached 입력 0.0001·출력 0.03크레딧(100만당 1,000/100/30,000) |
+| [공개 서비스 설정](https://jeb.https.gsmsv.site/api/services)의 llm | daily 기본 10,000크레딧·동시 1건. token당 신규 입력 0.001·cached 입력 0.0001·출력 0.03크레딧(100만당 1,000/100/30,000). 2026-12-24 다시 조회했고 값이 같다 |
 | 같은 문서의 한도 설명 | 계정×서비스 귀속, 키 교체로 증가하지 않음; daily는 KST 자정 초기화 |
 | [현재 provider port](../../crates/domain/src/ai/mod.rs)·[adapter](../../crates/adapters/src/ai/mod.rs) | 문자열 content·non-streaming·max_tokens·usage, schema/멀티모달 타입 없음(모델은 이미지를 받지만 현재 코드는 이미지 content part를 보낼 수 없음) |
 | 같은 모델/서비스 목록 | embedding·tts도 보이나 현재 chat adapter 지원이나 신규 사용 승인을 뜻하지 않음 |

@@ -169,7 +169,11 @@ fn technology_versions_stage(
         target.graph,
     );
     let result = serde_json::json!({ "technologies": linked });
-    if result.to_string().len() > MAX_RESULT_BYTES {
+    // DB는 `result::text` 길이로 제한하는데, jsonb 텍스트는 `:`와 `,` 뒤에 공백을 하나 더한다.
+    // 간결한 JSON 길이에 그 개수를 더해 넉넉히 센다(`candidate_build`의 `detail` 확인과 같은 방식).
+    let text = result.to_string();
+    let spaces = text.bytes().filter(|b| matches!(b, b':' | b',')).count();
+    if text.len() + spaces > MAX_RESULT_BYTES {
         return Err(fail("technology_versions_too_large", false));
     }
     Ok(StageResult {

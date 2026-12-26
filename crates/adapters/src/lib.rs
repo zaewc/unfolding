@@ -2,6 +2,7 @@
 
 pub mod account_deletion;
 pub mod ai;
+pub mod ai_provider_deletion;
 pub mod analysis;
 pub mod analysis_review;
 pub mod analysis_snapshots;

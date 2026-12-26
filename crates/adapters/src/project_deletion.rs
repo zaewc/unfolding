@@ -9,7 +9,10 @@
 //! retries; every step is idempotent and safe with several workers (`SKIP LOCKED`).
 //!
 //! `ai_usage` rows stay on purpose: they are account budget usage with an opaque
-//! project id and no content (see `docs/development.md`, account deletion).
+//! project id and no content (see `docs/development.md`, account deletion). So do
+//! `ai_provider_deletion_requests` (#587): they have no project column, are per user and
+//! provider account, and are the record that we asked the provider to delete this
+//! project's code, so `residual_rows` leaves them out.
 
 use sqlx::{PgConnection, PgPool, types::Uuid};
 

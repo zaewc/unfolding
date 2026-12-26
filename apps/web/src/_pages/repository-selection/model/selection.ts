@@ -16,6 +16,10 @@ export function readCursor(value: Query): string | null {
 
 export type CreateError =
   | "invalid"
+  | "consent-incomplete"
+  | "consent-unread"
+  | "consent-refused"
+  | "consent-unknown"
   | "forbidden"
   | "not-found"
   | "deleting"
@@ -30,6 +34,14 @@ export function readCreateError(value: Query): CreateError | null {
 export const CREATE_ERRORS: Record<CreateError, string> = {
   invalid:
     "선택한 저장소나 브랜치를 받아들일 수 없거나, 외부 AI 전송 안내가 그 사이 바뀌었습니다. 브랜치 이름을 확인하고 저장소를 다시 골라 주세요. 전송에 동의하려면 안내를 다시 읽고 체크해 주세요.",
+  "consent-incomplete":
+    "외부 AI로 코드를 보내려면 전송 동의 두 개와 만 14세 이상 확인이 모두 필요합니다. 이번에 체크한 동의는 저장하지 않았습니다. 저장소를 다시 고르고 모두 체크하거나, 모두 비워 두고 외부 AI 없이 만들어 주세요.",
+  "consent-unread":
+    "외부 AI 전송 동의 상태를 확인하지 못해 프로젝트를 만들지 않았고, 이번에 체크한 동의도 저장하지 않았습니다. 잠시 뒤 다시 시도하거나, 체크하지 않고 외부 AI 없이 만들어 주세요.",
+  "consent-refused":
+    "서버가 외부 AI 전송 동의를 받지 않아 저장하지 않았고, 프로젝트도 만들지 않았습니다. 체크하지 않으면 외부 AI 없이 만들 수 있습니다.",
+  "consent-unknown":
+    "외부 AI 전송 동의를 저장했는지 확인하지 못해 프로젝트를 만들지 않았습니다. 아래 동의 상태를 확인하고 다시 시도하거나, 체크하지 않고 외부 AI 없이 만들어 주세요.",
   forbidden:
     "저장소 접근 확인이 만료되었거나 접근 권한이 바뀌었습니다. GitHub 연결을 다시 확인(재인증)한 뒤 저장소를 다시 골라 주세요.",
   "not-found":

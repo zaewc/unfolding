@@ -9,7 +9,7 @@ export {
   webOrigin,
 } from "./api";
 export type { InstallStart, LogoutOutcome, SessionState } from "./api";
-export { grantCodeConsent, readAiCodeUsable, readCodeConsent, withdrawCodeConsent } from "./consents";
+export { grantCodeConsent, readCodeConsent, withdrawCodeConsent } from "./consents";
 export type { CodeConsent, CodeConsentRead, ConsentWrite } from "./consents";
 export { listIntegrations } from "./integrations";
 export type { Integration, IntegrationList } from "./integrations";

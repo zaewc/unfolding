@@ -46,7 +46,34 @@ export function parseSelection(
   return BRANCH.test(branch) ? { integrationId: input.integration, repositoryId, branch, noticeVersion } : null;
 }
 
+/**
+ * The user-level consent sent with the project (#631). none: not asked or not checked.
+ * incomplete: some but not all of what a transfer needs, so nothing is saved or created.
+ * project-only: the same, unless the user consented elsewhere after this page was shown.
+ */
+export function parseUserConsent(
+  input: { asked: unknown; userConsent: unknown; age: unknown; projectConsent: unknown },
+  currentNotice: number,
+): "none" | "given" | "incomplete" | "project-only" | "outdated" {
+  if (input.userConsent !== null && input.userConsent !== String(currentNotice)) {
+    return "outdated";
+  }
+  const user = input.userConsent !== null;
+  const age = input.age === "yes";
+  if (user && age) {
+    return "given";
+  }
+  if (user || age) {
+    return "incomplete";
+  }
+  return input.asked === "yes" && input.projectConsent !== null ? "project-only" : "none";
+}
+
 export type SelectionError =
+  | "consent-incomplete"
+  | "consent-unread"
+  | "consent-refused"
+  | "consent-unknown"
   | "consent-required"
   | "invalid"
   | "forbidden"
@@ -55,9 +82,14 @@ export type SelectionError =
   | "rate-limited"
   | "unavailable";
 
-export function selectionPath(integrationId: string, error: SelectionError | null = null): string {
+/** `consentSaved`: the user's consent was saved just before the project failed. */
+export function selectionPath(
+  integrationId: string,
+  error: SelectionError | null = null,
+  consentSaved = false,
+): string {
   const base = `/connect/github/${integrationId}`;
-  return error === null ? base : `${base}?error=${error}`;
+  return error === null ? base : `${base}?error=${error}${consentSaved ? "&consent=saved" : ""}`;
 }
 
 /** The confirmation step: it reads the project back from the API before saying anything. */
@@ -67,7 +99,7 @@ export function createdPath(integrationId: string, projectId: string, result: st
 }
 
 /** Where the browser goes after a creation attempt. */
-export function afterCreation(integrationId: string, outcome: ProjectCreation): string {
+export function afterCreation(integrationId: string, outcome: ProjectCreation, consentSaved = false): string {
   switch (outcome.kind) {
     case "created":
     case "existing":
@@ -77,6 +109,6 @@ export function afterCreation(integrationId: string, outcome: ProjectCreation): 
     case "signed-out":
       return "/connect/github";
     default:
-      return selectionPath(integrationId, outcome.kind);
+      return selectionPath(integrationId, outcome.kind, consentSaved);
   }
 }

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { createProjectAction, SubmitButton, TransferNotice } from "@/features/create-project";
 import { SignInButton } from "@/features/sign-in";
-import { listRepositories, readAiCodeUsable, readSession, SESSION_COOKIE } from "@/shared/api";
+import { type CodeConsentRead, listRepositories, readCodeConsent, readSession, SESSION_COOKIE } from "@/shared/api";
 import { BrandBar } from "@/widgets/brand-bar";
 import {
   CONSENT_NOT_SAVED,
@@ -21,7 +21,7 @@ export async function RepositorySelectionPage({
   searchParams,
 }: {
   params: Promise<{ integrationId: string }>;
-  searchParams: Promise<{ cursor?: string | string[]; error?: string | string[] }>;
+  searchParams: Promise<{ cursor?: string | string[]; error?: string | string[]; consent?: string | string[] }>;
 }) {
   const integrationId = readIntegration((await params).integrationId);
   const query = await searchParams;
@@ -43,8 +43,8 @@ export async function RepositorySelectionPage({
     return <Problem {...problem} retry={retry} consentRefused={consentRefused} />;
   }
 
-  // Runs alongside the list and never rejects; a slow or failed read only disables the checkbox.
-  const consentUsable = readAiCodeUsable(token);
+  // Runs alongside the list and never rejects; a slow or failed read only disables the boxes.
+  const consent = readCodeConsent(token);
   const page = await listRepositories(token, integrationId, cursor);
   if (page.kind !== "ok") {
     return <Problem {...listProblem(page)} retry={retry} consentRefused={consentRefused} />;
@@ -68,6 +68,11 @@ export async function RepositorySelectionPage({
           </p>
         )}
         {consentRefused ? <ConsentRefusal /> : null}
+        {query.consent === "saved" ? (
+          <Suspense fallback={null}>
+            <ConsentSaved read={consent} />
+          </Suspense>
+        ) : null}
         {page.stale ? (
           <p role="status">
             목록이 최신이 아닐 수 있습니다. 고른 저장소에 지금도 접근할 수 있는지는 프로젝트를 만들 때 서버가 판단합니다.
@@ -121,8 +126,8 @@ export async function RepositorySelectionPage({
               <span>다른 브랜치 (비워 두면 기본 브랜치)</span>
               <input name="branch" type="text" maxLength={255} autoComplete="off" spellCheck={false} />
             </label>
-            <Suspense fallback={<TransferNotice available={false} />}>
-              <ConsentNotice usable={consentUsable} />
+            <Suspense fallback={<TransferNotice read={null} />}>
+              <ConsentNotice read={consent} />
             </Suspense>
             {selectable.length === 0 ? (
               <p>공개 저장소가 없어 지금은 프로젝트를 만들 수 없습니다.</p>
@@ -149,8 +154,19 @@ export async function RepositorySelectionPage({
 }
 
 /** Streamed on its own so a slow consent read never holds back the repository form. */
-async function ConsentNotice({ usable }: { usable: Promise<boolean> }) {
-  return <TransferNotice available={await usable} />;
+async function ConsentNotice({ read }: { read: Promise<CodeConsentRead> }) {
+  return <TransferNotice read={await read} />;
+}
+
+/** The query only asks for the line; the state read from the API decides whether it is true. */
+async function ConsentSaved({ read }: { read: Promise<CodeConsentRead> }) {
+  const state = await read;
+  return state.kind === "ok" && state.consent.granted ? (
+    <p role="status">
+      프로젝트보다 먼저 저장한 외부 AI 전송 동의는 그대로 남아 있습니다.{" "}
+      <Link href="/settings">설정</Link>에서 철회할 수 있습니다.
+    </p>
+  ) : null;
 }
 
 function ConsentRefusal() {

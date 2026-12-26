@@ -13,8 +13,6 @@ export interface CodeConsent {
   granted: boolean;
   /** The server accepts a new consent now (the transfer switch is on). */
   available: boolean;
-  /** Granted and available: a project consent is accepted and code may be sent. */
-  usable: boolean;
   /** The notice of the latest decision, kept after a withdrawal; null when never decided. */
   noticeVersion: number | null;
 }
@@ -35,19 +33,18 @@ function readCode(body: unknown): CodeConsent | null {
   if (
     code === undefined ||
     typeof code.granted !== "boolean" ||
-    typeof code.available !== "boolean" ||
-    typeof code.usable !== "boolean"
+    typeof code.available !== "boolean"
   ) {
     return null;
   }
   return {
     granted: code.granted,
     available: code.available,
-    usable: code.usable,
     noticeVersion: typeof code.notice_version === "number" ? code.notice_version : null,
   };
 }
 
+/** Never rejects: a failed read or an unexpected shape is `unavailable`. */
 export async function readCodeConsent(token: string): Promise<CodeConsentRead> {
   try {
     const response = await fetch(`${apiOrigin()}/consents`, {
@@ -63,16 +60,6 @@ export async function readCodeConsent(token: string): Promise<CodeConsentRead> {
   } catch {
     return { kind: "unavailable" };
   }
-}
-
-/**
- * Whether the user's `ai_code` consent is usable now, which a project's consent needs.
- * Only a hint for the screen: the API decides again when the consent is sent. A failed read
- * is `false`, never an error, so nothing else on the page depends on it.
- */
-export async function readAiCodeUsable(token: string): Promise<boolean> {
-  const read = await readCodeConsent(token);
-  return read.kind === "ok" && read.consent.usable;
 }
 
 /**

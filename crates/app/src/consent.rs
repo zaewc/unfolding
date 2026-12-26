@@ -56,6 +56,9 @@ struct ItemView {
     scope: Option<String>,
     /// Whether the item may be used right now (chain and gate flag included).
     usable: bool,
+    /// Whether the server switches open the item at all, whatever the user consented to
+    /// (#631). `false`: a grant is refused now and a screen says "not yet".
+    available: bool,
     /// Storage only: the current record carries the third-party attestation.
     /// Presence only, never a timestamp. `None` for other items.
     third_party_attested: Option<bool>,
@@ -81,6 +84,7 @@ fn view(snapshot: &Snapshot, gate: Gate) -> Response {
                 notice_version: state.map(|s| s.notice_version),
                 scope: state.map(|s| s.scope.clone()),
                 usable: gate.can_use(snapshot, item),
+                available: gate.allows(item),
                 third_party_attested: (item == ConsentItem::Storage)
                     .then(|| state.is_some_and(|s| s.granted && s.third_party_attested)),
                 age_14_plus_attested: (item.required_attestations().age_14_plus)

@@ -234,7 +234,7 @@ ID·시크릿 쌍 검증은 단위 테스트가 확인하고, 데이터베이스
 
 | 경로 | 동작 |
 | --- | --- |
-| `GET /consents` | 항목 5개(`storage`·`analysis`·`ai_text`·`ai_image`·`ai_code`)의 현재 상태, `usable`, 철회 generation. `storage`에는 두 확인의 존재 여부(`third_party_attested`·`age_14_plus_attested`, 불리언만), `ai_code`에는 `age_14_plus_attested`만 |
+| `GET /consents` | 항목 5개(`storage`·`analysis`·`ai_text`·`ai_image`·`ai_code`)의 현재 상태, `usable`(지금 쓸 수 있음), `available`(동의와 관계없이 서버 스위치가 열려 있음, #631), 철회 generation. `storage`에는 두 확인의 존재 여부(`third_party_attested`·`age_14_plus_attested`, 불리언만), `ai_code`에는 `age_14_plus_attested`만 |
 | `POST /consents/{item}/grant` | 본문 `{scope, notice_version}`. 선행 항목이 없으면 400. `ai_text`·`ai_image`·`ai_code`는 아래 플래그가 꺼져 있으면 403. `ai_code`(저장소 코드 전송, #629)는 선행 항목이 없고 `age_14_plus_confirmed: true`가 필요하다. `storage`는 `third_party_attested: true`와 `age_14_plus_confirmed: true`도 필요하고 하나라도 없거나 거짓이면 400 `attestation_required`(#304; 알 수 없는 필드는 거절, 생년월일·나이는 받지 않음) |
 | `POST /consents/{item}/withdraw` | 즉시 철회(뒤따르는 항목도 함께), generation 증가. `ai_code`와 문서 항목은 서로 영향을 주지 않는다 |
 

@@ -228,6 +228,22 @@ async fn external_ai_grants_are_refused_while_the_gate_is_off(pool: PgPool) {
     let (_, view) = call(&closed, "GET", "/consents", Some(&cookie), None, None).await;
     assert_eq!(item(&view, "ai_text")["granted"], true);
     assert_eq!(item(&view, "ai_text")["usable"], false);
+    // `available` is the switch alone: it tells "not yet" from "not consented".
+    for (name, open_now) in [("storage", true), ("ai_text", false), ("ai_code", false)] {
+        assert_eq!(item(&view, name)["available"], open_now, "{name}");
+    }
+    let (_, view) = call(&open, "GET", "/consents", Some(&cookie), None, None).await;
+    let code = item(&view, "ai_code");
+    assert_eq!(
+        (&code["available"], &code["usable"]),
+        (&json!(true), &json!(false))
+    );
+
+    // A closed switch refuses new consents only; withdrawing still works.
+    let uri = "/consents/ai_text/withdraw";
+    let (status, view) = call(&closed, "POST", uri, Some(&cookie), Some(WEB), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(item(&view, "ai_text")["granted"], false);
 }
 
 #[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]

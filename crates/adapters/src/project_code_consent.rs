@@ -17,6 +17,8 @@ use crate::consent_store::PgConsentStore;
 pub enum ConsentRecordError {
     /// Granting needs the user's own `AiCode` consent to be usable now.
     UserConsentMissing,
+    /// The Project is being deleted or already is; nothing was recorded.
+    ProjectGone,
     Unavailable,
 }
 
@@ -25,7 +27,9 @@ fn unavailable<E>(_: E) -> ConsentRecordError {
 }
 
 /// Records a grant or a withdrawal for the Project. A grant is refused unless the
-/// user's `AiCode` consent is usable right now; a withdrawal never needs anything.
+/// user's `AiCode` consent is usable right now; a withdrawal never needs that. The Project
+/// row is locked while the row is written, so a deletion that finishes first leaves no
+/// consent behind on the tombstone.
 pub async fn record(
     pool: &PgPool,
     gate: &Gate,
@@ -46,10 +50,12 @@ pub async fn record(
     } else {
         None
     };
-    sqlx::query(
+    let written = sqlx::query(
         "INSERT INTO project_code_transfer_consents
            (project_id, user_id, granted, notice_version, user_ai_code_revision)
-         VALUES ($1, $2, $3, $4, $5)",
+         SELECT p.id, $2, $3, $4, $5 FROM projects p
+         WHERE p.id = $1 AND p.connection_state NOT IN ('deleting', 'deleted')
+         FOR SHARE",
     )
     .bind(project)
     .bind(user)
@@ -58,7 +64,11 @@ pub async fn record(
     .bind(revision)
     .execute(pool)
     .await
-    .map_err(unavailable)?;
+    .map_err(unavailable)?
+    .rows_affected();
+    if written == 0 {
+        return Err(ConsentRecordError::ProjectGone);
+    }
     Ok(())
 }
 
@@ -78,6 +88,43 @@ pub async fn current_grant(
     .await
     .map_err(unavailable)?;
     Ok(row.and_then(|(seq, granted)| granted.then_some(seq)))
+}
+
+/// What the owner sees for one Project (#630).
+#[derive(Debug, PartialEq, Eq)]
+pub struct Status {
+    /// The notice of the current grant, or `None` when there is no grant (see
+    /// [`current_grant`]).
+    pub notice_version: Option<i32>,
+    /// The user's own `AiCode` consent can be used now and the transfer switch is on, so a
+    /// grant would be accepted.
+    pub user_consent_usable: bool,
+}
+
+/// Two separate reads, for display only: nothing may be sent on this, see [`permit`].
+pub async fn status(
+    pool: &PgPool,
+    gate: &Gate,
+    project: Uuid,
+    user: Uuid,
+) -> Result<Status, ConsentRecordError> {
+    let latest: Option<(i32, bool)> = sqlx::query_as(
+        "SELECT notice_version, granted AND user_ai_code_revision IS NOT NULL
+         FROM project_code_transfer_consents
+         WHERE project_id = $1 ORDER BY seq DESC LIMIT 1",
+    )
+    .bind(project)
+    .fetch_optional(pool)
+    .await
+    .map_err(unavailable)?;
+    let snapshot = PgConsentStore::new(pool.clone())
+        .snapshot(user)
+        .await
+        .map_err(unavailable)?;
+    Ok(Status {
+        notice_version: latest.and_then(|(version, granted)| granted.then_some(version)),
+        user_consent_usable: gate.can_use(&snapshot, ConsentItem::AiCode),
+    })
 }
 
 /// The permit the AI gateway requires for sending this Project's code, or `None`.

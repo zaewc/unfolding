@@ -98,7 +98,7 @@ where
         .route("/projects/{project_id}", get(read::<P>).delete(remove::<P>))
         .route(
             "/projects/{project_id}/code-transfer-consent",
-            post(set_code_transfer_consent::<P>),
+            post(set_code_transfer_consent::<P>).get(read_code_transfer_consent::<P>),
         )
         .route(
             "/projects/{project_id}/overview",
@@ -382,14 +382,17 @@ async fn record_consent<P>(
     .await
     .map_err(|error| match error {
         ConsentRecordError::UserConsentMissing => ErrorKind::ConsentRequired,
+        // Deletion started after the owner check. A repeat gets the settled answer.
+        ConsentRecordError::ProjectGone => ErrorKind::DeletionPending,
         ConsentRecordError::Unavailable => ErrorKind::Internal,
     })
 }
 
 /// `POST /projects/{id}/code-transfer-consent` (#558): the owner grants or withdraws the
-/// Project's consent to send its code to the external AI. Same Origin and owner rules as
-/// the other Project writes. A grant needs the user's own code consent to be usable now
-/// (403 `code_transfer_consent_required`); a withdrawal always works. 204, `no-store`.
+/// Project's consent to send its code to the external AI. A grant has the same Origin and
+/// owner rules as the other Project writes and needs the user's own code consent to be
+/// usable now (403 `code_transfer_consent_required`). A withdrawal checks the owner from
+/// stored state only, so lost access or a GitHub outage never blocks it. 204, `no-store`.
 async fn set_code_transfer_consent<P: InstallationTokenProvider + Send + Sync + 'static>(
     State(state): State<Arc<ProjectState<P>>>,
     Extension(id): Extension<RequestId>,
@@ -408,20 +411,17 @@ async fn set_code_transfer_consent<P: InstallationTokenProvider + Send + Sync + 
     let Some(body) = body else {
         return fail(ErrorKind::InvalidRequest);
     };
-    let project = match owned_project(&state, &id, &headers, &project).await {
-        Ok(project) => project,
+    let owned = if body.granted {
+        (owned_project(&state, &id, &headers, &project).await)
+            .map(|project| (project.id, project.owner_id))
+    } else {
+        stored_owner(&state, &id, &headers, &project).await
+    };
+    let (project, owner) = match owned {
+        Ok(ids) => ids,
         Err(response) => return *response,
     };
-    // `owned_project` already established the session; the owner is the Project's owner.
-    match record_consent(
-        &state,
-        project.id,
-        project.owner_id,
-        body.granted,
-        body.notice_version,
-    )
-    .await
-    {
+    match record_consent(&state, project, owner, body.granted, body.notice_version).await {
         Ok(()) => {
             let mut response = StatusCode::NO_CONTENT.into_response();
             response
@@ -430,6 +430,61 @@ async fn set_code_transfer_consent<P: InstallationTokenProvider + Send + Sync + 
             with_cookies(response, vec![])
         }
         Err(kind) => fail(kind),
+    }
+}
+
+#[derive(Serialize)]
+struct CodeTransferConsentView {
+    granted: bool,
+    /// The notice the current grant was given on; `null` without a grant.
+    notice_version: Option<i32>,
+    /// The user's own code consent can be used now. Without it a grant is refused and an
+    /// existing one sends nothing.
+    user_consent_usable: bool,
+}
+
+/// `GET /projects/{id}/code-transfer-consent` (#630): the owner's current decision. It says
+/// nothing about the repository, so like a withdrawal it needs no live GitHub check.
+async fn read_code_transfer_consent<P: InstallationTokenProvider + Send + Sync + 'static>(
+    State(state): State<Arc<ProjectState<P>>>,
+    Extension(id): Extension<RequestId>,
+    Path(project): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let (project, owner) = match stored_owner(&state, &id, &headers, &project).await {
+        Ok(ids) => ids,
+        Err(response) => return *response,
+    };
+    match unfolding_adapters::project_code_consent::status(&state.pool, &state.gate, project, owner)
+        .await
+    {
+        Ok(status) => no_store(CodeTransferConsentView {
+            granted: status.notice_version.is_some(),
+            notice_version: status.notice_version,
+            user_consent_usable: status.user_consent_usable,
+        }),
+        Err(_) => ApiError::new(ErrorKind::Internal, id).into_response(),
+    }
+}
+
+/// The Project and owner ids for the session user, from stored state only: a suspended or
+/// disconnected Project still counts. Only for routes that return no repository data.
+async fn stored_owner<P>(
+    state: &ProjectState<P>,
+    id: &RequestId,
+    headers: &HeaderMap,
+    project: &str,
+) -> Result<(Uuid, Uuid), Box<Response>> {
+    let fail = |kind| Box::new(ApiError::new(kind, id.clone()).into_response());
+    let project = Uuid::parse_str(project).map_err(|_| fail(ErrorKind::InvalidRequest))?;
+    let user = signed_in_user(&state.pool, state.policy, headers, id)
+        .await
+        .map_err(|error| Box::new(error.into_response()))?;
+    match access_project(&state.pool, user, project).await {
+        Ok(Access::Granted(_) | Access::Revoked) => Ok((project, user)),
+        Ok(Access::DeletionPending) => Err(fail(ErrorKind::DeletionPending)),
+        Ok(Access::NotFound) => Err(fail(ErrorKind::NotFound)),
+        Err(_) => Err(fail(ErrorKind::Internal)),
     }
 }
 

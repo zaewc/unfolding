@@ -178,3 +178,22 @@ async fn a_grant_from_before_the_code_consent_allows_nothing(pool: PgPool) {
     record(&pool, &ON, p, u, true, 1).await.unwrap();
     assert!(permit(&pool, &ON, p, u).await.unwrap().is_some());
 }
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn a_withdrawal_racing_a_finished_deletion_leaves_no_row(pool: PgPool) {
+    let u = user(&pool).await;
+    let p = project(&pool, u).await;
+    // The deletion holds the Project row; the withdrawal waits for it and then sees it gone.
+    let mut deletion = pool.begin().await.unwrap();
+    sqlx::query("UPDATE projects SET connection_state = 'deleted' WHERE id = $1")
+        .bind(p)
+        .execute(&mut *deletion)
+        .await
+        .unwrap();
+    let (withdrawal, ()) = tokio::join!(record(&pool, &ON, p, u, false, 1), async {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        deletion.commit().await.unwrap();
+    });
+    assert_eq!(withdrawal, Err(ConsentRecordError::ProjectGone));
+    assert_eq!(rows(&pool).await, 0);
+}

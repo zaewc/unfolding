@@ -9,11 +9,13 @@ use axum::http::{Request, StatusCode, Uri, header};
 use serde_json::{Value, json};
 use sqlx::{PgPool, types::Uuid};
 use tower::ServiceExt;
+use unfolding_adapters::consent_store::PgConsentStore;
 use unfolding_adapters::github_integrations::*;
 use unfolding_adapters::github_repositories::Lister;
 use unfolding_adapters::sessions::{self, Policy};
 use unfolding_app::http::router_with;
 use unfolding_app::projects::{ProjectState, routes};
+use unfolding_domain::consent::{ConsentItem, ConsentStore};
 use unfolding_domain::github_integration::*;
 use unfolding_domain::installation_token::{InstallationTokenProvider, IssuedToken, TokenError};
 use unfolding_domain::source::InstallationToken;
@@ -589,6 +591,9 @@ async fn get(app: &axum::Router, cookie: Option<&str>, uri: &str) -> (StatusCode
         .await
         .unwrap();
     let status = response.status();
+    if status.is_success() {
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    }
     let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
         .await
         .unwrap();
@@ -1543,8 +1548,7 @@ async fn feature_flow_follows_the_contract_for_the_owner_only(pool: PgPool) {
 }
 
 async fn grant_user_consents(pool: &PgPool, integration: Uuid) {
-    use unfolding_adapters::consent_store::PgConsentStore;
-    use unfolding_domain::consent::{Attestations, ConsentItem::*, ConsentStore};
+    use unfolding_domain::consent::{Attestations, ConsentItem::*};
     let user: Uuid = sqlx::query_scalar("SELECT user_id FROM github_integrations WHERE id = $1")
         .bind(integration)
         .fetch_one(pool)
@@ -1580,6 +1584,9 @@ async fn consent_call(
         .await
         .unwrap();
     let status = response.status();
+    if status.is_success() {
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    }
     let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
         .await
         .unwrap();
@@ -1695,6 +1702,76 @@ async fn a_project_can_be_created_with_the_consent_in_one_request(pool: PgPool) 
         post(&app, Some(&a), Some(ORIGIN), &bad.to_string()).await.0,
         StatusCode::BAD_REQUEST
     );
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn the_owner_reads_and_withdraws_the_consent_even_without_github(pool: PgPool) {
+    let app_ok = app(&pool, "one").await;
+    let down = app(&pool, "down").await;
+    let [(a, a_id), (b, _)] = fixture(&pool, [&[1], &[1]]).await;
+    let (_, created) = create(&app_ok, &a, a_id, 1, "main").await;
+    let project = created["project_id"].as_str().unwrap().to_owned();
+    let uri = format!("/projects/{project}/code-transfer-consent");
+    let view = |granted: bool, usable: bool| {
+        let version = granted.then_some(2);
+        json!({"granted": granted, "notice_version": version, "user_consent_usable": usable})
+    };
+    let set = |granted: bool| json!({"granted": granted, "notice_version": 2});
+
+    assert_eq!(get(&down, None, &uri).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(get(&down, Some(&b), &uri).await.0, StatusCode::NOT_FOUND);
+    let malformed = "/projects/not-a-uuid/code-transfer-consent";
+    let (status, _) = get(&down, Some(&a), malformed).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let none = (StatusCode::OK, view(false, false));
+    assert_eq!(get(&down, Some(&a), &uri).await, none);
+
+    grant_user_consents(&pool, a_id).await;
+    // A grant still needs live repository access.
+    let (status, _) = consent_call(&down, Some(&a), Some(ORIGIN), &project, set(true)).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    let (status, _) = consent_call(&app_ok, Some(&a), Some(ORIGIN), &project, set(true)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(get(&down, Some(&a), &uri).await.1, view(true, true));
+
+    // Neither an outage nor a suspended Project blocks the withdrawal; another user cannot.
+    sqlx::query("UPDATE projects SET connection_state = 'suspended', generation = generation + 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, _) = consent_call(&down, Some(&b), Some(ORIGIN), &project, set(false)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // A suspended Project takes no new grant.
+    let (status, _) = consent_call(&app_ok, Some(&a), Some(ORIGIN), &project, set(true)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Without the user's own consent the grant stays recorded but reads as not usable.
+    let user: Uuid = sqlx::query_scalar("SELECT owner_id FROM projects")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    PgConsentStore::new(pool.clone())
+        .withdraw(user, ConsentItem::AiCode)
+        .await
+        .unwrap();
+    assert_eq!(get(&down, Some(&a), &uri).await.1, view(true, false));
+
+    let (status, _) = consent_call(&down, Some(&a), Some(ORIGIN), &project, set(false)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(get(&down, Some(&a), &uri).await.1, view(false, false));
+
+    // While the Project is being deleted neither call answers.
+    sqlx::query("UPDATE projects SET connection_state = 'deleting', generation = generation + 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let pending = json!("deletion_pending");
+    let (status, body) = get(&down, Some(&a), &uri).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body["error"]["code"], pending);
+    let (status, body) = consent_call(&down, Some(&a), Some(ORIGIN), &project, set(false)).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body["error"]["code"], pending);
 }
 
 async fn delete_project(

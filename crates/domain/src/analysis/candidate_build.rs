@@ -29,6 +29,9 @@ pub struct Draft {
     /// 근거 참조(`path`, `blob_sha`, 줄 범위)와, 기능은 흐름, 기술은 사용 방식 글.
     /// 코드 원문과 `symbol`은 담지 않는다.
     pub detail: Value,
+    /// 이 후보가 된 입력의 index: 기능은 `features`, 기술은 `technologies` 안의 위치다. 이름이
+    /// 같은 후보가 둘이어도 입력과 섞이지 않게 잇는 데 쓴다(#402). 저장하지 않는다.
+    pub source: usize,
 }
 
 /// 이름과 `detail`은 모델이 저장소에서 만든 글이라 출력하지 않는다.
@@ -39,6 +42,7 @@ impl std::fmt::Debug for Draft {
             .field("kind", &self.kind)
             .field("evidence", &self.evidence)
             .field("references", &self.references)
+            .field("source", &self.source)
             .finish()
     }
 }
@@ -65,7 +69,7 @@ pub fn build(
 ) -> Built {
     let mut excluded = 0;
     let mut items = Vec::new();
-    for feature in features {
+    for (source, feature) in features.iter().enumerate() {
         let detail = json!({
             "evidence": feature.evidence.iter().map(reference).collect::<Vec<_>>(),
             // snapshot에 없어 버린 참조 수. 개수라 코드 내용이 아니다.
@@ -81,9 +85,10 @@ pub fn build(
             evidence: feature.level,
             references: feature.evidence.len(),
             detail,
+            source,
         });
     }
-    for claim in technologies {
+    for (source, claim) in technologies.iter().enumerate() {
         let detail = json!({
             "evidence": claim.evidence.iter().map(reference).collect::<Vec<_>>(),
             "usage": claim.text,
@@ -94,6 +99,7 @@ pub fn build(
             evidence: claim.level,
             references: claim.evidence.len(),
             detail,
+            source,
         });
     }
     items.retain(|item| {
@@ -135,6 +141,7 @@ pub fn build(
                 evidence: item.evidence,
                 references: u32::try_from(item.references).unwrap_or(u32::MAX),
                 detail: item.detail,
+                source: item.source,
             }
         })
         .collect();
@@ -147,6 +154,7 @@ struct Item<'a> {
     evidence: EvidenceLevel,
     references: usize,
     detail: Value,
+    source: usize,
 }
 
 fn tag(kind: CandidateKind) -> u8 {
@@ -402,14 +410,17 @@ mod tests {
                 feature("Huge", huge),
                 feature(&long_name, vec![]),
             ],
-            &[],
+            &[claim(&long_name), claim("Express")],
             &[],
             minter(),
         );
-        assert_eq!(built.excluded, 2);
+        assert_eq!(built.excluded, 3);
         let names: Vec<_> = built.drafts.iter().map(|d| d.name.as_str()).collect();
-        assert_eq!(names, ["Fits"]);
+        assert_eq!(names, ["Fits", "Express"]);
         // 제외된 후보는 ID를 소비하지 않는다.
-        assert_eq!(ids(&built), ["feature:new1"]);
+        assert_eq!(ids(&built), ["feature:new1", "technology:new2"]);
+        // 남은 후보는 제외된 것을 건너뛰어도 자기 입력 위치를 가리킨다.
+        let sources: Vec<_> = built.drafts.iter().map(|d| d.source).collect();
+        assert_eq!(sources, [0, 1]);
     }
 }

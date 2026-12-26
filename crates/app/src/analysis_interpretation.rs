@@ -7,6 +7,9 @@
 //! 동의나 외부 전송 스위치(#511) 중 하나라도 없으면 그 단계의 공급자를 부르지 않고
 //! `code_transfer_consent_required`로 끝난다. 해석 코드(`interpretation/`, #113 묶음)는 부르기만 하고 바꾸지 않는다.
 //!
+//! 게시할 기술 후보는 manifest 의존성과 이어 단계 결과 `technology_versions`로 함께 돌려준다(#402,
+//! #113 합의). AI를 더 부르지 않는 결정적 계산이고, 후보 `detail`은 바꾸지 않는다.
+//!
 //! 저장소 내용과 모델 출력은 데이터다. 로그와 job 오류에는 안정 코드만 남긴다.
 
 use std::sync::Arc;
@@ -14,8 +17,9 @@ use std::time::{Duration, SystemTime};
 
 use unfolding_adapters::ai::ledger::PgLedger;
 use unfolding_adapters::ai::summary_cache::PgSummaryCache;
+use unfolding_adapters::analysis::manifest_stage::MAX_RESULT_BYTES;
 use unfolding_adapters::analysis_review;
-use unfolding_adapters::analysis_snapshots::{JobRef, NewCandidate};
+use unfolding_adapters::analysis_snapshots::{JobRef, NewCandidate, StageResult};
 use unfolding_adapters::db::PgPool;
 use unfolding_adapters::project_code_consent;
 use unfolding_domain::ai::budget::Limits;
@@ -23,14 +27,16 @@ use unfolding_domain::ai::output::StageError;
 use unfolding_domain::ai::{
     BeginError, Blocked, CallContext, ErrorKind, GatewayError, Pricing, Provider, ProviderError,
 };
-use unfolding_domain::analysis::candidate_build::build;
+use unfolding_domain::analysis::candidate_build::{Draft, build};
 use unfolding_domain::analysis::extraction::graph::ModuleGraph;
+use unfolding_domain::analysis::extraction::manifest::{Dependency, Manifest};
 use unfolding_domain::analysis::interpretation::mapper::{self, map_features};
 use unfolding_domain::analysis::interpretation::summary::{
     self, Scope, SourceFile, SummaryError, summarize,
 };
-use unfolding_domain::analysis::interpretation::technology::analyze;
+use unfolding_domain::analysis::interpretation::technology::{Claim, analyze};
 use unfolding_domain::analysis::review::CandidateKind;
+use unfolding_domain::analysis::technology_versions::{self, link};
 use unfolding_domain::consent::{Gate, TransferPermit};
 use unfolding_domain::credentials::CredentialCipher;
 use uuid::Uuid;
@@ -62,6 +68,15 @@ pub struct Target<'a> {
     pub job: JobRef,
     pub files: &'a [SourceFile],
     pub graph: &'a ModuleGraph,
+    /// manifest 단계(#401)의 같은 추출. 기술 버전 연결(#402)에만 쓴다.
+    pub manifests: &'a [Manifest],
+    pub dependencies: &'a [Dependency],
+}
+
+/// AI 단계의 결과: 게시할 후보와, 그중 기술 후보의 manifest 버전 연결 단계 결과.
+pub struct Interpreted {
+    pub candidates: Vec<NewCandidate>,
+    pub technology_versions: StageResult,
 }
 
 const fn fail(code: &'static str, retryable: bool) -> JobError {
@@ -124,6 +139,46 @@ fn mint(kind: CandidateKind) -> String {
     format!("{prefix}:{}", Uuid::new_v4())
 }
 
+/// 게시할 기술 후보의 `(안정 ID, Claim)`. 후보가 가리키는 입력 index로 이어 이름이 같은 기술이
+/// 섞이지 않고, `build`가 한도로 뺀 기술은 가리킬 후보가 없어 빠진다.
+fn published_technologies<'a>(
+    drafts: &'a [Draft],
+    technologies: &'a [Claim],
+) -> impl Iterator<Item = (&'a str, &'a Claim)> {
+    drafts
+        .iter()
+        .filter(|draft| draft.kind == CandidateKind::Technology)
+        .filter_map(|draft| {
+            technologies
+                .get(draft.source)
+                .map(|claim| (draft.id.as_str(), claim))
+        })
+}
+
+/// 기술 버전 연결 단계 결과 `{technologies: [...]}`. 연결한 것이 없어도 빈 목록으로 남겨, AI 단계를
+/// 실행하지 않은 snapshot(단계 없음)과 구분한다. snapshot 행 한도를 넘으면 자르지 않고 실패한다.
+fn technology_versions_stage(
+    drafts: &[Draft],
+    technologies: &[Claim],
+    target: &Target<'_>,
+) -> Result<StageResult, JobError> {
+    let linked = link(
+        published_technologies(drafts, technologies),
+        target.manifests,
+        target.dependencies,
+        target.graph,
+    );
+    let result = serde_json::json!({ "technologies": linked });
+    if result.to_string().len() > MAX_RESULT_BYTES {
+        return Err(fail("technology_versions_too_large", false));
+    }
+    Ok(StageResult {
+        stage: technology_versions::STAGE.into(),
+        schema_version: technology_versions::SCHEMA_VERSION.into(),
+        result,
+    })
+}
+
 /// 호출 맥락에 들어가는 이 실행의 식별자.
 struct Ids<'a> {
     job: &'a str,
@@ -159,13 +214,13 @@ impl<P: Provider + Sync> Interpretation<P> {
             .ok_or(fail("code_transfer_consent_required", false))
     }
 
-    /// 세 단계를 실행해 게시할 후보를 만든다. 실패하면 아무것도 돌려주지 않고, job은 이전 게시를
-    /// 그대로 둔다. 끝난 요약 묶음은 캐시에 남아 재시도에서 다시 부르지 않는다.
+    /// 세 단계를 실행해 게시할 후보와 기술 버전 연결 결과를 만든다. 실패하면 아무것도 돌려주지
+    /// 않고, job은 이전 게시를 그대로 둔다. 끝난 요약 묶음은 캐시에 남아 재시도에서 다시 부르지 않는다.
     pub async fn candidates(
         &self,
         pool: &PgPool,
         target: &Target<'_>,
-    ) -> Result<Vec<NewCandidate>, JobError> {
+    ) -> Result<Interpreted, JobError> {
         let ledger = PgLedger(pool.clone());
         let cache = PgSummaryCache::new(pool.clone(), self.cipher.as_ref());
         let owner = target.owner_id.to_string();
@@ -248,7 +303,9 @@ impl<P: Provider + Sync> Interpretation<P> {
             &previous,
             mint,
         );
-        Ok(built
+        let technology_versions =
+            technology_versions_stage(&built.drafts, &analysis.technologies, target)?;
+        let candidates = built
             .drafts
             .into_iter()
             .map(|d| NewCandidate {
@@ -259,7 +316,11 @@ impl<P: Provider + Sync> Interpretation<P> {
                 references: d.references,
                 detail: d.detail,
             })
-            .collect())
+            .collect();
+        Ok(Interpreted {
+            candidates,
+            technology_versions,
+        })
     }
 }
 
@@ -269,8 +330,54 @@ mod tests {
 
     use unfolding_domain::ai::Charge;
     use unfolding_domain::ai::budget::Refusal;
+    use unfolding_domain::analysis::candidate_build::MAX_NAME_CHARS;
+    use unfolding_domain::analysis::interpretation::feature::Reference;
+    use unfolding_domain::analysis::review::EvidenceLevel;
 
     use super::*;
+
+    fn claim(name: &str, path: &str) -> Claim {
+        Claim {
+            name: name.to_owned(),
+            text: "uses it".to_owned(),
+            level: EvidenceLevel::Direct,
+            evidence: vec![Reference {
+                path: path.to_owned(),
+                blob_sha: "0".repeat(40),
+                lines: (1, 1),
+                symbol: None,
+                cites_declaration: false,
+            }],
+            dropped: 0,
+        }
+    }
+
+    /// #402: 기술 버전은 후보가 가리키는 입력으로 잇는다. 이름이 같은 기술은 각자의 후보 ID를
+    /// 받고, `build`가 한도로 뺀 기술은 연결 결과에 없다.
+    #[test]
+    fn versions_follow_the_built_candidate_not_the_name() {
+        let technologies = [
+            claim(&"n".repeat(MAX_NAME_CHARS + 1), "apps/web/src/a.ts"),
+            claim("React", "apps/web/src/a.ts"),
+            claim("React", "apps/admin/src/b.ts"),
+        ];
+        let mut n = 0;
+        let built = build(&[], &technologies, &[], |_| {
+            n += 1;
+            format!("technology:{n}")
+        });
+        assert_eq!(built.excluded, 1);
+        let pairs: Vec<_> = published_technologies(&built.drafts, &technologies)
+            .map(|(id, claim)| (id, claim.evidence[0].path.as_str()))
+            .collect();
+        assert_eq!(
+            pairs,
+            [
+                ("technology:1", "apps/web/src/a.ts"),
+                ("technology:2", "apps/admin/src/b.ts")
+            ]
+        );
+    }
 
     #[test]
     fn a_limit_keeps_its_reason_and_waits_only_for_a_reset() {

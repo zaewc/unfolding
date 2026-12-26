@@ -81,6 +81,7 @@ export function Dashboard({
       <BrandBar>
         <div className="account">
           <span className="who">{login ?? "로그인됨"}</span>
+          <Link href="/settings">설정</Link>
           <LogoutForm />
         </div>
       </BrandBar>

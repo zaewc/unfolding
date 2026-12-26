@@ -15,13 +15,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use unfolding_adapters::analysis_snapshots::{self, JobRef, NewSnapshot};
+use unfolding_adapters::analysis_snapshots::{self, JobRef, NewSnapshot, Published};
 use unfolding_adapters::db::PgPool;
 use unfolding_adapters::jobs::{Claimed, NewJob};
 use unfolding_domain::ai::Provider;
 use unfolding_domain::source::{CommitArchiveSource, CommitRef, InstallationToken, SourceLimits};
 use uuid::Uuid;
 
+use crate::analysis_incremental::Ancestry;
 use crate::analysis_interpretation::{Interpretation, Target};
 use crate::analysis_stages::{self as stages, fail, valid_sha};
 use crate::worker::{JobError, Registry};
@@ -47,10 +48,23 @@ struct Payload {
     without_ai: bool,
 }
 
-/// 프로젝트의 고정 SHA 분석 job. 같은 프로젝트·SHA·분석기 버전의 대기·실행·성공 job이 있으면
-/// 넣지 않는다. 버전이 키에 있어야 분석기가 바뀐 뒤 같은 SHA를 다시 분석할 수 있다(#574 증분
-/// 분석의 전체 분석 넘김).
-pub fn new_job(owner_id: Uuid, project_id: Uuid, generation: i64, sha: &str) -> NewJob {
+/// dedupe 키의 기준선 자리. 넣는 쪽이 읽은 현재 게시 snapshot ID, 없으면 `none`.
+pub(crate) fn baseline_key(baseline: Option<Uuid>) -> String {
+    baseline.map_or_else(|| "none".to_owned(), |id| id.to_string())
+}
+
+/// 프로젝트의 고정 SHA 분석 job. `baseline`은 넣는 쪽이 읽은 현재 게시 snapshot이다(없으면
+/// `None`). 같은 프로젝트·generation·SHA·분석기 버전·기준선의 대기·실행·성공 job이 있으면 넣지
+/// 않는다(#606). 버전이 있어 분석기가 바뀐 뒤(#574), 기준선이 있어 이미 분석한 SHA로 branch를
+/// 되돌린 뒤, generation이 있어 재활성화한 뒤에도 같은 SHA를 다시 분석할 수 있다. job은 시작할
+/// 때 현재 게시를 다시 읽는다. 키의 기준선은 중복 판단에만 쓴다.
+pub fn new_job(
+    owner_id: Uuid,
+    project_id: Uuid,
+    generation: i64,
+    sha: &str,
+    baseline: Option<Uuid>,
+) -> NewJob {
     let payload = Payload {
         owner_id: owner_id.to_string(),
         sha: sha.to_owned(),
@@ -63,17 +77,36 @@ pub fn new_job(owner_id: Uuid, project_id: Uuid, generation: i64, sha: &str) -> 
     );
     job.project_id = Some(project_id);
     job.owner_id = Some(owner_id);
-    job.dedupe_key = Some(format!("analysis:{project_id}:{sha}:{ANALYZER_VERSION}"));
+    job.dedupe_key = Some(format!(
+        "analysis:{project_id}:{generation}:{sha}:{ANALYZER_VERSION}:{}",
+        baseline_key(baseline)
+    ));
     job
 }
 
 /// AI 단계를 실행하지 않는 분석 job(#608). 코드를 공급자에 보내지 않으므로 전송 동의가 필요
 /// 없고, 기능·기술 후보는 만들지 않는다. 동의한 뒤의 분석을 막지 않게 dedupe 키가 다르다.
-pub fn new_job_without_ai(owner_id: Uuid, project_id: Uuid, generation: i64, sha: &str) -> NewJob {
-    let mut job = new_job(owner_id, project_id, generation, sha);
+pub fn new_job_without_ai(
+    owner_id: Uuid,
+    project_id: Uuid,
+    generation: i64,
+    sha: &str,
+    baseline: Option<Uuid>,
+) -> NewJob {
+    let mut job = new_job(owner_id, project_id, generation, sha, baseline);
     job.payload["without_ai"] = true.into();
     job.dedupe_key = job.dedupe_key.map(|key| format!("{key}:without-ai"));
     job
+}
+
+/// 현재 게시가 이미 이 SHA를 지금 분석기로 분석한 것이라 다시 분석할 필요가 없는지. 후보가 있는
+/// 게시는 AI 없는 분석이 덮지 않는다(#608). `ai`는 이 분석이 AI 단계를 실행하는지다.
+pub fn already_published(current: Option<&Published>, sha: &str, ai: bool) -> bool {
+    current.is_some_and(|c| {
+        c.target_sha == sha
+            && c.analyzer_version == ANALYZER_VERSION
+            && (c.config_hash == AI_CONFIG_HASH || (!ai && c.config_hash == EMPTY_CONFIG_HASH))
+    })
 }
 
 /// 프로젝트의 저장소 좌표와 짧은 수명의 설치 token을 찾는다. 프로젝트에는 저장소 ID만 있어
@@ -86,9 +119,11 @@ pub trait Locator: Send + Sync {
     ) -> impl Future<Output = Result<(CommitRef, InstallationToken), JobError>> + Send;
 }
 
-pub struct InitialAnalysis<L, S, P> {
+pub struct InitialAnalysis<L, A, S, P> {
     pub pool: PgPool,
     pub locator: L,
+    /// 현재 게시보다 뒤처지거나 갈라진 대상이 branch head인지 확인한다(#606).
+    pub ancestry: A,
     pub source: S,
     pub limits: SourceLimits,
     /// 작업 공간을 만들 비공개 디렉터리.
@@ -98,9 +133,10 @@ pub struct InitialAnalysis<L, S, P> {
 }
 
 /// `analysis_initial` handler를 등록한다.
-pub fn register<L, S, P>(registry: &mut Registry, job: InitialAnalysis<L, S, P>)
+pub fn register<L, A, S, P>(registry: &mut Registry, job: InitialAnalysis<L, A, S, P>)
 where
     L: Locator + 'static,
+    A: Ancestry + 'static,
     S: CommitArchiveSource + Send + Sync + 'static,
     P: Provider + Send + Sync + 'static,
 {
@@ -111,11 +147,11 @@ where
     });
 }
 
-impl<L: Locator, S: CommitArchiveSource + Send + Sync, P: Provider + Sync>
-    InitialAnalysis<L, S, P>
+impl<L: Locator, A: Ancestry, S: CommitArchiveSource + Send + Sync, P: Provider + Sync>
+    InitialAnalysis<L, A, S, P>
 {
     /// 한 번 실행한다. 차단·generation 변경·lease 상실이면 아무것도 게시하지 않고 이전 게시를
-    /// 그대로 둔다.
+    /// 그대로 둔다. 현재 게시는 시작할 때 읽고, 게시는 그것이 아직 현재일 때만 한다(#606).
     pub async fn run(&self, claimed: Claimed) -> Result<(), JobError> {
         let project_id = claimed.project_id.ok_or(fail("bad_payload", false))?;
         let payload: Payload = serde_json::from_value(claimed.payload.clone())
@@ -132,19 +168,30 @@ impl<L: Locator, S: CommitArchiveSource + Send + Sync, P: Provider + Sync>
         };
         let consent =
             stages::start(&self.pool, owner_id, project_id, payload.generation, job).await?;
-        // 같은 SHA에 후보가 있는 게시가 이미 있으면 후보 없는 snapshot으로 덮지 않는다(#608).
-        if payload.without_ai {
-            let current = analysis_snapshots::current(&self.pool, owner_id, project_id)
-                .await
-                .map_err(|_| fail("publish_unavailable", true))?;
-            if current.is_some_and(|c| {
-                c.target_sha == payload.sha
-                    && c.analyzer_version == ANALYZER_VERSION
-                    && c.config_hash == AI_CONFIG_HASH
-            }) {
+        let ai = self.interpretation.as_ref().filter(|_| !payload.without_ai);
+        let current = analysis_snapshots::current(&self.pool, owner_id, project_id)
+            .await
+            .map_err(|_| fail("publish_unavailable", true))?;
+        // 같은 SHA가 이미 게시돼 있으면 끝낸다. 후보가 있는 게시를 후보 없는 snapshot으로 덮지
+        // 않는다(#608).
+        if already_published(current.as_ref(), &payload.sha, ai.is_some()) {
+            return Ok(());
+        }
+        // 현재 게시보다 뒤처지거나 갈라진 대상은 branch의 지금 head일 때만 게시한다. 아니면 늦게
+        // 시작한 오래된 분석이다(넘겨받은 job 포함, zaewc #634 리뷰 2026-12-26). head를 읽지
+        // 못하면 판단하지 않고 그 오류(재시도)로 끝낸다.
+        if let Some(c) = current.as_ref().filter(|c| c.target_sha != payload.sha) {
+            let comparison = self
+                .ancestry
+                .compare(project_id, &c.target_sha, &payload.sha)
+                .await?;
+            if !comparison.is_ancestor
+                && self.ancestry.branch_head(project_id).await? != payload.sha
+            {
                 return Ok(());
             }
         }
+        let expected = current.map(|c| c.snapshot_id);
         let (commit, token) = self.locator.locate(project_id, &payload.sha).await?;
         if commit.sha() != payload.sha {
             return Err(fail("bad_payload", false));
@@ -162,7 +209,6 @@ impl<L: Locator, S: CommitArchiveSource + Send + Sync, P: Provider + Sync>
         )
         .await?;
         // 마스킹된 소스와 그래프는 메모리에서만 AI 단계로 넘기고 저장하지 않는다.
-        let ai = self.interpretation.as_ref().filter(|_| !payload.without_ai);
         let config_hash = match ai {
             Some(_) => AI_CONFIG_HASH,
             None => EMPTY_CONFIG_HASH,
@@ -192,7 +238,8 @@ impl<L: Locator, S: CommitArchiveSource + Send + Sync, P: Provider + Sync>
             code_transfer_consent: consent,
             candidates,
         };
-        let published = analysis_snapshots::publish(&self.pool, owner_id, &snapshot).await;
+        let published =
+            analysis_snapshots::publish(&self.pool, owner_id, &snapshot, expected).await;
         drop(workspace);
         stages::finish(published)
     }

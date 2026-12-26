@@ -3,7 +3,9 @@
 use serde_json::json;
 use sqlx::{PgPool, types::Uuid};
 use unfolding_adapters::analysis_review::read;
-use unfolding_adapters::analysis_snapshots::{NewCandidate, NewSnapshot, Publish, publish};
+use unfolding_adapters::analysis_snapshots::{
+    NewCandidate, NewSnapshot, Publish, current, publish,
+};
 use unfolding_adapters::projects::{NewProject, create_project};
 use unfolding_adapters::review_overrides::{append, list};
 use unfolding_domain::analysis::review::{
@@ -120,6 +122,14 @@ fn candidate(id: &str, kind: CandidateKind, name: &str) -> NewCandidate {
     }
 }
 
+/// 지금 현재 게시. 게시 조건(#606)의 예상값이다.
+async fn latest(pool: &PgPool, owner: Uuid, project: Uuid) -> Option<Uuid> {
+    current(pool, owner, project)
+        .await
+        .unwrap()
+        .map(|c| c.snapshot_id)
+}
+
 async fn publish_with(pool: &PgPool, owner: Uuid, project: Uuid, sha: char, c: Vec<NewCandidate>) {
     let snapshot = NewSnapshot {
         project_id: project,
@@ -133,7 +143,9 @@ async fn publish_with(pool: &PgPool, owner: Uuid, project: Uuid, sha: char, c: V
         candidates: c,
     };
     assert!(matches!(
-        publish(pool, owner, &snapshot).await.unwrap(),
+        publish(pool, owner, &snapshot, latest(pool, owner, project).await)
+            .await
+            .unwrap(),
         Publish::Published(_)
     ));
 }

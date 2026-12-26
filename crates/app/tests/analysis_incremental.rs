@@ -1,6 +1,8 @@
 //! `analysis_incremental` job (#574): 고정 SHA 두 개 사이에서 한 번 실행하면 기준선을 기록한 새
 //! snapshot이 게시되고, 같은 SHA는 한 번만 게시되며, 기준선이 없거나 쓸 수 없으면 전체 분석
 //! job으로 넘어가고, 실패·취소 뒤 작업 공간이 남지 않는다. AI 단계는 실행하지 않는다.
+//! #606: 게시는 판단에 쓴 기준선이 아직 현재일 때만 하고, 늦게 끝난 오래된 job은 게시하지 않으며,
+//! 이미 분석한 SHA로 되돌린 branch는 그 SHA를 다시 게시한다.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -17,14 +19,18 @@ use unfolding_app::analysis_incremental::{
     Ancestry, BASE_SCHEMA_VERSION, BASE_STAGE, Comparison, DEFAULT_COMPARE_COMMIT_LIMIT,
     IncrementalAnalysis, JOB_KIND, new_job,
 };
-use unfolding_app::analysis_initial::{self, ANALYZER_VERSION, EMPTY_CONFIG_HASH, Locator};
+use unfolding_app::analysis_initial::{
+    self, ANALYZER_VERSION, EMPTY_CONFIG_HASH, InitialAnalysis, Locator,
+};
 use unfolding_app::worker::JobError;
+use unfolding_domain::ai::{ChatRequest, Completion, Provider, ProviderError};
 use unfolding_domain::source::{
     CommitArchiveSource, CommitRef, FetchError, InstallationToken, SourceLimits,
 };
 
 const SHA_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SHA_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const SHA_C: &str = "cccccccccccccccccccccccccccccccccccccccc";
 /// 공급자 장애를 흉내 내는 SHA.
 const SHA_DOWN: &str = "dddddddddddddddddddddddddddddddddddddddd";
 
@@ -43,9 +49,11 @@ impl Locator for FixtureLocator {
     }
 }
 
-/// 정해진 비교 결과를 주고 호출 수를 센다.
+/// 정해진 비교 결과와 branch head를 주고 호출 수를 센다. `head`가 `None`이면 head를 읽지
+/// 못한다(재시도 가능한 오류).
 struct FixtureAncestry {
     comparison: Comparison,
+    head: Option<&'static str>,
     calls: Arc<AtomicUsize>,
 }
 
@@ -59,15 +67,35 @@ impl Ancestry for FixtureAncestry {
         self.calls.fetch_add(1, Ordering::SeqCst);
         Ok(self.comparison)
     }
+
+    async fn branch_head(&self, _project_id: Uuid) -> Result<String, JobError> {
+        self.head.map(str::to_owned).ok_or(JobError {
+            code: "branch_head_unavailable",
+            retryable: true,
+            wait: None,
+        })
+    }
+}
+
+/// 소스를 가져오는 도중 끼어드는 일.
+enum Race {
+    None,
+    /// 프로젝트 generation을 올린다(차단).
+    Fence,
+    /// 다른 job이 먼저 게시한다.
+    Publish {
+        owner: Uuid,
+        snapshot: Box<NewSnapshot>,
+        expected: Option<Uuid>,
+    },
 }
 
 /// fixture 저장소를 돌려주고 fetch 수를 센다. SHA_DOWN은 공급자 장애로 실패한다.
-/// `fence_during_fetch`면 가져오는 도중 프로젝트 generation을 올린다.
 struct FixtureSource {
     pool: PgPool,
     project_id: Uuid,
     fetches: Arc<AtomicUsize>,
-    fence_during_fetch: bool,
+    race: Race,
 }
 
 impl CommitArchiveSource for FixtureSource {
@@ -81,14 +109,34 @@ impl CommitArchiveSource for FixtureSource {
         if commit.sha() == SHA_DOWN {
             return Err(FetchError::Unavailable);
         }
-        if self.fence_during_fetch {
-            sqlx::query("UPDATE projects SET generation = generation + 1 WHERE id = $1")
-                .bind(self.project_id)
-                .execute(&self.pool)
-                .await
-                .unwrap();
+        match &self.race {
+            Race::None => {}
+            Race::Fence => {
+                sqlx::query("UPDATE projects SET generation = generation + 1 WHERE id = $1")
+                    .bind(self.project_id)
+                    .execute(&self.pool)
+                    .await
+                    .unwrap();
+            }
+            Race::Publish {
+                owner,
+                snapshot,
+                expected,
+            } => {
+                let won = publish(&self.pool, *owner, snapshot, *expected).await;
+                assert!(matches!(won, Ok(Publish::Published(_))), "{won:?}");
+            }
         }
         Ok(archive())
+    }
+}
+
+/// 넘겨받은 최초 분석을 돌릴 때 쓴다. AI 단계를 설정하지 않으므로 불리지 않는다.
+struct NoProvider;
+
+impl Provider for NoProvider {
+    async fn complete(&self, _request: &ChatRequest) -> Result<Completion, ProviderError> {
+        unreachable!("no AI stage is configured")
     }
 }
 
@@ -132,7 +180,7 @@ fn job(
     base: &Path,
     project_id: Uuid,
     comparison: Comparison,
-    fence_during_fetch: bool,
+    race: Race,
 ) -> (
     IncrementalAnalysis<FixtureLocator, FixtureAncestry, FixtureSource>,
     Counters,
@@ -146,13 +194,14 @@ fn job(
         locator: FixtureLocator,
         ancestry: FixtureAncestry {
             comparison,
+            head: None,
             calls: counters.compares.clone(),
         },
         source: FixtureSource {
             pool: pool.clone(),
             project_id,
             fetches: counters.fetches.clone(),
-            fence_during_fetch,
+            race,
         },
         limits: SourceLimits::default(),
         workspace_base: base.to_path_buf(),
@@ -163,7 +212,15 @@ fn job(
 
 const ANCESTOR: Comparison = Comparison {
     is_ancestor: true,
+    target_is_ancestor: false,
     commit_count: Some(3),
+};
+
+/// 대상이 기준선의 조상이다(뒤처짐).
+const BEHIND: Comparison = Comparison {
+    is_ancestor: false,
+    target_is_ancestor: true,
+    commit_count: None,
 };
 
 async fn project(pool: &PgPool) -> (Uuid, Uuid) {
@@ -199,9 +256,17 @@ async fn project(pool: &PgPool) -> (Uuid, Uuid) {
     (owner_id, id)
 }
 
-/// 기준선 snapshot을 바로 게시한다.
-async fn publish_baseline(pool: &PgPool, owner: Uuid, id: Uuid, sha: &str, version: &str) -> Uuid {
-    let snapshot = NewSnapshot {
+/// 지금 현재 게시 snapshot.
+async fn latest(pool: &PgPool, owner: Uuid, id: Uuid) -> Option<Uuid> {
+    current(pool, owner, id)
+        .await
+        .unwrap()
+        .map(|c| c.snapshot_id)
+}
+
+/// job 없이 바로 게시할 snapshot.
+fn snapshot(id: Uuid, sha: &str, version: &str) -> NewSnapshot {
+    NewSnapshot {
         project_id: id,
         generation: 1,
         target_sha: sha.into(),
@@ -215,13 +280,29 @@ async fn publish_baseline(pool: &PgPool, owner: Uuid, id: Uuid, sha: &str, versi
         }],
         code_transfer_consent: None,
         candidates: Vec::new(),
-    };
-    match publish(pool, owner, &snapshot).await.unwrap() {
+    }
+}
+
+/// 기준선 snapshot을 바로 게시한다.
+async fn publish_baseline(pool: &PgPool, owner: Uuid, id: Uuid, sha: &str, version: &str) -> Uuid {
+    let expected = latest(pool, owner, id).await;
+    match publish(pool, owner, &snapshot(id, sha, version), expected)
+        .await
+        .unwrap()
+    {
         Publish::Published(snapshot_id) => snapshot_id,
         other => panic!("baseline not published: {other:?}"),
     }
 }
 
+async fn claim(pool: &PgPool, kind: &str) -> Claimed {
+    jobs::claim(pool, &[kind.to_owned()], Duration::from_secs(60))
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+/// push 처리처럼 현재 게시를 읽어 job을 넣고 가져온다.
 async fn enqueue_and_claim(
     pool: &PgPool,
     owner: Uuid,
@@ -229,14 +310,12 @@ async fn enqueue_and_claim(
     generation: i64,
     sha: &str,
 ) -> Claimed {
-    jobs::enqueue(pool, &new_job(owner, id, generation, sha))
+    let baseline = latest(pool, owner, id).await;
+    jobs::enqueue(pool, &new_job(owner, id, generation, sha, baseline))
         .await
         .unwrap()
         .unwrap();
-    jobs::claim(pool, &[JOB_KIND.to_owned()], Duration::from_secs(60))
-        .await
-        .unwrap()
-        .unwrap()
+    claim(pool, JOB_KIND).await
 }
 
 async fn snapshots_for(pool: &PgPool, id: Uuid, sha: &str) -> i64 {
@@ -268,7 +347,7 @@ async fn one_run_between_two_shas_publishes_a_snapshot_with_its_baseline(pool: P
     let (owner, id) = project(&pool).await;
     let baseline = publish_baseline(&pool, owner, id, SHA_A, ANALYZER_VERSION).await;
     let claimed = enqueue_and_claim(&pool, owner, id, 1, SHA_B).await;
-    let (job, counters) = job(&pool, &base, id, ANCESTOR, false);
+    let (job, counters) = job(&pool, &base, id, ANCESTOR, Race::None);
     job.run(claimed).await.unwrap();
 
     let published = current(&pool, owner, id).await.unwrap().unwrap();
@@ -308,16 +387,16 @@ async fn one_run_between_two_shas_publishes_a_snapshot_with_its_baseline(pool: P
 async fn the_same_project_sha_and_version_publishes_once(pool: PgPool) {
     let base = workspace_base();
     let (owner, id) = project(&pool).await;
-    publish_baseline(&pool, owner, id, SHA_A, ANALYZER_VERSION).await;
+    let baseline = publish_baseline(&pool, owner, id, SHA_A, ANALYZER_VERSION).await;
     let claimed = enqueue_and_claim(&pool, owner, id, 1, SHA_B).await;
     // 대기·실행 중인 같은 job은 다시 들어가지 않는다.
     assert!(
-        jobs::enqueue(&pool, &new_job(owner, id, 1, SHA_B))
+        jobs::enqueue(&pool, &new_job(owner, id, 1, SHA_B, Some(baseline)))
             .await
             .unwrap()
             .is_none()
     );
-    let (job, counters) = job(&pool, &base, id, ANCESTOR, false);
+    let (job, counters) = job(&pool, &base, id, ANCESTOR, Race::None);
     job.run(claimed.clone()).await.unwrap();
     // 같은 job이 다시 실행되어도(재시도) 기준선이 이미 대상 SHA라 판단이 `Noop`(같은 SHA)이 되어
     // 소스도 가져오지 않고 게시도, 전체 분석 넘김도 하지 않는다.
@@ -329,7 +408,7 @@ async fn the_same_project_sha_and_version_publishes_once(pool: PgPool) {
     );
     // 성공한 job이 있어도 다시 들어가지 않는다.
     assert!(
-        jobs::enqueue(&pool, &new_job(owner, id, 1, SHA_B))
+        jobs::enqueue(&pool, &new_job(owner, id, 1, SHA_B, Some(baseline)))
             .await
             .unwrap()
             .is_none()
@@ -358,7 +437,7 @@ async fn a_missing_baseline_queues_the_full_analysis(pool: PgPool) {
     let base = workspace_base();
     let (owner, id) = project(&pool).await;
     let claimed = enqueue_and_claim(&pool, owner, id, 1, SHA_B).await;
-    let (job, counters) = job(&pool, &base, id, ANCESTOR, false);
+    let (job, counters) = job(&pool, &base, id, ANCESTOR, Race::None);
     job.run(claimed).await.unwrap();
     assert_eq!(current(&pool, owner, id).await.unwrap(), None);
     assert_eq!(
@@ -378,9 +457,10 @@ async fn a_rewritten_history_queues_the_full_analysis(pool: PgPool) {
     // 강제 push로 기준선이 대상의 조상이 아니다.
     let rewritten = Comparison {
         is_ancestor: false,
+        target_is_ancestor: false,
         commit_count: None,
     };
-    let (job, counters) = job(&pool, &base, id, rewritten, false);
+    let (job, counters) = job(&pool, &base, id, rewritten, Race::None);
     job.run(claimed).await.unwrap();
     let published = current(&pool, owner, id).await.unwrap().unwrap();
     assert_eq!(published.snapshot_id, kept, "the baseline stays published");
@@ -406,10 +486,189 @@ async fn an_older_analyzer_version_queues_the_full_analysis(pool: PgPool) {
     .await
     .unwrap();
     let claimed = enqueue_and_claim(&pool, owner, id, 1, SHA_B).await;
-    let (job, counters) = job(&pool, &base, id, ANCESTOR, false);
+    let (job, counters) = job(&pool, &base, id, ANCESTOR, Race::None);
     job.run(claimed).await.unwrap();
-    assert_eq!(counters.compares.load(Ordering::SeqCst), 0);
+    // 버전이 달라도 뒤처졌는지 알아야 해서 비교한다(#606).
+    assert_eq!(counters.compares.load(Ordering::SeqCst), 1);
     assert_handed_off(&pool, id, &base, &counters).await;
+}
+
+/// #606: 같은 기준선에서 시작한 두 job 중 나중에 끝난 오래된 job은 먼저 게시된 더 새로운
+/// snapshot을 덮지 않는다. 진 job은 아무것도 게시하지 않고 작업 공간을 지우며 재시도하고, 다시
+/// 판단하면 뒤처진 대상이라 게시 없이 끝난다.
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn a_late_publish_does_not_overwrite_a_newer_snapshot_from_the_same_baseline(pool: PgPool) {
+    let base = workspace_base();
+    let (owner, id) = project(&pool).await;
+    let a = publish_baseline(&pool, owner, id, SHA_A, ANALYZER_VERSION).await;
+    let claimed = enqueue_and_claim(&pool, owner, id, 1, SHA_B).await;
+    // B를 분석하는 동안 같은 기준선 A에서 시작한 C의 job이 먼저 게시한다.
+    let newer = Race::Publish {
+        owner,
+        snapshot: Box::new(snapshot(id, SHA_C, ANALYZER_VERSION)),
+        expected: Some(a),
+    };
+    let (late, counters) = job(&pool, &base, id, ANCESTOR, newer);
+    let error = late.run(claimed.clone()).await.unwrap_err();
+    assert_eq!((error.code, error.retryable), ("baseline_moved", true));
+    assert_eq!(counters.fetches.load(Ordering::SeqCst), 1);
+    let published = current(&pool, owner, id).await.unwrap().unwrap();
+    assert_eq!(published.target_sha, SHA_C);
+    assert_eq!(snapshots_for(&pool, id, SHA_B).await, 0);
+    assert_eq!(entries(&base), 0, "workspace must be removed");
+
+    // 재시도: 기준선이 C이고 B는 C의 조상이며 head는 C다.
+    let (mut retry, counters) = job(&pool, &base, id, BEHIND, Race::None);
+    retry.ancestry.head = Some(SHA_C);
+    retry.run(claimed).await.unwrap();
+    assert_eq!(counters.compares.load(Ordering::SeqCst), 1);
+    assert_eq!(counters.fetches.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        current(&pool, owner, id)
+            .await
+            .unwrap()
+            .unwrap()
+            .snapshot_id,
+        published.snapshot_id
+    );
+    assert_eq!(snapshots_for(&pool, id, SHA_B).await, 0);
+    assert!(queued_initial(&pool, id).await.is_empty());
+}
+
+/// #606(zaewc #634 리뷰): 분석기 버전이 바뀐 직후에도 늦게 끝난 오래된 job은 전체 분석으로
+/// 넘어가지 않고 게시 없이 끝난다.
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn with_a_changed_analyzer_version_a_late_older_job_does_not_publish(pool: PgPool) {
+    let base = workspace_base();
+    let (owner, id) = project(&pool).await;
+    let kept = publish_baseline(&pool, owner, id, SHA_C, "analysis-v0").await;
+    let claimed = enqueue_and_claim(&pool, owner, id, 1, SHA_B).await;
+    let (mut late, counters) = job(&pool, &base, id, BEHIND, Race::None);
+    late.ancestry.head = Some(SHA_C);
+    late.run(claimed).await.unwrap();
+    assert_eq!(counters.compares.load(Ordering::SeqCst), 1);
+    assert_eq!(counters.fetches.load(Ordering::SeqCst), 0);
+    assert!(queued_initial(&pool, id).await.is_empty());
+    assert_eq!(
+        current(&pool, owner, id)
+            .await
+            .unwrap()
+            .unwrap()
+            .snapshot_id,
+        kept
+    );
+}
+
+/// 뒤처진 대상인데 branch head를 읽지 못하면 판단하지 않고 재시도한다.
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn an_unreadable_branch_head_retries_without_deciding(pool: PgPool) {
+    let base = workspace_base();
+    let (owner, id) = project(&pool).await;
+    publish_baseline(&pool, owner, id, SHA_C, ANALYZER_VERSION).await;
+    let claimed = enqueue_and_claim(&pool, owner, id, 1, SHA_B).await;
+    let (job, counters) = job(&pool, &base, id, BEHIND, Race::None);
+    let error = job.run(claimed).await.unwrap_err();
+    assert_eq!(
+        (error.code, error.retryable),
+        ("branch_head_unavailable", true)
+    );
+    assert_eq!(counters.fetches.load(Ordering::SeqCst), 0);
+    assert!(queued_initial(&pool, id).await.is_empty());
+}
+
+/// 넘겨받은 최초 분석을 돌릴 job. AI 단계 없이 manifest·routes만 게시한다.
+fn initial(
+    pool: &PgPool,
+    base: &Path,
+    comparison: Comparison,
+    head: &'static str,
+) -> InitialAnalysis<FixtureLocator, FixtureAncestry, FixtureSource, NoProvider> {
+    InitialAnalysis {
+        pool: pool.clone(),
+        locator: FixtureLocator,
+        ancestry: FixtureAncestry {
+            comparison,
+            head: Some(head),
+            calls: Arc::new(AtomicUsize::new(0)),
+        },
+        source: FixtureSource {
+            pool: pool.clone(),
+            project_id: Uuid::nil(),
+            fetches: Arc::new(AtomicUsize::new(0)),
+            race: Race::None,
+        },
+        limits: SourceLimits::default(),
+        workspace_base: base.to_path_buf(),
+        interpretation: None,
+    }
+}
+
+async fn finish(pool: &PgPool, claimed: &Claimed) {
+    assert!(
+        jobs::complete(pool, claimed.id, claimed.fence)
+            .await
+            .unwrap()
+    );
+}
+
+/// #606(zaewc 2026-12-24): force push로 branch를 이미 분석한 이전 SHA로 되돌리면, 그 SHA의
+/// 증분·최초 분석이 이미 성공했어도 다시 판단해 그 SHA가 현재 게시가 된다.
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn a_branch_rewound_to_an_analysed_sha_republishes_it(pool: PgPool) {
+    let base = workspace_base();
+    let (owner, id) = project(&pool).await;
+    // A의 최초 분석.
+    jobs::enqueue(&pool, &analysis_initial::new_job(owner, id, 1, SHA_A, None))
+        .await
+        .unwrap()
+        .unwrap();
+    let first = claim(&pool, analysis_initial::JOB_KIND).await;
+    initial(&pool, &base, ANCESTOR, SHA_A)
+        .run(first.clone())
+        .await
+        .unwrap();
+    finish(&pool, &first).await;
+    let a = current(&pool, owner, id)
+        .await
+        .unwrap()
+        .unwrap()
+        .snapshot_id;
+    // A의 push가 한 번 더 와도(A가 기준선) 판단은 같은 SHA라 게시 없이 끝난다.
+    let again = enqueue_and_claim(&pool, owner, id, 1, SHA_A).await;
+    let (job_a, _) = job(&pool, &base, id, ANCESTOR, Race::None);
+    job_a.run(again.clone()).await.unwrap();
+    finish(&pool, &again).await;
+    // B로 증분 분석.
+    let push_b = enqueue_and_claim(&pool, owner, id, 1, SHA_B).await;
+    let (job_b, _) = job(&pool, &base, id, ANCESTOR, Race::None);
+    job_b.run(push_b.clone()).await.unwrap();
+    finish(&pool, &push_b).await;
+    assert_eq!(
+        current(&pool, owner, id).await.unwrap().unwrap().target_sha,
+        SHA_B
+    );
+
+    // A로 되돌린 push: A는 B의 조상이고 head다.
+    let rewound = enqueue_and_claim(&pool, owner, id, 1, SHA_A).await;
+    let (mut job_rewound, counters) = job(&pool, &base, id, BEHIND, Race::None);
+    job_rewound.ancestry.head = Some(SHA_A);
+    job_rewound.run(rewound.clone()).await.unwrap();
+    finish(&pool, &rewound).await;
+    assert_eq!(counters.fetches.load(Ordering::SeqCst), 0);
+    assert_eq!(queued_initial(&pool, id).await, [SHA_A]);
+
+    let full = claim(&pool, analysis_initial::JOB_KIND).await;
+    initial(&pool, &base, BEHIND, SHA_A)
+        .run(full)
+        .await
+        .unwrap();
+    let published = current(&pool, owner, id).await.unwrap().unwrap();
+    assert_eq!(published.target_sha, SHA_A);
+    assert_eq!(
+        published.snapshot_id, a,
+        "the same snapshot is published again"
+    );
+    assert_eq!(entries(&base), 0);
 }
 
 #[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
@@ -420,7 +679,7 @@ async fn failures_keep_the_baseline_and_leave_no_workspace(pool: PgPool) {
 
     // 소스를 가져오지 못하면 재시도 가능한 오류다.
     let unavailable = enqueue_and_claim(&pool, owner, id, 1, SHA_DOWN).await;
-    let (down, _) = job(&pool, &base, id, ANCESTOR, false);
+    let (down, _) = job(&pool, &base, id, ANCESTOR, Race::None);
     let error = down.run(unavailable.clone()).await.unwrap_err();
     assert_eq!(
         (error.code, error.retryable),
@@ -431,7 +690,7 @@ async fn failures_keep_the_baseline_and_leave_no_workspace(pool: PgPool) {
 
     // 소스를 작업 공간에 푼 뒤 차단되면 게시하지 않고 작업 공간을 지운다.
     let fenced = enqueue_and_claim(&pool, owner, id, 1, SHA_B).await;
-    let (racing, counters) = job(&pool, &base, id, ANCESTOR, true);
+    let (racing, counters) = job(&pool, &base, id, ANCESTOR, Race::Fence);
     let error = racing.run(fenced).await.unwrap_err();
     assert_eq!((error.code, error.retryable), ("project_fenced", false));
     assert_eq!(counters.fetches.load(Ordering::SeqCst), 1);
@@ -459,7 +718,7 @@ async fn a_cancelled_job_never_reaches_the_source(pool: PgPool) {
     publish_baseline(&pool, owner, id, SHA_A, ANALYZER_VERSION).await;
     let claimed = enqueue_and_claim(&pool, owner, id, 1, SHA_B).await;
     assert!(jobs::cancel(&pool, claimed.id).await.unwrap());
-    let (job, counters) = job(&pool, &base, id, ANCESTOR, false);
+    let (job, counters) = job(&pool, &base, id, ANCESTOR, Race::None);
     let error = job.run(claimed).await.unwrap_err();
     assert_eq!((error.code, error.retryable), ("stale_job", false));
     assert_eq!(counters.compares.load(Ordering::SeqCst), 0);

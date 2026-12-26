@@ -116,11 +116,14 @@ pub(crate) async fn collect_and_parse<S: CommitArchiveSource>(
     })
 }
 
-/// 게시 결과를 job 결과로 바꾼다. 차단·lease 상실이면 아무것도 게시되지 않았다.
+/// 게시 결과를 job 결과로 바꾼다. 차단·lease 상실·기준선 이동이면 아무것도 게시되지 않았다.
+/// 기준선 이동(`baseline_moved`, #606)은 재시도한다. 다음 실행은 현재 게시를 다시 읽어 다시
+/// 판단하므로 같은 이유로 계속 지지 않는다.
 pub(crate) fn finish<E>(published: Result<Publish, E>) -> Result<(), JobError> {
     match published.map_err(|_| fail("publish_unavailable", true))? {
         Publish::Published(_) => Ok(()),
         Publish::Fenced => Err(fail("project_fenced", false)),
         Publish::StaleJob => Err(fail("stale_job", false)),
+        Publish::BaselineMoved => Err(fail("baseline_moved", true)),
     }
 }

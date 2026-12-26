@@ -442,7 +442,7 @@ GitHub를 호출하지 않는 저장된 상태이므로 `active`가 현재 접�
 - 검사 순서: Origin, 세션, 사용자별 한도(#509), 소유자와 활성 상태, 현재 GitHub 접근(스냅샷 15분 이내), branch의 commit. 마지막으로 Project의 활성 상태·generation 확인과 job 추가를 한 트랜잭션에서 한다. 확인하는 동안 차단된 Project에는 job이 들어가지 않는다.
 - 성공은 202와 `no-store`, 본문은 `{"target_sha": string, "ai": bool, "started": bool}`이다.
   - `ai`: 코드 전송이 지금 허용되면(#558 `permit`) `true`다. 아니면 `false`이고 AI 없이 분석한다. 원인은 구분하지 않는다. `true`여도 job은 AI 단계마다 허가를 다시 확인한다.
-  - `started`: 이번 요청이 job을 넣었으면 `true`다. 같은 commit과 같은 `ai`의 job이 대기·실행 중이거나 성공했으면 새로 넣지 않고 `false`다.
+  - `started`: 이번 요청이 job을 넣었으면 `true`다. 그 commit이 이미 현재 게시이면(`ai`가 `true`면 후보가 있는 게시만) `false`다. 또 job의 중복 방지 키(Project·generation·commit·분석기 버전·`ai`·요청 때의 현재 게시 snapshot)가 같은 job이 대기·실행 중이거나 성공했으면 새로 넣지 않고 `false`다(#606).
 - 오류:
 
 | 상태 | 경우 |
@@ -455,7 +455,7 @@ GitHub를 호출하지 않는 저장된 상태이므로 `active`가 현재 접�
 | 503 | GitHub 장애나 한도(한도일 때만 `Retry-After`), 삭제 중인 Project(`deletion_pending`) |
 
 - 응답과 로그에 저장소 이름과 branch를 싣지 않는다.
-- **[미결정]** 재활성화한 Project나 이전 commit으로 되돌린 branch에서 같은 commit을 다시 분석하는 일은 #606에서 정한다. 이 API의 형식은 바뀌지 않으며, 그 전에는 성공한 job이 있으면 `started: false`다.
+- **[확인]** 2026-12-26 [#606](https://github.com/zaewc/unfolding/issues/606)(`crates/app/tests/analysis_start.rs`의 `a_rewound_branch_starts_again_and_a_published_commit_does_not`): job의 중복 방지 키에 Project generation과 요청 때의 현재 게시가 들어가서, 재활성화한 Project나 이미 분석한 이전 commit으로 되돌린 branch에서 같은 commit을 다시 분석할 수 있다. 형식은 바뀌지 않았다. 정책은 [저장소 분석](../docs/architecture/repository-analysis.md)의 "게시 조건과 중복 방지 키"에 있다.
 - 진행 상태는 아래 #69의 `GET`으로 읽는다.
 - 근거: `crates/app/tests/analysis_start.rs`(GitHub는 로컬 fixture).
 

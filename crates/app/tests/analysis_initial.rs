@@ -10,19 +10,26 @@ use std::time::Duration;
 
 use flate2::{Compression, write::GzEncoder};
 use sqlx::{PgPool, types::Uuid};
-use unfolding_adapters::analysis_snapshots::current;
+use unfolding_adapters::analysis_snapshots::{
+    NewCandidate, NewSnapshot, Publish, StageResult, current, publish, purge_blocked,
+};
 use unfolding_adapters::consent_store::PgConsentStore;
 use unfolding_adapters::credential_cipher::EnvelopeCipher;
 use unfolding_adapters::jobs::{self, Claimed};
-use unfolding_adapters::projects::{NewProject, create_project};
+use unfolding_adapters::projects::{
+    ConnectionState, ConnectionTransition, NewProject, create_project, transition_connection,
+};
+use unfolding_app::analysis_incremental::{Ancestry, Comparison};
 use unfolding_app::analysis_initial::{
-    ANALYZER_VERSION, InitialAnalysis, JOB_KIND, Locator, new_job, new_job_without_ai,
+    AI_CONFIG_HASH, ANALYZER_VERSION, EMPTY_CONFIG_HASH, InitialAnalysis, JOB_KIND, Locator,
+    new_job, new_job_without_ai,
 };
 use unfolding_app::analysis_interpretation::Interpretation;
 use unfolding_app::worker::JobError;
 use unfolding_domain::ai::budget::Limits;
 use unfolding_domain::ai::{ChatRequest, Completion, Pricing, Provider, ProviderError, Usage};
 use unfolding_domain::analysis::interpretation::{mapper, summary};
+use unfolding_domain::analysis::review::{CandidateKind, EvidenceLevel};
 use unfolding_domain::consent::{Attestations, ConsentItem, ConsentStore, Gate};
 use unfolding_domain::source::{
     CommitArchiveSource, CommitRef, FetchError, InstallationToken, SourceLimits,
@@ -109,10 +116,51 @@ fn entries(base: &Path) -> usize {
     std::fs::read_dir(base).unwrap().count()
 }
 
-fn job(pool: &PgPool, base: &Path) -> InitialAnalysis<FixtureLocator, FixtureSource, Script> {
+/// 정해진 비교 결과와 branch head. `head`가 `None`이면 head를 읽지 못한다.
+struct FixtureAncestry {
+    comparison: Comparison,
+    head: Option<&'static str>,
+}
+
+impl FixtureAncestry {
+    /// 대상이 현재 게시보다 앞선다. head는 읽지 않는다.
+    const AHEAD: Self = Self {
+        comparison: Comparison {
+            is_ancestor: true,
+            target_is_ancestor: false,
+            commit_count: Some(1),
+        },
+        head: None,
+    };
+}
+
+impl Ancestry for FixtureAncestry {
+    async fn compare(
+        &self,
+        _project_id: Uuid,
+        _base_sha: &str,
+        _target_sha: &str,
+    ) -> Result<Comparison, JobError> {
+        Ok(self.comparison)
+    }
+
+    async fn branch_head(&self, _project_id: Uuid) -> Result<String, JobError> {
+        self.head.map(str::to_owned).ok_or(JobError {
+            code: "branch_head_unavailable",
+            retryable: true,
+            wait: None,
+        })
+    }
+}
+
+fn job(
+    pool: &PgPool,
+    base: &Path,
+) -> InitialAnalysis<FixtureLocator, FixtureAncestry, FixtureSource, Script> {
     InitialAnalysis {
         pool: pool.clone(),
         locator: FixtureLocator,
+        ancestry: FixtureAncestry::AHEAD,
         source: FixtureSource,
         limits: SourceLimits::default(),
         workspace_base: base.to_path_buf(),
@@ -160,7 +208,7 @@ fn ai_job(
     pool: &PgPool,
     base: &Path,
     provider: Script,
-) -> InitialAnalysis<FixtureLocator, FixtureSource, Script> {
+) -> InitialAnalysis<FixtureLocator, FixtureAncestry, FixtureSource, Script> {
     let settings = |max_tokens| mapper::Settings {
         model: "model".into(),
         max_tokens,
@@ -260,6 +308,14 @@ async fn project(pool: &PgPool) -> (Uuid, Uuid) {
     (owner_id, id)
 }
 
+async fn claim(pool: &PgPool) -> Claimed {
+    jobs::claim(pool, &[JOB_KIND.to_owned()], Duration::from_secs(60))
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+/// 시작 API처럼 현재 게시를 읽어 job을 넣고 가져온다.
 async fn enqueue_and_claim(
     pool: &PgPool,
     owner: Uuid,
@@ -267,14 +323,12 @@ async fn enqueue_and_claim(
     generation: i64,
     sha: &str,
 ) -> Claimed {
-    jobs::enqueue(pool, &new_job(owner, id, generation, sha))
+    let baseline = latest(pool, owner, id).await;
+    jobs::enqueue(pool, &new_job(owner, id, generation, sha, baseline))
         .await
         .unwrap()
         .unwrap();
-    jobs::claim(pool, &[JOB_KIND.to_owned()], Duration::from_secs(60))
-        .await
-        .unwrap()
-        .unwrap()
+    claim(pool).await
 }
 
 #[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
@@ -337,7 +391,7 @@ async fn one_run_on_a_fixture_sha_publishes_a_snapshot(pool: PgPool) {
 
     // 같은 프로젝트·SHA는 다시 넣지 않는다.
     assert!(
-        jobs::enqueue(&pool, &new_job(owner, id, 1, SHA_A))
+        jobs::enqueue(&pool, &new_job(owner, id, 1, SHA_A, None))
             .await
             .unwrap()
             .is_none()
@@ -395,13 +449,25 @@ async fn a_cancelled_job_publishes_nothing(pool: PgPool) {
     assert_eq!(entries(&base), 0);
 }
 
-/// fetch가 불리면 센다. `fence_during_fetch`면 가져오는 도중 프로젝트 generation을 올려
-/// fetch와 게시 사이에 차단이 끼어드는 경쟁을 흉내 낸다.
+/// fetch와 게시 사이에 끼어드는 일.
+enum Race {
+    None,
+    /// 프로젝트 generation을 올린다(차단).
+    Fence,
+    /// 다른 job이 먼저 게시한다.
+    Publish {
+        owner: Uuid,
+        snapshot: Box<NewSnapshot>,
+        expected: Option<Uuid>,
+    },
+}
+
+/// fetch가 불리면 센다. 가져오는 도중 `race`를 일으킨다.
 struct CountingSource {
     pool: PgPool,
     project_id: Uuid,
     fetches: Arc<AtomicUsize>,
-    fence_during_fetch: bool,
+    race: Race,
 }
 
 impl CommitArchiveSource for CountingSource {
@@ -412,12 +478,23 @@ impl CommitArchiveSource for CountingSource {
         _max_bytes: u64,
     ) -> Result<Vec<u8>, FetchError> {
         self.fetches.fetch_add(1, Ordering::SeqCst);
-        if self.fence_during_fetch {
-            sqlx::query("UPDATE projects SET generation = generation + 1 WHERE id = $1")
-                .bind(self.project_id)
-                .execute(&self.pool)
-                .await
-                .unwrap();
+        match &self.race {
+            Race::None => {}
+            Race::Fence => {
+                sqlx::query("UPDATE projects SET generation = generation + 1 WHERE id = $1")
+                    .bind(self.project_id)
+                    .execute(&self.pool)
+                    .await
+                    .unwrap();
+            }
+            Race::Publish {
+                owner,
+                snapshot,
+                expected,
+            } => {
+                let won = publish(&self.pool, *owner, snapshot, *expected).await;
+                assert!(matches!(won, Ok(Publish::Published(_))), "{won:?}");
+            }
         }
         Ok(archive())
     }
@@ -427,20 +504,21 @@ fn counting_job(
     pool: &PgPool,
     base: &Path,
     project_id: Uuid,
-    fence_during_fetch: bool,
+    race: Race,
 ) -> (
-    InitialAnalysis<FixtureLocator, CountingSource, Script>,
+    InitialAnalysis<FixtureLocator, FixtureAncestry, CountingSource, Script>,
     Arc<AtomicUsize>,
 ) {
     let fetches = Arc::new(AtomicUsize::new(0));
     let job = InitialAnalysis {
         pool: pool.clone(),
         locator: FixtureLocator,
+        ancestry: FixtureAncestry::AHEAD,
         source: CountingSource {
             pool: pool.clone(),
             project_id,
             fetches: fetches.clone(),
-            fence_during_fetch,
+            race,
         },
         limits: SourceLimits::default(),
         workspace_base: base.to_path_buf(),
@@ -460,7 +538,7 @@ async fn a_fenced_project_never_reaches_the_source(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
-    let (job, fetches) = counting_job(&pool, &base, id, false);
+    let (job, fetches) = counting_job(&pool, &base, id, Race::None);
     let error = job.run(claimed).await.unwrap_err();
     assert_eq!((error.code, error.retryable), ("project_fenced", false));
     assert_eq!(fetches.load(Ordering::SeqCst), 0, "fetch must not run");
@@ -474,7 +552,7 @@ async fn a_cancelled_job_never_reaches_the_source(pool: PgPool) {
     let (owner, id) = project(&pool).await;
     let claimed = enqueue_and_claim(&pool, owner, id, 1, SHA_A).await;
     assert!(jobs::cancel(&pool, claimed.id).await.unwrap());
-    let (job, fetches) = counting_job(&pool, &base, id, false);
+    let (job, fetches) = counting_job(&pool, &base, id, Race::None);
     let error = job.run(claimed).await.unwrap_err();
     assert_eq!((error.code, error.retryable), ("stale_job", false));
     assert_eq!(fetches.load(Ordering::SeqCst), 0, "fetch must not run");
@@ -485,7 +563,7 @@ async fn a_fence_between_fetch_and_publish_prevents_the_publish(pool: PgPool) {
     let base = workspace_base();
     let (owner, id) = project(&pool).await;
     let claimed = enqueue_and_claim(&pool, owner, id, 1, SHA_A).await;
-    let (job, fetches) = counting_job(&pool, &base, id, true);
+    let (job, fetches) = counting_job(&pool, &base, id, Race::Fence);
     let error = job.run(claimed).await.unwrap_err();
     assert_eq!((error.code, error.retryable), ("project_fenced", false));
     assert_eq!(fetches.load(Ordering::SeqCst), 1);
@@ -716,7 +794,7 @@ async fn an_analysis_without_ai_needs_no_consent_and_does_not_block_a_later_one(
     let base = workspace_base();
     let (owner, id) = project(&pool).await;
     let provider = Script::default();
-    let without_ai = new_job_without_ai(owner, id, 1, SHA_A);
+    let without_ai = new_job_without_ai(owner, id, 1, SHA_A, None);
     let claim = async || {
         jobs::claim(&pool, &[JOB_KIND.to_owned()], Duration::from_secs(60))
             .await
@@ -767,4 +845,191 @@ async fn an_analysis_without_ai_needs_no_consent_and_does_not_block_a_later_one(
     let kept = current(&pool, owner, id).await.unwrap().unwrap();
     assert_eq!(kept.snapshot_id, second.snapshot_id);
     assert_eq!(entries(&base), 0, "workspace must be removed");
+}
+
+/// 지금 현재 게시 snapshot. job을 넣는 쪽이 읽는 기준선이다.
+async fn latest(pool: &PgPool, owner: Uuid, id: Uuid) -> Option<Uuid> {
+    current(pool, owner, id)
+        .await
+        .unwrap()
+        .map(|c| c.snapshot_id)
+}
+
+/// job 없이 바로 게시할 snapshot.
+fn snapshot(id: Uuid, sha: &str, config_hash: &str, candidates: Vec<NewCandidate>) -> NewSnapshot {
+    NewSnapshot {
+        project_id: id,
+        generation: 1,
+        target_sha: sha.into(),
+        analyzer_version: ANALYZER_VERSION.into(),
+        config_hash: config_hash.into(),
+        job: None,
+        results: vec![StageResult {
+            stage: "manifest".into(),
+            schema_version: "manifest-v1".into(),
+            result: serde_json::json!({"manifests": [], "dependencies": [], "unsupported": []}),
+        }],
+        code_transfer_consent: None,
+        candidates,
+    }
+}
+
+async fn publish_now(pool: &PgPool, owner: Uuid, snapshot: &NewSnapshot) -> Uuid {
+    let expected = latest(pool, owner, snapshot.project_id).await;
+    match publish(pool, owner, snapshot, expected).await.unwrap() {
+        Publish::Published(id) => id,
+        other => panic!("not published: {other:?}"),
+    }
+}
+
+/// #606(zaewc #634 리뷰): 증분 job이 넘긴 최초 분석이 시작하기 전에 더 새로운 SHA가 게시되면,
+/// 넘겨받은 분석의 대상은 뒤처졌거나 갈라졌고 head가 아니므로 소스도 가져오지 않고 덮지도 않는다.
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn a_handed_off_analysis_does_not_overwrite_a_newer_sha_published_before_it_starts(
+    pool: PgPool,
+) {
+    let sha_d = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+    let base = workspace_base();
+    let (owner, id) = project(&pool).await;
+    let a = publish_now(
+        &pool,
+        owner,
+        &snapshot(id, SHA_A, EMPTY_CONFIG_HASH, vec![]),
+    )
+    .await;
+    // 기준선 A에서 B로 되돌린 branch라 판단해 B의 최초 분석을 넘겼다.
+    jobs::enqueue(&pool, &new_job(owner, id, 1, SHA_B, Some(a)))
+        .await
+        .unwrap()
+        .unwrap();
+    // 그 job이 시작하기 전에 D가 push되어 먼저 게시됐다.
+    let d = publish_now(
+        &pool,
+        owner,
+        &snapshot(id, sha_d, EMPTY_CONFIG_HASH, vec![]),
+    )
+    .await;
+    let claimed = claim(&pool).await;
+    // B는 D의 조상이거나(뒤처짐) D와 갈라졌고, head는 D다.
+    for comparison in [
+        Comparison {
+            is_ancestor: false,
+            target_is_ancestor: true,
+            commit_count: None,
+        },
+        Comparison {
+            is_ancestor: false,
+            target_is_ancestor: false,
+            commit_count: None,
+        },
+    ] {
+        let (mut job, fetches) = counting_job(&pool, &base, id, Race::None);
+        job.ancestry = FixtureAncestry {
+            comparison,
+            head: Some(sha_d),
+        };
+        job.run(claimed.clone()).await.unwrap();
+        assert_eq!(
+            fetches.load(Ordering::SeqCst),
+            0,
+            "no source for a late job"
+        );
+        assert_eq!(latest(&pool, owner, id).await, Some(d));
+    }
+    // head를 읽지 못하면 판단하지 않고 재시도한다.
+    let (mut job, fetches) = counting_job(&pool, &base, id, Race::None);
+    job.ancestry.comparison.is_ancestor = false;
+    let error = job.run(claimed).await.unwrap_err();
+    assert_eq!(
+        (error.code, error.retryable),
+        ("branch_head_unavailable", true)
+    );
+    assert_eq!(fetches.load(Ordering::SeqCst), 0);
+    assert_eq!(latest(&pool, owner, id).await, Some(d));
+    assert_eq!(entries(&base), 0);
+}
+
+/// #606(zaewc 2026-12-24 #613 사례): 같은 SHA에서 AI 없는 job이 도는 동안 AI job이 후보를
+/// 게시하면, AI 없는 job은 `baseline_moved`로 지고 재시도에서 게시 없이 끝나 후보가 남는다.
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn ai_candidates_survive_a_concurrent_analysis_without_ai_of_the_same_sha(pool: PgPool) {
+    let base = workspace_base();
+    let (owner, id) = project(&pool).await;
+    jobs::enqueue(&pool, &new_job_without_ai(owner, id, 1, SHA_A, None))
+        .await
+        .unwrap()
+        .unwrap();
+    let claimed = claim(&pool).await;
+    let with_candidates = snapshot(
+        id,
+        SHA_A,
+        AI_CONFIG_HASH,
+        vec![NewCandidate {
+            id: "feature:1".into(),
+            kind: CandidateKind::Feature,
+            name: "Health check".into(),
+            evidence: EvidenceLevel::Direct,
+            references: 1,
+            detail: serde_json::json!({}),
+        }],
+    );
+    let race = Race::Publish {
+        owner,
+        snapshot: Box::new(with_candidates),
+        expected: None,
+    };
+    let (job, fetches) = counting_job(&pool, &base, id, race);
+    let error = job.run(claimed.clone()).await.unwrap_err();
+    assert_eq!((error.code, error.retryable), ("baseline_moved", true));
+    assert_eq!(fetches.load(Ordering::SeqCst), 1);
+    assert_eq!(entries(&base), 0, "workspace must be removed");
+    let kept = current(&pool, owner, id).await.unwrap().unwrap();
+    assert_eq!(kept.config_hash, AI_CONFIG_HASH);
+
+    // 재시도는 같은 SHA에 후보가 있는 게시를 보고 소스 없이 끝난다.
+    let (job, fetches) = counting_job(&pool, &base, id, Race::None);
+    job.run(claimed).await.unwrap();
+    assert_eq!(fetches.load(Ordering::SeqCst), 0);
+    assert_eq!(latest(&pool, owner, id).await, Some(kept.snapshot_id));
+    assert_eq!(candidates(&pool, id).await.len(), 1);
+}
+
+/// #606(zaewc 2026-12-24): 재활성화한 프로젝트는 generation이 바뀌어 같은 SHA를 다시 분석할 수
+/// 있다. 같은 generation에서는 여전히 한 번만 넣는다.
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn a_reactivated_project_can_analyse_the_same_sha_again(pool: PgPool) {
+    let base = workspace_base();
+    let (owner, id) = project(&pool).await;
+    let first = enqueue_and_claim(&pool, owner, id, 1, SHA_A).await;
+    job(&pool, &base).run(first.clone()).await.unwrap();
+    assert!(jobs::complete(&pool, first.id, first.fence).await.unwrap());
+    // 정지했다가 보관 기한이 지나 snapshot이 지워진 뒤 다시 활성이 된다.
+    for (generation, target) in [
+        (1, ConnectionState::Suspended),
+        (2, ConnectionState::Active),
+    ] {
+        let change = ConnectionTransition {
+            project_id: id,
+            owner_id: owner,
+            generation,
+            target,
+        };
+        assert!(transition_connection(&pool, &change).await.unwrap());
+        if generation == 1 {
+            assert_eq!(purge_blocked(&pool, Duration::ZERO).await.unwrap(), 1);
+        }
+    }
+    assert_eq!(latest(&pool, owner, id).await, None);
+    // 예전 generation의 키는 성공한 job에 막힌다.
+    assert!(
+        jobs::enqueue(&pool, &new_job(owner, id, 1, SHA_A, None))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let again = enqueue_and_claim(&pool, owner, id, 3, SHA_A).await;
+    job(&pool, &base).run(again).await.unwrap();
+    let published = current(&pool, owner, id).await.unwrap().unwrap();
+    assert_eq!(published.target_sha, SHA_A);
+    assert_eq!(entries(&base), 0);
 }

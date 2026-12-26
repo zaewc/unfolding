@@ -1,7 +1,7 @@
 # 저장소 분석과 증분 갱신
 
 > **[제안]** 결정적 추출 → 근거 기반 AI 해석 → 검증 → 사용자 확인 → 학습 갱신 파이프라인.
-> 범위: 최초/증분 분석 계약·게시 snapshot 저장(최초 job은 manifest·routes 단계 결과와, AI 단계가 설정되면 기능·기술 후보 포함)·캐시·예외 처리. 지원 언어·성능·정확도는 실험 전이며, 파일 요약 캐시 적중률만 골든 이력으로 쟀다. Go import 그래프는 한 저장소의 간선·외부 import 개수만 로컬에서 봤고 정확도는 재지 않았다.
+> 범위: 최초/증분 분석 계약·게시 snapshot 저장(최초 job은 manifest·routes 단계 결과와, AI 단계가 설정되면 기능·기술 후보 포함)·게시 조건과 분석 job 중복 방지 키(#606)·캐시·예외 처리. 지원 언어·성능·정확도는 실험 전이며, 파일 요약 캐시 적중률만 골든 이력으로 쟀다. Go import 그래프는 한 저장소의 간선·외부 import 개수만 로컬에서 봤고 정확도는 재지 않았다.
 > 기준: PRD R03–R06·R10·R14, [도메인 모델](domain-model.md).
 
 ## 최초 분석 계약
@@ -137,6 +137,19 @@ Feature Mapper와 같은 순서·한도로 코드를 보내고, 보낸 파일의
 | parser·prompt·모델 변경 | 관련 캐시 무효화, 품질 비교 후 새 버전; SHA만 같다고 재사용하지 않음 |
 | 권한 회수·해제·삭제 | 열람·공급자 호출·게시 차단, 작업 취소·임시 소스 정리 |
 | webhook 누락 | 수동 head 확인·주기적 reconciliation 제안; 주기는 운영 측정 후 결정 |
+
+**게시 조건과 중복 방지 키 (#606).** **[확인]** 2026-12-24 zaewc가 [게시 compare-and-swap](https://github.com/zaewc/unfolding/issues/606#issuecomment-8013681323)(a)을 골랐고, 뒤처진 대상은 branch head로 가르라고 했다. 아래 동작은 2026-12-26 코드와 테스트로 확인했다(`crates/adapters/tests/analysis_snapshots.rs`, `crates/app/tests/analysis_incremental.rs`, `crates/app/tests/analysis_initial.rs`). 운영 `Ancestry`(GitHub compare·branch 조회)는 아직 없고 fixture로만 확인했다.
+
+- **게시.** [`publish`](../../crates/adapters/src/analysis_snapshots.rs)는 호출자가 판단에 쓴 현재 게시 snapshot ID(없으면 "게시 없음")를 받는다. 프로젝트 가드·job lease 확인 뒤 `analysis_publications` 행을 `FOR UPDATE`로 읽어 다르면 아무것도 쓰지 않고 `BaselineMoved`를 돌려준다. 게시가 없을 때는 포인터 삽입이 충돌하면 진다(동시 첫 게시 중 하나만 이김).
+- **증분 job.** 기준선이 있고 SHA가 다르면 분석기 버전과 상관없이 비교한다(뒤처짐을 버전보다 먼저 보므로). 대상이 기준선의 조상이면 branch head를 읽어 `decide`에 넘긴다. head가 아니면 `target_behind_baseline`으로 게시 없이 끝나고, head면 `branch_rewound`로 최초 분석에 넘긴다. head를 읽지 못하면 판단하지 않고 그 오류로 재시도한다. 증분 게시는 시작할 때 읽은 기준선을 예상값으로 쓴다.
+- **최초 job.** 시작할 때 현재 게시를 읽는다. 같은 SHA·분석기 버전의 게시가 이미 있으면(`already_published`, AI job은 후보가 있는 게시만) 끝낸다. 현재 게시와 SHA가 다르고 대상이 그 후손이 아니면(뒤처짐·갈라짐) branch head일 때만 분석·게시하고, 아니면 소스 없이 끝낸다. 게시는 시작할 때 읽은 현재 게시를 예상값으로 쓴다. **[제안]** zaewc의 두 방법(#634 리뷰) 중 "최초 job도 직접 뒤처짐·head를 확인"을 골랐다. 시작 API로 넣은 job에도 같은 보호가 걸리고, AI 없는 job이 증분 job을 거쳐 AI job으로 바뀌지 않는다. **[확인]** 2026-12-26 예상값은 매 실행 다시 읽으므로 진 job의 재시도는 새 현재 게시로 다시 판단한다(`ai_candidates_survive_a_concurrent_analysis_without_ai_of_the_same_sha`, `a_late_publish_does_not_overwrite_a_newer_snapshot_from_the_same_baseline`). 갈라진 대상까지 head를 보는 것은 증분 판단(baseline-decision-v2)이 `baseline_not_ancestor`로 넘긴 오래된 대상도 막기 위해서다.
+- **중복 방지 키.** 두 job 모두 프로젝트·generation·SHA·분석기 버전·넣을 때 읽은 현재 게시 snapshot ID(없으면 `none`)다(AI 없는 최초 job은 끝에 `:without-ai`). 같은 키는 대기·실행·성공 job이 있으면 다시 넣지 않는다([`jobs.rs`](../../crates/adapters/src/jobs.rs)는 바꾸지 않았다). 기준선이 있어서 이미 분석한 SHA로 branch를 되돌리면 다시 판단·분석되고, generation이 있어서 재활성화한 프로젝트도 같은 SHA를 다시 분석한다. 같은 기준선에서 같은 push가 다시 오면 막힌다. 기준선이 바뀐 뒤의 중복 push는 들어가지만 같은 SHA 판단이나 위 "이미 게시" 확인으로 소스 없이 끝난다. 시작 API는 그 commit이 이미 현재 게시면 job을 넣지 않고 `started: false`다.
+
+| 결과 코드 | 뜻 | 재시도 |
+| --- | --- | --- |
+| `baseline_moved` | 판단에 쓴 현재 게시가 그 사이 바뀌어 아무것도 게시하지 않았다. 작업 공간은 지운다 | 예. 다음 실행이 현재 게시를 다시 읽어 다시 판단한다 |
+| (성공, 게시 없음) | `same_sha`, `target_behind_baseline`, 최초 job의 `already_published`·"뒤처지거나 갈라졌고 head 아님" | - |
+| `Ancestry` 오류 | 비교나 branch head를 읽지 못했다. 판단하지 않았다 | 읽지 못함은 재시도(trait 계약). **[미결정]** 그 밖의 코드(예: 사라진 branch)는 운영 `Ancestry` 구현 이슈에서 정한다 |
 
 ## 분석 품질 검증
 

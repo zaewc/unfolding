@@ -7,6 +7,10 @@ test("a success line needs the state read from the API to agree", () => {
   assert.equal(resultMessage("granted", false), null);
   assert.equal(resultMessage("withdrawn", false)?.tone, "status");
   assert.equal(resultMessage("withdrawn", true), null);
+  // Not read: no success either way, and no "state below" to compare with.
+  assert.equal(resultMessage("granted", null), null);
+  assert.equal(resultMessage("withdrawn", null), null);
+  assert.ok(!resultMessage("unknown", null)?.text.includes("아래 상태"));
   for (const result of ["unchecked", "user-consent", "no-access", "unknown"]) {
     assert.equal(resultMessage(result, false)?.tone, "alert", result);
   }

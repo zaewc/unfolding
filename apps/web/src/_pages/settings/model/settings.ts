@@ -8,14 +8,15 @@ export interface Message {
 
 /**
  * The line shown after a submit. The result is only a query parameter, so a success is
- * shown only when the state read from the API agrees with it.
+ * shown only when the state read from the API agrees with it. `granted` is null when the
+ * state could not be read.
  */
-export function resultMessage(result: string | string[] | undefined, granted: boolean): Message | null {
+export function resultMessage(result: string | string[] | undefined, granted: boolean | null): Message | null {
   switch (result as CodeConsentResult | undefined) {
     case "granted":
-      return granted ? { tone: "status", text: "동의를 저장했습니다." } : null;
+      return granted === true ? { tone: "status", text: "동의를 저장했습니다." } : null;
     case "withdrawn":
-      return granted ? null : { tone: "status", text: "동의를 철회했습니다." };
+      return granted === false ? { tone: "status", text: "동의를 철회했습니다." } : null;
     case "unchecked":
       return {
         tone: "alert",
@@ -28,7 +29,10 @@ export function resultMessage(result: string | string[] | undefined, granted: bo
     case "unknown":
       return {
         tone: "alert",
-        text: "요청이 처리됐는지 확인하지 못했습니다. 아래 상태를 보고 다르면 다시 시도해 주세요.",
+        text:
+          granted === null
+            ? "요청이 처리됐는지 확인하지 못했습니다."
+            : "요청이 처리됐는지 확인하지 못했습니다. 아래 상태를 보고 다르면 다시 시도해 주세요.",
       };
     default:
       return null;

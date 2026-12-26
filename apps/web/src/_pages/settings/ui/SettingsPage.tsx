@@ -6,7 +6,7 @@ import { GrantForm, WithdrawForm } from "@/features/code-consent";
 import { SignInButton } from "@/features/sign-in";
 import { type CodeConsent, isSessionToken, readCodeConsent, readSession, SESSION_COOKIE } from "@/shared/api";
 import { BrandBar } from "@/widgets/brand-bar";
-import { codeConsentView, resultMessage } from "../model/settings";
+import { codeConsentView, type Message, resultMessage } from "../model/settings";
 
 export async function SettingsPage({
   searchParams,
@@ -33,9 +33,11 @@ export async function SettingsPage({
       </Shell>
     );
   }
+  const message = resultMessage(result, read.kind === "ok" ? read.consent.granted : null);
   if (read.kind !== "ok") {
     return (
       <Shell login={session.kind === "signed-in" ? session.login : null}>
+        <Result message={message} />
         <p role="alert" className="problem">
           <strong>오류</strong> 서버가 응답하지 않아 동의 상태를 확인하지 못했습니다. 잠시 뒤 다시
           시도해 주세요.
@@ -46,23 +48,46 @@ export async function SettingsPage({
             다시 시도
           </a>
         </p>
+        {/* A withdrawal does not depend on the read, so a failed one must not block it. */}
+        <section aria-labelledby="code-consent">
+          <h2 id="code-consent">외부 AI로 코드 전송</h2>
+          <p>
+            상태를 몰라도 동의 철회는 요청할 수 있습니다. 철회됐는지는 상태가 다시 보일 때 확인해 주세요.
+          </p>
+          <WithdrawEffect />
+          <div className="action">
+            <WithdrawForm />
+          </div>
+        </section>
       </Shell>
     );
   }
 
-  const message = resultMessage(result, read.consent.granted);
   return (
     <Shell login={session.kind === "signed-in" ? session.login : null}>
-      {message === null ? null : (
-        <p role={message.tone} className={message.tone === "alert" ? "problem" : undefined}>
-          {message.tone === "alert" ? <strong>오류</strong> : null} {message.text}
-        </p>
-      )}
+      <Result message={message} />
       <section aria-labelledby="code-consent">
         <h2 id="code-consent">외부 AI로 코드 전송</h2>
         <CodeConsentSection consent={read.consent} />
       </section>
     </Shell>
+  );
+}
+
+function Result({ message }: { message: Message | null }) {
+  return message === null ? null : (
+    <p role={message.tone} className={message.tone === "alert" ? "problem" : undefined}>
+      {message.tone === "alert" ? <strong>오류</strong> : null} {message.text}
+    </p>
+  );
+}
+
+function WithdrawEffect() {
+  return (
+    <p>
+      철회하면 모든 프로젝트에서 그 뒤에 시작하는 분석 단계부터 코드를 보내지 않습니다. 이미 시작된
+      단계의 전송은 끝까지 진행될 수 있고, 이미 보낸 코드를 공급자가 삭제한다고 약속할 수 없습니다.
+    </p>
   );
 }
 
@@ -88,11 +113,7 @@ function CodeConsentSection({ consent }: { consent: CodeConsent }) {
               ? "프로젝트마다 따로 동의한 저장소의 코드만 외부 AI로 보냅니다."
               : "코드 전송 기능이 꺼져 있어 지금은 코드를 외부 AI로 보내지 않습니다."}
           </p>
-          <p>
-            철회하면 모든 프로젝트에서 그 뒤에 시작하는 분석 단계부터 코드를 보내지 않습니다. 이미
-            시작된 단계의 전송은 끝까지 진행될 수 있고, 이미 보낸 코드를 공급자가 삭제한다고 약속할 수
-            없습니다.
-          </p>
+          <WithdrawEffect />
           <div className="action">
             <WithdrawForm />
           </div>

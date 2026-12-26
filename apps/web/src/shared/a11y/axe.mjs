@@ -60,6 +60,8 @@ const consentsBody = (token) => {
   return JSON.stringify({ generation: 0, items: [{ item: "ai_code", ...code, usable: code.granted && code.available }] });
 };
 
+/** Withdrawals from long-token, whose consent state can never be read. */
+const unreadWithdrawals = [];
 // The project's own consent; user_consent_usable follows codeConsents. off-token's project is suspended.
 const CONSENT_PATH = `/projects/${REVIEW_PROJECT}/consent`;
 const projectConsents = { "good-token": null, "linked-token": 4, "noinstall-token": null, "off-token": 2 };
@@ -183,6 +185,9 @@ function startFakeApi() {
     } else if (token === "off-token" && request.url === `/projects/${REVIEW_PROJECT}`) {
       response.writeHead(403, { "content-type": "application/json" }).end(JSON.stringify({ error: { code: "forbidden" } }));
     } else if (session !== undefined && request.url === `/projects/${REVIEW_PROJECT}/code-transfer-consent`) {
+      if (request.method === "POST") {
+        unreadWithdrawals.push("project");
+      }
       response.writeHead(500).end();
     } else if (session !== undefined && request.url === `/projects/${REVIEW_PROJECT}`) {
       response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
@@ -238,6 +243,11 @@ function startFakeApi() {
         response.writeHead(200, { "content-type": "application/json" }).end(consentsBody(token));
       });
     } else if (request.url === "/consents/ai_code/withdraw" && request.method === "POST" && session !== undefined) {
+      if (codeConsents[token] === undefined) {
+        unreadWithdrawals.push("user");
+        response.writeHead(403, { "content-type": "application/json" }).end("{}");
+        return;
+      }
       codeConsents[token].granted = false;
       response.writeHead(200, { "content-type": "application/json" }).end(consentsBody(token));
     } else if (request.url === "/auth/session" && token === "boom-token") {
@@ -443,6 +453,14 @@ async function settingsFlow(browser) {
   await page.getByText("준비 중").waitFor({ timeout: 5000 }).catch(() => {});
   check(!codeConsents["off-token"].granted, "a closed switch blocked the withdrawal");
   check((await boxes.count()) === 0, "a closed switch still offers a consent");
+
+  await context.addCookies([{ name: "unfolding_session", value: "long-token", url: WEB }]);
+  await page.goto(`${WEB}/settings?result=withdrawn`);
+  check(!(await page.locator("main").innerText()).includes("철회했습니다"), "an unread withdrawal is announced as done");
+  await withdraw.click();
+  await page.getByText("거부해 철회하지 못했습니다").waitFor({ timeout: 5000 }).catch(() => {});
+  check(unreadWithdrawals.includes("user"), "a failed read blocked the withdrawal");
+  check((await page.locator("main").innerText()).includes("거부해 철회하지 못했습니다"), "a refused withdrawal is not reported");
   await context.close();
   return failed;
 }
@@ -554,8 +572,10 @@ async function projectConsentFlow(browser) {
 
   await context.addCookies([{ name: "unfolding_session", value: "long-token", url: WEB }]);
   await page.goto(`${WEB}${CONSENT_PATH}`);
-  await withdraw.waitFor({ timeout: 5000 }).catch(() => {});
-  check((await withdraw.count()) === 1, "a failed read blocked the withdrawal");
+  await withdraw.click({ timeout: 5000 }).catch(() => {});
+  await page.getByText("요청이 처리됐는지 확인하지 못했습니다").waitFor({ timeout: 5000 }).catch(() => {});
+  check(unreadWithdrawals.includes("project"), "a failed read blocked the withdrawal");
+  check((await main.innerText()).includes("요청이 처리됐는지 확인하지 못했습니다"), "an unknown outcome is not reported");
   await context.close();
   return failed;
 }

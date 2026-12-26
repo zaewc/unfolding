@@ -3,7 +3,7 @@
 // Any change to TRANSFER_NOTICE needs TRANSFER_NOTICE_VERSION + 1; the test pins the pair.
 
 /** The `notice_version` of the text below: an integer from 1. */
-export const TRANSFER_NOTICE_VERSION = 3;
+export const TRANSFER_NOTICE_VERSION = 4;
 
 export const TRANSFER_NOTICE = {
   title: "외부 AI로 코드 전송 (선택)",
@@ -36,7 +36,7 @@ export const TRANSFER_NOTICE = {
     {
       id: "withdrawal",
       term: "철회와 그 결과",
-      text: "철회하면 그 뒤에 시작하는 분석 단계부터 코드를 보내지 않습니다. 이미 시작된 단계의 전송은 끝까지 진행될 수 있고, 이미 보낸 코드를 공급자가 삭제한다고 약속할 수 없습니다. 철회는 설정 화면에서 언제든 할 수 있고 모든 프로젝트에 적용됩니다.",
+      text: "철회하면 그 뒤에 시작하는 분석 단계부터 코드를 보내지 않습니다. 이미 시작된 단계의 전송은 끝까지 진행될 수 있고, 이미 보낸 코드를 공급자가 삭제한다고 약속할 수 없습니다. 철회는 언제든 할 수 있습니다. 설정 화면에서 철회하면 모든 프로젝트에, 프로젝트의 “코드 전송 동의” 화면에서 철회하면 그 프로젝트에만 적용됩니다.",
     },
   ],
   /** Asked per project. */

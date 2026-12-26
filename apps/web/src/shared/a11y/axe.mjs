@@ -50,7 +50,7 @@ const pathsBody = () => JSON.stringify({
 // The user's code transfer consent (crates/app/src/consent.rs). good-token's changes in the flow check.
 const codeConsents = {
   "good-token": { granted: false, available: true, notice_version: null },
-  "linked-token": { granted: true, available: true, notice_version: 3 },
+  "linked-token": { granted: true, available: true, notice_version: 4 },
   "noinstall-token": { granted: false, available: false, notice_version: null },
   // Consented to an older notice, then the switch went off. The flow check withdraws it.
   "off-token": { granted: true, available: false, notice_version: 2 },
@@ -59,6 +59,14 @@ const consentsBody = (token) => {
   const code = codeConsents[token];
   return JSON.stringify({ generation: 0, items: [{ item: "ai_code", ...code, usable: code.granted && code.available }] });
 };
+
+// The project's own consent; user_consent_usable follows codeConsents. off-token's project is suspended.
+const CONSENT_PATH = `/projects/${REVIEW_PROJECT}/consent`;
+const projectConsents = { "good-token": null, "linked-token": 4, "noinstall-token": null, "off-token": 2 };
+const projectConsentBody = (token) => JSON.stringify({
+  granted: projectConsents[token] !== null, notice_version: projectConsents[token],
+  user_consent_usable: codeConsents[token].granted && codeConsents[token].available,
+});
 
 const INTEGRATION = "0b6e3a52-7c1d-4a39-9b1f-1d2c3e4f5a6b";
 const SELECT_PATH = `/connect/github/${INTEGRATION}`;
@@ -99,6 +107,12 @@ const SCENES = [
   { name: "repositories-consent-saved", path: `${SELECT_PATH}?error=forbidden&consent=saved`, cookie: "linked-token" },
   { name: "repositories-consent-unread", path: SELECT_PATH, cookie: "long-token" },
   { name: "repositories-switch-off", path: SELECT_PATH, cookie: "noinstall-token" },
+  { name: "project-consent-signed-out", path: CONSENT_PATH },
+  { name: "project-consent-unavailable", path: CONSENT_PATH, cookie: "long-token" },
+  { name: "project-consent-needs-user", path: CONSENT_PATH, cookie: "good-token" },
+  { name: "project-consent-no-access", path: `${CONSENT_PATH}?result=no-access`, cookie: "good-token" },
+  { name: "project-consent-granted", path: `${CONSENT_PATH}?result=granted`, cookie: "linked-token" },
+  { name: "project-consent-suspended", path: CONSENT_PATH, cookie: "off-token" },
   { name: "review", path: REVIEW_PATH, cookie: "good-token" },
   { name: "project-overview", path: `/projects/${REVIEW_PROJECT}`, cookie: "good-token" },
   { name: "connect-connected", path: "/connect/github?result=connected", cookie: "good-token" },
@@ -154,6 +168,22 @@ function startFakeApi() {
           installation_status: "active", account_type: "User", repository_selection: "selected",
         }],
       }));
+    } else if (request.url === `/projects/${REVIEW_PROJECT}/code-transfer-consent` && projectConsents[token] !== undefined) {
+      if (request.method === "GET") {
+        response.writeHead(200, { "content-type": "application/json" }).end(projectConsentBody(token));
+        return;
+      }
+      let raw = "";
+      request.on("data", (chunk) => { raw += chunk; });
+      request.on("end", () => {
+        const body = JSON.parse(raw);
+        projectConsents[token] = body.granted ? body.notice_version : null;
+        response.writeHead(204).end();
+      });
+    } else if (token === "off-token" && request.url === `/projects/${REVIEW_PROJECT}`) {
+      response.writeHead(403, { "content-type": "application/json" }).end(JSON.stringify({ error: { code: "forbidden" } }));
+    } else if (session !== undefined && request.url === `/projects/${REVIEW_PROJECT}/code-transfer-consent`) {
+      response.writeHead(500).end();
     } else if (session !== undefined && request.url === `/projects/${REVIEW_PROJECT}`) {
       response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
         project_id: REVIEW_PROJECT, repository_id: 1, branch: "main", generation: 1, connection_state: "active",
@@ -482,6 +512,54 @@ async function creationConsentFlow(browser) {
   return failed;
 }
 
+/** One project's consent: from the project's navigation, given and withdrawn, also while suspended. */
+async function projectConsentFlow(browser) {
+  let failed = 0;
+  const check = (ok, message) => {
+    if (!ok) {
+      failed += 1;
+      write(`FAIL project consent flow: ${message}`);
+    }
+  };
+  Object.assign(codeConsents["good-token"], { granted: true, notice_version: 4 });
+  projectConsents["good-token"] = null;
+  const context = await browser.newContext({ viewport: { width: 390, height: 800 } });
+  await context.addCookies([{ name: "unfolding_session", value: "good-token", url: WEB }]);
+  const page = await context.newPage();
+  const main = page.locator("main");
+  const withdraw = page.getByRole("button", { name: "이 프로젝트의 동의 철회" });
+
+  await page.goto(`${WEB}/projects/${REVIEW_PROJECT}`);
+  await page.getByRole("link", { name: "코드 전송 동의" }).click();
+  const box = page.getByRole("checkbox");
+  await box.waitFor({ timeout: 5000 }).catch(() => {});
+  check((await box.count()) === 1 && !(await box.isChecked()), "the box is missing or checked by default");
+  await box.check();
+  await page.getByRole("button", { name: "동의 저장" }).click();
+  await withdraw.waitFor({ timeout: 5000 }).catch(() => {});
+  check(projectConsents["good-token"] !== null, "the consent was not saved");
+  check((await main.innerText()).includes("동의를 저장했습니다"), "the saved consent is not announced");
+  await withdraw.click();
+  await box.waitFor({ timeout: 5000 }).catch(() => {});
+  check(projectConsents["good-token"] === null, "one click did not withdraw");
+  check(codeConsents["good-token"].granted, "the project's withdrawal touched the user's consent");
+  check(!(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)), "page scrolls horizontally at 390px");
+
+  await context.addCookies([{ name: "unfolding_session", value: "off-token", url: WEB }]);
+  await page.goto(`${WEB}/projects/${REVIEW_PROJECT}`);
+  await page.getByRole("link", { name: "코드 전송 동의" }).click();
+  await withdraw.click({ timeout: 5000 }).catch(() => {});
+  await page.getByText("동의를 철회했습니다").waitFor({ timeout: 5000 }).catch(() => {});
+  check(projectConsents["off-token"] === null, "a suspended project blocked the withdrawal");
+
+  await context.addCookies([{ name: "unfolding_session", value: "long-token", url: WEB }]);
+  await page.goto(`${WEB}${CONSENT_PATH}`);
+  await withdraw.waitFor({ timeout: 5000 }).catch(() => {});
+  check((await withdraw.count()) === 1, "a failed read blocked the withdrawal");
+  await context.close();
+  return failed;
+}
+
 const api = await startFakeApi();
 const web = await startWeb();
 const browser = await chromium.launch(
@@ -532,6 +610,7 @@ try {
   failures += await reviewFlow(browser);
   failures += await settingsFlow(browser);
   failures += await creationConsentFlow(browser);
+  failures += await projectConsentFlow(browser);
 } finally {
   await browser.close();
   web.kill();

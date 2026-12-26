@@ -20,5 +20,5 @@ test("states provider deletion only as the provider's own statement", () => {
 // then update both values here.
 test("a changed text needs a new version", () => {
   const digest = createHash("sha256").update(JSON.stringify(TRANSFER_NOTICE)).digest("hex").slice(0, 16);
-  assert.deepEqual([TRANSFER_NOTICE_VERSION, digest], [3, "65d0eb824edfd655"]);
+  assert.deepEqual([TRANSFER_NOTICE_VERSION, digest], [4, "85614bb5e4ffa2f2"]);
 });

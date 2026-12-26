@@ -1,16 +1,13 @@
 import type { ConsentWrite } from "@/shared/api";
 
-export const CODE_CONSENT_RESULTS = [
-  "granted",
-  "withdrawn",
-  "unchecked",
-  "grant-refused",
-  "withdraw-refused",
-  "unknown",
-] as const;
-
 /** What the settings page says after a submit. Never the state itself: that is read again. */
-export type CodeConsentResult = (typeof CODE_CONSENT_RESULTS)[number];
+export type CodeConsentResult =
+  | "granted"
+  | "withdrawn"
+  | "unchecked"
+  | "grant-refused"
+  | "withdraw-refused"
+  | "unknown";
 
 /** Both boxes start unchecked; the consent box carries the version of the text shown. */
 export function bothChecked(form: { consent: unknown; age: unknown }, currentNotice: number): boolean {

@@ -22,6 +22,7 @@ use unfolding_app::analysis_interpretation::Interpretation;
 use unfolding_app::worker::JobError;
 use unfolding_domain::ai::budget::Limits;
 use unfolding_domain::ai::{ChatRequest, Completion, Pricing, Provider, ProviderError, Usage};
+use unfolding_domain::analysis::incremental::file_inventory::FileInventory;
 use unfolding_domain::analysis::interpretation::{mapper, summary};
 use unfolding_domain::consent::{Attestations, ConsentItem, ConsentStore, Gate};
 use unfolding_domain::source::{
@@ -287,7 +288,8 @@ async fn one_run_on_a_fixture_sha_publishes_a_snapshot(pool: PgPool) {
     let published = current(&pool, owner, id).await.unwrap().unwrap();
     assert_eq!(published.target_sha, SHA_A);
     assert_eq!(published.analyzer_version, ANALYZER_VERSION);
-    let manifest = &published.results[0];
+    let stage = |name: &str| published.results.iter().find(|r| r.stage == name).unwrap();
+    let manifest = stage("manifest");
     assert_eq!(
         (manifest.stage.as_str(), manifest.schema_version.as_str()),
         ("manifest", "manifest-v1")
@@ -314,7 +316,7 @@ async fn one_run_on_a_fixture_sha_publishes_a_snapshot(pool: PgPool) {
         "secret must not be stored"
     );
     // route 단계: 같은 SHA의 소스에서 Route를 찾고 manifest 선언만 있는 프레임워크도 남긴다.
-    let routes = &published.results[1];
+    let routes = stage("routes");
     assert_eq!(routes.stage, "routes");
     assert_eq!(routes.schema_version, "route-rules-v3");
     let found = &routes.result["routes"];
@@ -333,6 +335,27 @@ async fn one_run_on_a_fixture_sha_publishes_a_snapshot(pool: PgPool) {
     assert_eq!(status("express").as_deref(), Some("registered"));
     assert_eq!(status("nextjs").as_deref(), Some("manifest_only"));
     assert_eq!(status("fastapi"), None);
+    // 파일 목록 단계(#411): 소스 읽기가 다루지 않는 파일도 경로와 blob SHA로 남는다.
+    let inventory = stage("file_inventory");
+    assert_eq!(inventory.schema_version, "file-inventory-v1");
+    let files = FileInventory::files_from(&inventory.schema_version, &inventory.result).unwrap();
+    let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            "README.md",
+            "package-lock.json",
+            "package.json",
+            "poetry.lock",
+            "src/main.rs",
+            "src/server.js",
+        ]
+    );
+    // git hash-object로 확인한 값.
+    assert_eq!(
+        files[4].blob_sha,
+        "e71fdf55421d043f171eba8c32329338498cad17"
+    );
     assert_eq!(entries(&base), 0, "workspace must be removed");
 
     // 같은 프로젝트·SHA는 다시 넣지 않는다.
@@ -736,7 +759,7 @@ async fn an_analysis_without_ai_needs_no_consent_and_does_not_block_a_later_one(
     let first = current(&pool, owner, id).await.unwrap().unwrap();
     assert_eq!(first.target_sha, SHA_A);
     let stages: Vec<_> = first.results.iter().map(|r| r.stage.as_str()).collect();
-    assert_eq!(stages, ["manifest", "routes"]);
+    assert_eq!(stages, ["file_inventory", "manifest", "routes"]);
     assert!(candidates(&pool, id).await.is_empty());
     assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
     let reserved: i64 = sqlx::query_scalar("SELECT count(*) FROM ai_usage")

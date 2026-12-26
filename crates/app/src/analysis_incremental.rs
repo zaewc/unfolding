@@ -110,6 +110,8 @@ where
 const fn reason_code(reason: Reason) -> &'static str {
     match reason {
         Reason::SameSha => "same_sha",
+        Reason::TargetBehindBaseline => "target_behind_baseline",
+        Reason::BranchRewound => "branch_rewound",
         Reason::PipelineVersionChanged => "pipeline_version_changed",
         Reason::BranchChanged => "branch_changed",
         Reason::BaselineSnapshotMissing => "baseline_snapshot_missing",
@@ -170,6 +172,10 @@ impl<L: Locator, A: Ancestry, S: CommitArchiveSource + Send + Sync> IncrementalA
                 target_sha: &payload.sha,
                 baseline_snapshot_exists: baseline.is_some(),
                 is_ancestor: comparison.is_ancestor,
+                // 뒤처진 대상과 branch head 확인은 `Ancestry`가 알려 줄 때 채운다(#606 다음 PR).
+                // 그 전에는 뒤처진 대상도 지금처럼 `baseline_not_ancestor`로 전체 분석에 넘긴다.
+                target_is_ancestor: false,
+                target_is_branch_head: false,
                 compare_commit_count: comparison.commit_count,
                 pipeline_version_baseline: base_version,
             },

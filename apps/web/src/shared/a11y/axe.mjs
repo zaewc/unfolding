@@ -47,6 +47,19 @@ const pathsBody = () => JSON.stringify({
   progress: { completed_concepts: [], needs_reverification: [] },
 });
 
+// The user's code transfer consent (crates/app/src/consent.rs). good-token's changes in the flow check.
+const codeConsents = {
+  "good-token": { granted: false, available: true, notice_version: null },
+  "linked-token": { granted: true, available: true, notice_version: 3 },
+  "noinstall-token": { granted: false, available: false, notice_version: null },
+  // Consented to an older notice, then the switch went off. The flow check withdraws it.
+  "off-token": { granted: true, available: false, notice_version: 2 },
+};
+const consentsBody = (token) => {
+  const code = codeConsents[token];
+  return JSON.stringify({ generation: 0, items: [{ item: "ai_code", ...code, usable: code.granted && code.available }] });
+};
+
 const SCENES = [
   { name: "signed-out", path: "/" },
   { name: "login-cancelled", path: "/?login=cancelled" },
@@ -68,6 +81,13 @@ const SCENES = [
   { name: "connect-invalid", path: "/connect/github?result=invalid", cookie: "good-token" },
   { name: "connect-app-unavailable", path: "/connect/github?result=app-unavailable", cookie: "good-token" },
   { name: "connect-refused", path: "/connect/github?result=refused", cookie: "good-token" },
+  { name: "settings-signed-out", path: "/settings" },
+  { name: "settings-unavailable", path: "/settings", cookie: "long-token" },
+  { name: "settings-open", path: "/settings", cookie: "good-token" },
+  { name: "settings-unchecked", path: "/settings?result=unchecked", cookie: "good-token" },
+  { name: "settings-granted", path: "/settings?result=granted", cookie: "linked-token" },
+  { name: "settings-switch-off", path: "/settings", cookie: "noinstall-token" },
+  { name: "settings-granted-switch-off", path: "/settings", cookie: "off-token" },
   { name: "review", path: REVIEW_PATH, cookie: "good-token" },
   { name: "project-overview", path: `/projects/${REVIEW_PROJECT}`, cookie: "good-token" },
   { name: "connect-connected", path: "/connect/github?result=connected", cookie: "good-token" },
@@ -98,6 +118,7 @@ function startFakeApi() {
     "good-token": { user_id: "u-1", login: "zaewc" },
     "linked-token": { user_id: "u-4", login: "zaewc" },
     "noinstall-token": { user_id: "u-3", login: "zaewc" },
+    "off-token": { user_id: "u-5", login: "zaewc" },
     "long-token": {
       user_id: "u-2",
       login: "a-very-long-github-user-name-that-must-wrap-or-truncate-without-breaking-the-layout",
@@ -145,6 +166,25 @@ function startFakeApi() {
         reviewOverrides.push(body);
         response.writeHead(200, { "content-type": "application/json" }).end(reviewBody());
       });
+    } else if (request.url === "/consents" && codeConsents[token] !== undefined) {
+      response.writeHead(200, { "content-type": "application/json" }).end(consentsBody(token));
+    } else if (request.url === "/consents" && session !== undefined) {
+      response.writeHead(500).end();
+    } else if (request.url === "/consents/ai_code/grant" && request.method === "POST" && session !== undefined) {
+      let raw = "";
+      request.on("data", (chunk) => { raw += chunk; });
+      request.on("end", () => {
+        const body = JSON.parse(raw);
+        if (body.age_14_plus_confirmed !== true || !codeConsents[token].available) {
+          response.writeHead(400, { "content-type": "application/json" }).end("{}");
+          return;
+        }
+        Object.assign(codeConsents[token], { granted: true, notice_version: body.notice_version });
+        response.writeHead(200, { "content-type": "application/json" }).end(consentsBody(token));
+      });
+    } else if (request.url === "/consents/ai_code/withdraw" && request.method === "POST" && session !== undefined) {
+      codeConsents[token].granted = false;
+      response.writeHead(200, { "content-type": "application/json" }).end(consentsBody(token));
     } else if (request.url === "/auth/session" && token === "boom-token") {
       response.writeHead(500).end();
     } else if (request.url === "/auth/session" && session !== undefined) {
@@ -301,6 +341,57 @@ async function reviewFlow(browser) {
   return failed;
 }
 
+/** Code transfer consent: nothing is pre-checked, both boxes are needed, one click withdraws. */
+async function settingsFlow(browser) {
+  let failed = 0;
+  const check = (ok, message) => {
+    if (!ok) {
+      failed += 1;
+      write(`FAIL settings flow: ${message}`);
+    }
+  };
+  const context = await browser.newContext({ viewport: { width: 390, height: 800 } });
+  await context.addCookies([{ name: "unfolding_session", value: "good-token", url: WEB }]);
+  const page = await context.newPage();
+  await page.goto(WEB);
+  await page.getByRole("link", { name: "설정" }).click();
+  const boxes = page.getByRole("checkbox");
+  await boxes.first().waitFor({ timeout: 5000 }).catch(() => {});
+  check((await boxes.count()) === 2, "the two boxes are missing");
+  check((await page.getByRole("checkbox", { checked: true }).count()) === 0, "a box is checked by default");
+
+  const save = page.getByRole("button", { name: "동의 저장" });
+  await boxes.first().check();
+  await save.click();
+  check(!codeConsents["good-token"].granted, "one box was enough to consent");
+  await boxes.nth(1).check();
+  await save.click();
+  const withdraw = page.getByRole("button", { name: "동의 철회" });
+  await withdraw.waitFor({ timeout: 5000 }).catch(() => {});
+  check(codeConsents["good-token"].granted, "the consent was not saved");
+  check((await page.locator("main [role=status]").allInnerTexts()).join(" ").includes("동의를 저장했습니다"), "the saved consent is not announced");
+
+  await withdraw.click();
+  await save.waitFor({ timeout: 5000 }).catch(() => {});
+  check(!codeConsents["good-token"].granted, "one click did not withdraw");
+  check((await page.locator("main").innerText()).includes("다시 동의하면"), "consenting again does not warn about project consents");
+  check((await page.getByRole("checkbox", { checked: true }).count()) === 0, "a box stays checked after withdrawing");
+
+  await page.goto(`${WEB}/settings?result=granted`);
+  check(!(await page.locator("main").innerText()).includes("동의를 저장했습니다"), "a success line shows without a consent");
+  check(!(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)), "page scrolls horizontally at 390px");
+
+  await context.addCookies([{ name: "unfolding_session", value: "off-token", url: WEB }]);
+  await page.goto(`${WEB}/settings`);
+  check((await page.locator("main").innerText()).includes("안내가 바뀌었습니다"), "a changed notice is not mentioned");
+  await withdraw.click();
+  await page.getByText("준비 중").waitFor({ timeout: 5000 }).catch(() => {});
+  check(!codeConsents["off-token"].granted, "a closed switch blocked the withdrawal");
+  check((await boxes.count()) === 0, "a closed switch still offers a consent");
+  await context.close();
+  return failed;
+}
+
 const api = await startFakeApi();
 const web = await startWeb();
 const browser = await chromium.launch(
@@ -349,6 +440,7 @@ try {
   }
   failures += await connectionFlow(browser);
   failures += await reviewFlow(browser);
+  failures += await settingsFlow(browser);
 } finally {
   await browser.close();
   web.kill();

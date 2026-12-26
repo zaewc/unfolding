@@ -6,11 +6,13 @@ use unfolding_domain::ai::output::StageError;
 use unfolding_domain::ai::*;
 use unfolding_domain::analysis::extraction::graph::{External, ModuleGraph};
 use unfolding_domain::analysis::extraction::inventory::{Config, Entry, EntryType, inventory};
+use unfolding_domain::analysis::extraction::manifest::{SourceFile as ManifestFile, extract};
 use unfolding_domain::analysis::interpretation::feature::{Feature, Reference};
 use unfolding_domain::analysis::interpretation::mapper::Settings;
 use unfolding_domain::analysis::interpretation::summary::SourceFile;
 use unfolding_domain::analysis::interpretation::technology::*;
 use unfolding_domain::analysis::review::EvidenceLevel;
+use unfolding_domain::analysis::technology_versions::link;
 use unfolding_domain::consent::{ConsentItem, Gate, TransferPermit};
 
 /// 정해 둔 응답을 돌려주고 사용자 메시지를 남긴다.
@@ -274,6 +276,81 @@ async fn request_carries_external_imports_and_supported_features() {
     assert_eq!(
         sent["features"],
         serde_json::json!([{ "name": "Load items", "evidence": ["src/store.js:1-1"] }])
+    );
+}
+
+/// #402: 버전 연결은 기술 등급을 정한 import를 그대로 따르고 다른 import로 잇지 않는다.
+#[tokio::test]
+async fn the_version_link_uses_the_import_that_graded_the_technology() {
+    // 1번 줄 `react-dom`은 React 인용 범위 안이고, 2번 줄 `react`는 밖이다.
+    let graph = ModuleGraph {
+        external: vec![
+            External {
+                from: "src/index.js".into(),
+                line: 1,
+                module: "react-dom".into(),
+            },
+            External {
+                from: "src/index.js".into(),
+                line: 2,
+                module: "react".into(),
+            },
+        ],
+        ..ModuleGraph::default()
+    };
+    let reply = serde_json::json!({
+        "technologies": [
+            { "name": "React", "usage": "renders", "evidence": ["src/index.js:1"] },
+            { "name": "React DOM", "usage": "renders", "evidence": ["src/index.js:2"] },
+            { "name": "Redux", "usage": "state", "evidence": ["src/index.js:1"] },
+        ],
+        "patterns": [],
+    });
+    let (analysis, _) = run(reply, 10_000, &files(), &graph, &[]).await;
+    let technologies = analysis.unwrap().technologies;
+    let levels: Vec<_> = technologies.iter().map(|claim| claim.level).collect();
+    assert_eq!(
+        levels,
+        [
+            EvidenceLevel::Direct,
+            EvidenceLevel::Partial,
+            EvidenceLevel::Insufficient
+        ]
+    );
+
+    let manifest = extract(&[ManifestFile {
+        path: "package.json",
+        content: r#"{"dependencies":{"react":"^18.2.0","react-dom":"^18.2.0"}}"#,
+    }]);
+    let linked = link(
+        technologies
+            .iter()
+            .map(|claim| (claim.name.as_str(), claim)),
+        &manifest.manifests,
+        &manifest.dependencies,
+        &graph,
+    );
+    let via: Vec<_> = linked
+        .iter()
+        .flat_map(|t| {
+            t.manifest_links.iter().map(|l| {
+                (
+                    t.technology.as_str(),
+                    l.package.as_str(),
+                    l.via.path.as_str(),
+                    l.via.module.as_str(),
+                )
+            })
+        })
+        .collect();
+    // React는 1번 줄 `react-dom`으로 Direct이므로 그 import만 잇고 2번 줄 `react`는 잇지 않는다.
+    // React DOM은 범위 밖의 같은 import로 Partial이다. Redux는 잇지 않는다.
+    assert_eq!(
+        via,
+        [
+            ("React", "react-dom", "src/index.js", "react-dom"),
+            ("React DOM", "react-dom", "src/index.js", "react-dom"),
+        ]
     );
 }
 

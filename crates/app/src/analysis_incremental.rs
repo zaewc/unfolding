@@ -238,7 +238,7 @@ impl<L: Locator, A: Ancestry, S: CommitArchiveSource + Send + Sync> IncrementalA
             analyzer_version: ANALYZER_VERSION.into(),
             config_hash: EMPTY_CONFIG_HASH.into(),
             job: Some(job),
-            results: vec![manifest, parsed.routes, base],
+            results: vec![manifest.stage, parsed.routes, base],
             code_transfer_consent: consent,
             candidates: Vec::new(),
         };

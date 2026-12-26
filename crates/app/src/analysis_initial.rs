@@ -1,6 +1,7 @@
 //! 최초 분석 job `analysis_initial` (#428). 고정 SHA의 소스를 작업 공간에 가져와 게시
 //! snapshot을 저장한다. 단계는 manifest(#401)와 routes(#405)이고, AI 단계 설정이 있으면 요약·기능
-//! 매핑·기술 분석으로 후보를 만들어 같은 게시에 넣는다(#500, [`Interpretation`]).
+//! 매핑·기술 분석으로 후보를 만들어 같은 게시에 넣는다(#500, [`Interpretation`]). 이때 기술 후보의
+//! manifest 버전 연결도 단계 `technology_versions`로 남긴다(#402).
 //!
 //! job은 자동으로 넣지 않는다(zaewc 2026-12-10, #114): 실제 코드 분석은 #99·#101 게이트가
 //! 열려 있어 동의 지점이 필요하다. 저장소 이름·설치 token을 찾는 운영 `Locator`는
@@ -28,7 +29,7 @@ use crate::worker::{JobError, Registry};
 
 pub const JOB_KIND: &str = "analysis_initial";
 /// 분석 단계가 바뀌면 올린다. snapshot 식별의 일부다.
-pub const ANALYZER_VERSION: &str = "analysis-v3";
+pub const ANALYZER_VERSION: &str = "analysis-v4";
 /// AI 단계 없이 만든 snapshot의 설정. 빈 설정의 SHA-256이다.
 pub const EMPTY_CONFIG_HASH: &str =
     "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
@@ -167,7 +168,7 @@ impl<L: Locator, S: CommitArchiveSource + Send + Sync, P: Provider + Sync>
             Some(_) => AI_CONFIG_HASH,
             None => EMPTY_CONFIG_HASH,
         };
-        let candidates = match ai {
+        let (candidates, technology_versions) = match ai {
             Some(ai) => {
                 let target = Target {
                     owner_id,
@@ -176,11 +177,20 @@ impl<L: Locator, S: CommitArchiveSource + Send + Sync, P: Provider + Sync>
                     job,
                     files: &parsed.files,
                     graph: &parsed.graph,
+                    manifests: &manifest.manifests,
+                    dependencies: &manifest.dependencies,
                 };
-                ai.candidates(&self.pool, &target).await?
+                let interpreted = ai.candidates(&self.pool, &target).await?;
+                (
+                    interpreted.candidates,
+                    Some(interpreted.technology_versions),
+                )
             }
-            None => Vec::new(),
+            None => (Vec::new(), None),
         };
+        // AI 단계가 없으면 기술 후보도 없으므로 `technology_versions` 단계를 남기지 않는다.
+        let mut results = vec![manifest.stage, parsed.routes];
+        results.extend(technology_versions);
         let snapshot = NewSnapshot {
             project_id,
             generation: payload.generation,
@@ -188,7 +198,7 @@ impl<L: Locator, S: CommitArchiveSource + Send + Sync, P: Provider + Sync>
             analyzer_version: ANALYZER_VERSION.into(),
             config_hash: config_hash.into(),
             job: Some(job),
-            results: vec![manifest, parsed.routes],
+            results,
             code_transfer_consent: consent,
             candidates,
         };

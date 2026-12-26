@@ -9,9 +9,9 @@
 use std::path::Path;
 
 use unfolding_adapters::analysis::graph_stage::{Parsed, routes_and_graph};
-use unfolding_adapters::analysis::manifest_stage::{StageError, manifest_stage};
+use unfolding_adapters::analysis::manifest_stage::{Extracted, StageError, manifest_stage};
 use unfolding_adapters::analysis::route_stage::declared_from_manifest;
-use unfolding_adapters::analysis_snapshots::{self, JobRef, Publish, StageResult};
+use unfolding_adapters::analysis_snapshots::{self, JobRef, Publish};
 use unfolding_adapters::commit_source::{SourceWorkspace, collect_commit_source};
 use unfolding_adapters::db::PgPool;
 use unfolding_adapters::project_code_consent;
@@ -73,7 +73,8 @@ pub(crate) async fn start(
 /// 지워지므로, 게시가 끝날 때까지 들고 있다가 버린다(#101 원본 소스 정책).
 pub(crate) struct Collected {
     pub workspace: SourceWorkspace,
-    pub manifest: StageResult,
+    /// manifest 단계 결과와 같은 추출의 타입 있는 manifest·의존성(#402). 타입 있는 값은 저장하지 않는다.
+    pub manifest: Extracted,
     /// route 단계 결과, 모듈 그래프, 마스킹된 소스. 그래프와 소스는 저장하지 않는다.
     pub parsed: Parsed,
 }
@@ -100,7 +101,7 @@ pub(crate) async fn collect_and_parse<S: CommitArchiveSource>(
         })?;
     // route 단계는 manifest 단계의 직접 의존성을 `declared`로 받는다. 같은 파싱으로 모듈
     // 그래프와 마스킹된 소스도 만든다.
-    let declared = declared_from_manifest(&manifest.result);
+    let declared = declared_from_manifest(&manifest.stage.result);
     let root = workspace.path().to_path_buf();
     let parsed = tokio::task::spawn_blocking(move || routes_and_graph(&root, &declared))
         .await

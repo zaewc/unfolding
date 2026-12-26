@@ -382,6 +382,8 @@ async fn record_consent<P>(
     .await
     .map_err(|error| match error {
         ConsentRecordError::UserConsentMissing => ErrorKind::ConsentRequired,
+        // Deletion started after the owner check. A repeat gets the settled answer.
+        ConsentRecordError::ProjectGone => ErrorKind::DeletionPending,
         ConsentRecordError::Unavailable => ErrorKind::Internal,
     })
 }

@@ -17,6 +17,8 @@ use crate::consent_store::PgConsentStore;
 pub enum ConsentRecordError {
     /// Granting needs the user's own `AiCode` consent to be usable now.
     UserConsentMissing,
+    /// The Project is being deleted or already is; nothing was recorded.
+    ProjectGone,
     Unavailable,
 }
 
@@ -25,7 +27,9 @@ fn unavailable<E>(_: E) -> ConsentRecordError {
 }
 
 /// Records a grant or a withdrawal for the Project. A grant is refused unless the
-/// user's `AiCode` consent is usable right now; a withdrawal never needs anything.
+/// user's `AiCode` consent is usable right now; a withdrawal never needs that. The Project
+/// row is locked while the row is written, so a deletion that finishes first leaves no
+/// consent behind on the tombstone.
 pub async fn record(
     pool: &PgPool,
     gate: &Gate,
@@ -46,10 +50,12 @@ pub async fn record(
     } else {
         None
     };
-    sqlx::query(
+    let written = sqlx::query(
         "INSERT INTO project_code_transfer_consents
            (project_id, user_id, granted, notice_version, user_ai_code_revision)
-         VALUES ($1, $2, $3, $4, $5)",
+         SELECT p.id, $2, $3, $4, $5 FROM projects p
+         WHERE p.id = $1 AND p.connection_state NOT IN ('deleting', 'deleted')
+         FOR SHARE",
     )
     .bind(project)
     .bind(user)
@@ -58,7 +64,11 @@ pub async fn record(
     .bind(revision)
     .execute(pool)
     .await
-    .map_err(unavailable)?;
+    .map_err(unavailable)?
+    .rows_affected();
+    if written == 0 {
+        return Err(ConsentRecordError::ProjectGone);
+    }
     Ok(())
 }
 

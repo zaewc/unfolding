@@ -28,7 +28,8 @@ use crate::worker::{JobError, Registry};
 
 pub const JOB_KIND: &str = "analysis_initial";
 /// 분석 단계가 바뀌면 올린다. snapshot 식별의 일부다.
-pub const ANALYZER_VERSION: &str = "analysis-v3";
+/// `analysis-v4`: 파일 목록 단계(#411).
+pub const ANALYZER_VERSION: &str = "analysis-v4";
 /// AI 단계 없이 만든 snapshot의 설정. 빈 설정의 SHA-256이다.
 pub const EMPTY_CONFIG_HASH: &str =
     "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
@@ -153,6 +154,7 @@ impl<L: Locator, S: CommitArchiveSource + Send + Sync, P: Provider + Sync>
             workspace,
             manifest,
             parsed,
+            inventory,
         } = stages::collect_and_parse(
             &self.source,
             &commit,
@@ -188,7 +190,7 @@ impl<L: Locator, S: CommitArchiveSource + Send + Sync, P: Provider + Sync>
             analyzer_version: ANALYZER_VERSION.into(),
             config_hash: config_hash.into(),
             job: Some(job),
-            results: vec![manifest, parsed.routes],
+            results: vec![manifest, parsed.routes, inventory],
             code_transfer_consent: consent,
             candidates,
         };

@@ -1,7 +1,7 @@
 # 저장소 분석과 증분 갱신
 
 > **[제안]** 결정적 추출 → 근거 기반 AI 해석 → 검증 → 사용자 확인 → 학습 갱신 파이프라인.
-> 범위: 최초/증분 분석 계약·게시 snapshot 저장(최초 job은 manifest·routes 단계 결과와, AI 단계가 설정되면 기능·기술 후보 포함)·캐시·예외 처리. 지원 언어·성능·정확도는 실험 전이며, 파일 요약 캐시 적중률만 골든 이력으로 쟀다. Go import 그래프는 한 저장소의 간선·외부 import 개수만 로컬에서 봤고 정확도는 재지 않았다.
+> 범위: 최초/증분 분석 계약·게시 snapshot 저장(최초 job은 manifest·routes·파일 목록 단계 결과와, AI 단계가 설정되면 기능·기술 후보 포함)·캐시·예외 처리. 지원 언어·성능·정확도는 실험 전이며, 파일 요약 캐시 적중률만 골든 이력으로 쟀다. Go import 그래프는 한 저장소의 간선·외부 import 개수만 로컬에서 봤고 정확도는 재지 않았다.
 > 기준: PRD R03–R06·R10·R14, [도메인 모델](domain-model.md).
 
 ## 최초 분석 계약
@@ -121,6 +121,8 @@ Feature Mapper와 같은 순서·한도로 코드를 보내고, 보낸 파일의
 완료 baseline과 target 비교 → 변경 blob/rename/delete 추출 → 역참조 graph로 영향 후보 확장 →
 관련 기능·기술·모듈·레슨을 stale 표시 → 필요한 단계 재분석 → 새 snapshot/lesson 버전 검증·게시.
 공통 인증 변경은 인증을 호출하는 API까지 추적하되 영향 없음이 증명되지 않으면 보수적으로 stale 처리한다.
+
+**[확인]** 2026-12-26 #411 PR A(코드·통합 테스트 확인): 최초·증분 job 모두 [`file_inventory`](../../crates/adapters/src/analysis/file_inventory_stage.rs) 단계(`file-inventory-v1`, `{file_count, files: [{path, blob_sha}]}`)를 남긴다. 변경 파일은 기준선 snapshot의 목록과 대상 SHA의 목록을 비교해 만든다(`file_inventory::changes`, rename은 `deleted`+`added`, [소유자 결정](https://github.com/zaewc/unfolding/issues/411#issuecomment-8085769062) (c)). 범위는 graph 모듈 목록과 같고(1 MB 초과·UTF-8 아닌 파일과 manifest·lock·설정 파일 포함), secret 파일 이름과 사용자 제외만 뺀다. 목록이 1 MB를 넘으면 job을 실패시키지 않고 `omitted: "too_large"`만 남기며, 기준선에 목록이 없거나 생략됐으면 증분 job은 전체 분석으로 넘긴다. 단계가 늘어 `ANALYZER_VERSION`을 `analysis-v4`로 올렸다. 목록은 snapshot 단계 결과라 snapshot과 함께 지워지고, 경로·blob SHA는 이미 `routes` 결과와 후보 근거 참조에도 남는 형식이다(보관은 기존 snapshot 정책을 따른다, 같은 소유자 결정). 영향 집합 연결은 PR B다.
 
 **[제안]** 재사용 가능한 단계는 그대로 두고, 변경 없는 blob도 의존 graph가 바뀌면 의미 해석을
 갱신한다. 게시 포인터 교체는 generation과 target 검증 후 원자적으로 수행한다. 여러 target을

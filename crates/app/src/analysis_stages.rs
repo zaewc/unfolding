@@ -1,13 +1,14 @@
 //! 분석 job들이 함께 쓸 단계(#574). 지금 호출자는 최초 분석(`analysis_initial`)이고, 증분 분석
 //! job(#574 후속 PR)이 같은 순서로 부를 예정이다: [`start`]로 차단·generation·lease와 코드 전송 동의 기록을 확인하고, [`collect_and_parse`]로
-//! 고정 SHA의 소스를 가져와 AI 없는 단계(manifest, routes, graph)를 실행한 뒤, 게시 결과를
-//! [`finish`]로 job 결과로 바꾼다.
+//! 고정 SHA의 소스를 가져와 AI 없는 단계(manifest, routes, graph, 파일 목록)를 실행한 뒤,
+//! 게시 결과를 [`finish`]로 job 결과로 바꾼다.
 //!
 //! 로그와 job 오류에는 안정 코드만 남기고 payload·저장소 이름·token은 남기지 않는다. 저장소
 //! 내용은 데이터로만 읽는다.
 
 use std::path::Path;
 
+use unfolding_adapters::analysis::file_inventory_stage::file_inventory_stage;
 use unfolding_adapters::analysis::graph_stage::{Parsed, routes_and_graph};
 use unfolding_adapters::analysis::manifest_stage::{StageError, manifest_stage};
 use unfolding_adapters::analysis::route_stage::declared_from_manifest;
@@ -76,9 +77,11 @@ pub(crate) struct Collected {
     pub manifest: StageResult,
     /// route 단계 결과, 모듈 그래프, 마스킹된 소스. 그래프와 소스는 저장하지 않는다.
     pub parsed: Parsed,
+    /// 파일 경로와 blob SHA 목록(#411). 다음 증분 분석이 기준선으로 비교한다.
+    pub inventory: StageResult,
 }
 
-/// 소스를 작업 공간에 가져와 manifest(#401)와 routes·graph(#405) 단계를 실행한다.
+/// 소스를 작업 공간에 가져와 manifest(#401), routes·graph(#405), 파일 목록(#411) 단계를 실행한다.
 pub(crate) async fn collect_and_parse<S: CommitArchiveSource>(
     source: &S,
     commit: &CommitRef,
@@ -109,10 +112,17 @@ pub(crate) async fn collect_and_parse<S: CommitArchiveSource>(
             StageError::Io => fail("route_stage_failed", true),
             StageError::TooLarge => fail("route_result_too_large", false),
         })?;
+    // 파일 목록은 크기를 넘어도 실패하지 않고 생략 표시만 남긴다(#411).
+    let root = workspace.path().to_path_buf();
+    let inventory = tokio::task::spawn_blocking(move || file_inventory_stage(&root))
+        .await
+        .map_err(|_| fail("file_inventory_stage_failed", true))?
+        .map_err(|_| fail("file_inventory_stage_failed", true))?;
     Ok(Collected {
         workspace,
         manifest,
         parsed,
+        inventory,
     })
 }
 

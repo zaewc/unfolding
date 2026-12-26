@@ -19,12 +19,16 @@ use unfolding_app::analysis_incremental::{
 };
 use unfolding_app::analysis_initial::{self, ANALYZER_VERSION, EMPTY_CONFIG_HASH, Locator};
 use unfolding_app::worker::JobError;
+use unfolding_domain::analysis::incremental::file_inventory::{self, FileInventory};
 use unfolding_domain::source::{
     CommitArchiveSource, CommitRef, FetchError, InstallationToken, SourceLimits,
 };
 
 const SHA_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SHA_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+/// 파일 목록이 결과 상한을 넘는 저장소의 SHA.
+const SHA_BIG: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+const SHA_C: &str = "cccccccccccccccccccccccccccccccccccccccc";
 /// 공급자 장애를 흉내 내는 SHA.
 const SHA_DOWN: &str = "dddddddddddddddddddddddddddddddddddddddd";
 
@@ -88,6 +92,9 @@ impl CommitArchiveSource for FixtureSource {
                 .await
                 .unwrap();
         }
+        if commit.sha() == SHA_BIG {
+            return Ok(big_archive());
+        }
         Ok(archive())
     }
 }
@@ -96,16 +103,33 @@ const PACKAGE_JSON: &str = r#"{"name":"fixture","dependencies":{"express":"^5.0.
 const SERVER_JS: &str = "const express = require(\"express\");\nconst app = express();\napp.get(\"/health\", (req, res) => res.send(\"ok\"));\n";
 
 fn archive() -> Vec<u8> {
+    tar_gz(&[
+        ("repo-sha/package.json".into(), PACKAGE_JSON.as_bytes()),
+        ("repo-sha/src/server.js".into(), SERVER_JS.as_bytes()),
+    ])
+}
+
+/// 파일 목록이 1 MB를 넘는 저장소(약 270바이트 × 4000개). 내용은 비어 있고 경로만 길다.
+fn big_archive() -> Vec<u8> {
+    let files: Vec<(String, &[u8])> = (0..4000)
+        .map(|i| {
+            (
+                format!("repo-sha/d/{i:05}-{}.txt", "x".repeat(190)),
+                &b""[..],
+            )
+        })
+        .collect();
+    tar_gz(&files)
+}
+
+fn tar_gz(files: &[(String, &[u8])]) -> Vec<u8> {
     let mut tar = tar::Builder::new(Vec::new());
-    for (path, data) in [
-        ("repo-sha/package.json", PACKAGE_JSON.as_bytes()),
-        ("repo-sha/src/server.js", SERVER_JS.as_bytes()),
-    ] {
+    for (path, data) in files {
         let mut header = tar::Header::new_gnu();
         header.set_mode(0o644);
         header.set_size(data.len() as u64);
         header.set_cksum();
-        tar.append_data(&mut header, path, data).unwrap();
+        tar.append_data(&mut header, path, *data).unwrap();
     }
     let mut gzip = GzEncoder::new(Vec::new(), Compression::default());
     gzip.write_all(&tar.into_inner().unwrap()).unwrap();
@@ -199,8 +223,28 @@ async fn project(pool: &PgPool) -> (Uuid, Uuid) {
     (owner_id, id)
 }
 
-/// 기준선 snapshot을 바로 게시한다.
+/// 기준선 snapshot을 파일 목록과 함께 바로 게시한다.
 async fn publish_baseline(pool: &PgPool, owner: Uuid, id: Uuid, sha: &str, version: &str) -> Uuid {
+    let inventory = StageResult {
+        stage: file_inventory::STAGE.into(),
+        schema_version: file_inventory::CONTRACT_VERSION.into(),
+        result: serde_json::json!({
+            "file_count": 1,
+            "files": [{"path": "package.json", "blob_sha": "a".repeat(40)}],
+        }),
+    };
+    publish_baseline_with(pool, owner, id, sha, version, Some(inventory)).await
+}
+
+/// 기준선 snapshot을 바로 게시한다. `inventory`가 `None`이면 파일 목록 단계가 없다(#411 전 snapshot).
+async fn publish_baseline_with(
+    pool: &PgPool,
+    owner: Uuid,
+    id: Uuid,
+    sha: &str,
+    version: &str,
+    inventory: Option<StageResult>,
+) -> Uuid {
     let snapshot = NewSnapshot {
         project_id: id,
         generation: 1,
@@ -208,11 +252,13 @@ async fn publish_baseline(pool: &PgPool, owner: Uuid, id: Uuid, sha: &str, versi
         analyzer_version: version.into(),
         config_hash: EMPTY_CONFIG_HASH.into(),
         job: None,
-        results: vec![StageResult {
+        results: std::iter::once(StageResult {
             stage: "manifest".into(),
             schema_version: "manifest-v1".into(),
             result: serde_json::json!({"manifests": [], "dependencies": [], "unsupported": []}),
-        }],
+        })
+        .chain(inventory)
+        .collect(),
         code_transfer_consent: None,
         candidates: Vec::new(),
     };
@@ -275,7 +321,10 @@ async fn one_run_between_two_shas_publishes_a_snapshot_with_its_baseline(pool: P
     assert_eq!(published.target_sha, SHA_B);
     assert_eq!(published.analyzer_version, ANALYZER_VERSION);
     let stages: Vec<&str> = published.results.iter().map(|r| r.stage.as_str()).collect();
-    assert_eq!(stages, ["incremental_base", "manifest", "routes"]);
+    assert_eq!(
+        stages,
+        ["file_inventory", "incremental_base", "manifest", "routes"]
+    );
     let recorded = published
         .results
         .iter()
@@ -298,6 +347,15 @@ async fn one_run_between_two_shas_publishes_a_snapshot_with_its_baseline(pool: P
         .find(|r| r.stage == "routes")
         .unwrap();
     assert_eq!(routes.result["routes"][0]["path"], "/health");
+    // 다음 증분 분석이 비교할 대상 SHA의 파일 목록.
+    let inventory = published
+        .results
+        .iter()
+        .find(|r| r.stage == file_inventory::STAGE)
+        .unwrap();
+    let files = FileInventory::files_from(&inventory.schema_version, &inventory.result).unwrap();
+    let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(paths, ["package.json", "src/server.js"]);
     assert_eq!(counters.compares.load(Ordering::SeqCst), 1);
     assert_eq!(counters.fetches.load(Ordering::SeqCst), 1);
     assert!(queued_initial(&pool, id).await.is_empty());
@@ -465,5 +523,70 @@ async fn a_cancelled_job_never_reaches_the_source(pool: PgPool) {
     assert_eq!(counters.compares.load(Ordering::SeqCst), 0);
     assert_eq!(counters.fetches.load(Ordering::SeqCst), 0);
     assert_eq!(snapshots_for(&pool, id, SHA_B).await, 0);
+    assert_eq!(entries(&base), 0);
+}
+
+/// #411: 기준선에 파일 목록 단계가 없거나(이 단계 전 snapshot) 생략 표시만 있으면 비교할 수 없어
+/// 판단이 증분이어도 전체 분석으로 넘긴다.
+async fn assert_full_without_a_file_list(pool: PgPool, inventory: Option<StageResult>) {
+    let base = workspace_base();
+    let (owner, id) = project(&pool).await;
+    let kept = publish_baseline_with(&pool, owner, id, SHA_A, ANALYZER_VERSION, inventory).await;
+    let claimed = enqueue_and_claim(&pool, owner, id, 1, SHA_B).await;
+    let (job, counters) = job(&pool, &base, id, ANCESTOR, false);
+    job.run(claimed).await.unwrap();
+    let published = current(&pool, owner, id).await.unwrap().unwrap();
+    assert_eq!(published.snapshot_id, kept, "the baseline stays published");
+    assert_handed_off(&pool, id, &base, &counters).await;
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn a_baseline_without_a_file_list_queues_the_full_analysis(pool: PgPool) {
+    assert_full_without_a_file_list(pool, None).await;
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn a_baseline_with_an_omitted_file_list_queues_the_full_analysis(pool: PgPool) {
+    let omitted = StageResult {
+        stage: file_inventory::STAGE.into(),
+        schema_version: file_inventory::CONTRACT_VERSION.into(),
+        result: serde_json::json!({"file_count": 20000, "omitted": "too_large"}),
+    };
+    assert_full_without_a_file_list(pool, Some(omitted)).await;
+}
+
+/// #411: 파일 목록이 결과 상한을 넘어도 분석은 실패하지 않고 생략 표시와 함께 게시되며, 그 다음
+/// 분석은 비교할 목록이 없어 전체 분석으로 넘어간다.
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn an_oversized_file_list_is_published_as_omitted_and_the_next_run_goes_full(pool: PgPool) {
+    let base = workspace_base();
+    let (owner, id) = project(&pool).await;
+    publish_baseline(&pool, owner, id, SHA_A, ANALYZER_VERSION).await;
+    let claimed = enqueue_and_claim(&pool, owner, id, 1, SHA_BIG).await;
+    let (job, counters) = job(&pool, &base, id, ANCESTOR, false);
+    job.run(claimed).await.unwrap();
+
+    let published = current(&pool, owner, id).await.unwrap().unwrap();
+    assert_eq!(published.target_sha, SHA_BIG);
+    let inventory = published
+        .results
+        .iter()
+        .find(|r| r.stage == file_inventory::STAGE)
+        .unwrap();
+    assert_eq!(
+        inventory.result,
+        serde_json::json!({"file_count": 4000, "omitted": "too_large"})
+    );
+    assert_eq!(entries(&base), 0);
+
+    let claimed = enqueue_and_claim(&pool, owner, id, 1, SHA_C).await;
+    job.run(claimed).await.unwrap();
+    assert_eq!(queued_initial(&pool, id).await, [SHA_C]);
+    assert_eq!(snapshots_for(&pool, id, SHA_C).await, 0);
+    assert_eq!(
+        counters.fetches.load(Ordering::SeqCst),
+        1,
+        "no source for a hand-off"
+    );
     assert_eq!(entries(&base), 0);
 }

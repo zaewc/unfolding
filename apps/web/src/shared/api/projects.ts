@@ -2,6 +2,7 @@
 // The response shapes follow the drafts in those issues and are not yet in
 // contracts/github-projects.md; anything that does not match is "unavailable".
 import { apiOrigin, cookieHeader, webOrigin } from "./api.ts";
+import { errorCode } from "./error-code.ts";
 
 const TIMEOUT_MS = 5000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -51,21 +52,6 @@ export type ProjectCreation =
   | { kind: "created" | "existing" | "reactivated"; projectId: string }
   | { kind: "consent-required" }
   | Failure;
-
-async function errorCode(response: Response): Promise<string | null> {
-  try {
-    const body: unknown = await response.json();
-    if (typeof body === "object" && body !== null && "error" in body) {
-      const { error } = body;
-      if (typeof error === "object" && error !== null && "code" in error) {
-        return typeof error.code === "string" ? error.code : null;
-      }
-    }
-  } catch {
-    // Not JSON: treated like any other unusable answer.
-  }
-  return null;
-}
 
 async function failure(response: Response): Promise<Failure> {
   switch (response.status) {

@@ -1,5 +1,4 @@
 import type { ProjectCreation } from "@/shared/api";
-import { TRANSFER_NOTICE_VERSION } from "./transfer-notice.ts";
 
 // Same shape as shared/api isUuid; repeated because node --test cannot resolve "@/".
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -21,19 +20,18 @@ const BRANCH = /^[^\s:~^?*[\\\u0000-\u001f\u007f]{1,255}$/;
  * carries the notice version that was shown; any other version means the user read a
  * different text. Anything malformed is rejected before calling the API.
  */
-export function parseSelection(input: {
-  integration: unknown;
-  repository: unknown;
-  branch: unknown;
-  consent: unknown;
-}): Selection | null {
+export function parseSelection(
+  input: { integration: unknown; repository: unknown; branch: unknown; consent: unknown },
+  /** The version of the notice on the screen now. */
+  currentNotice: number,
+): Selection | null {
   if (typeof input.integration !== "string" || !UUID.test(input.integration) || typeof input.repository !== "string") {
     return null;
   }
-  if (input.consent !== null && input.consent !== String(TRANSFER_NOTICE_VERSION)) {
+  if (input.consent !== null && input.consent !== String(currentNotice)) {
     return null;
   }
-  const noticeVersion = input.consent === null ? null : TRANSFER_NOTICE_VERSION;
+  const noticeVersion = input.consent === null ? null : currentNotice;
   const split = input.repository.indexOf(":");
   if (split <= 0) {
     return null;

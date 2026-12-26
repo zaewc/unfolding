@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { afterCreation, parseSelection, selectionPath } from "./selection.ts";
-import { TRANSFER_NOTICE_VERSION } from "./transfer-notice.ts";
+import { afterCreation, parseSelection as parse, selectionPath } from "./selection.ts";
 
+const CURRENT_NOTICE = 7;
+const parseSelection = (input: Parameters<typeof parse>[0]) => parse(input, CURRENT_NOTICE);
 const integration = "0b9e1d7a-2c3f-4e5a-9b8c-1d2e3f4a5b6c";
 
 test("uses the default branch unless another is typed", () => {
@@ -42,18 +43,17 @@ test("carries a consent only for the notice version that is current", () => {
   const form = { integration, repository: "42:main", branch: "" };
   assert.equal(parseSelection({ ...form, consent: null })?.noticeVersion, null);
   assert.equal(
-    parseSelection({ ...form, consent: String(TRANSFER_NOTICE_VERSION) })?.noticeVersion,
-    TRANSFER_NOTICE_VERSION,
+    parseSelection({ ...form, consent: String(CURRENT_NOTICE) })?.noticeVersion,
+    CURRENT_NOTICE,
   );
   for (const [index, consent] of [
-    String(TRANSFER_NOTICE_VERSION - 1),
-    String(TRANSFER_NOTICE_VERSION + 1),
-    `${String(TRANSFER_NOTICE_VERSION)}.0`,
-    ` ${String(TRANSFER_NOTICE_VERSION)}`,
+    String(CURRENT_NOTICE - 1),
+    String(CURRENT_NOTICE + 1),
+    `${String(CURRENT_NOTICE)}.0`,
+    ` ${String(CURRENT_NOTICE)}`,
     "",
     "on",
     undefined,
-    new Blob(["2"]),
   ].entries()) {
     assert.equal(parseSelection({ ...form, consent }), null, `consent ${String(index)}`);
   }

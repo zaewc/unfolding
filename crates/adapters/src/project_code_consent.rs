@@ -11,6 +11,7 @@ use sqlx::PgPool;
 use sqlx::types::Uuid;
 use unfolding_domain::consent::{ConsentItem, ConsentStore, Gate, TransferPermit};
 
+use crate::ai_provider_deletion::{self, Trigger};
 use crate::consent_store::PgConsentStore;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -29,7 +30,8 @@ fn unavailable<E>(_: E) -> ConsentRecordError {
 /// Records a grant or a withdrawal for the Project. A grant is refused unless the
 /// user's `AiCode` consent is usable right now; a withdrawal never needs that. The Project
 /// row is locked while the row is written, so a deletion that finishes first leaves no
-/// consent behind on the tombstone.
+/// consent behind on the tombstone. A withdrawal also records, in the same transaction,
+/// the provider deletion request for code already sent ([`ai_provider_deletion::record`]).
 pub async fn record(
     pool: &PgPool,
     gate: &Gate,
@@ -50,6 +52,7 @@ pub async fn record(
     } else {
         None
     };
+    let mut tx = pool.begin().await.map_err(unavailable)?;
     let written = sqlx::query(
         "INSERT INTO project_code_transfer_consents
            (project_id, user_id, granted, notice_version, user_ai_code_revision)
@@ -62,14 +65,20 @@ pub async fn record(
     .bind(granted)
     .bind(notice_version)
     .bind(revision)
-    .execute(pool)
+    .execute(&mut *tx)
     .await
     .map_err(unavailable)?
     .rows_affected();
     if written == 0 {
         return Err(ConsentRecordError::ProjectGone);
     }
-    Ok(())
+    if !granted {
+        // Same transaction: the withdrawal never commits without its provider request (#587).
+        ai_provider_deletion::record(&mut tx, user, Some(project), Trigger::CodeTransferWithdrawn)
+            .await
+            .map_err(unavailable)?;
+    }
+    tx.commit().await.map_err(unavailable)
 }
 
 /// The id of the Project's current consent row when it is a grant: what an analysis

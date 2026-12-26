@@ -60,6 +60,11 @@ const consentsBody = (token) => {
   return JSON.stringify({ generation: 0, items: [{ item: "ai_code", ...code, usable: code.granted && code.available }] });
 };
 
+const INTEGRATION = "0b6e3a52-7c1d-4a39-9b1f-1d2c3e4f5a6b";
+const SELECT_PATH = `/connect/github/${INTEGRATION}`;
+// Bodies of POST /projects, in order.
+const createdProjects = [];
+
 const SCENES = [
   { name: "signed-out", path: "/" },
   { name: "login-cancelled", path: "/?login=cancelled" },
@@ -88,6 +93,12 @@ const SCENES = [
   { name: "settings-granted", path: "/settings?result=granted", cookie: "linked-token" },
   { name: "settings-switch-off", path: "/settings", cookie: "noinstall-token" },
   { name: "settings-granted-switch-off", path: "/settings", cookie: "off-token" },
+  { name: "repositories-consent-open", path: SELECT_PATH, cookie: "good-token" },
+  { name: "repositories-consent-incomplete", path: `${SELECT_PATH}?error=consent-incomplete`, cookie: "good-token" },
+  { name: "repositories-consented", path: SELECT_PATH, cookie: "linked-token" },
+  { name: "repositories-consent-saved", path: `${SELECT_PATH}?error=forbidden&consent=saved`, cookie: "linked-token" },
+  { name: "repositories-consent-unread", path: SELECT_PATH, cookie: "long-token" },
+  { name: "repositories-switch-off", path: SELECT_PATH, cookie: "noinstall-token" },
   { name: "review", path: REVIEW_PATH, cookie: "good-token" },
   { name: "project-overview", path: `/projects/${REVIEW_PROJECT}`, cookie: "good-token" },
   { name: "connect-connected", path: "/connect/github?result=connected", cookie: "good-token" },
@@ -165,6 +176,20 @@ function startFakeApi() {
         }
         reviewOverrides.push(body);
         response.writeHead(200, { "content-type": "application/json" }).end(reviewBody());
+      });
+    } else if (session !== undefined && request.url === `/integrations/github/${INTEGRATION}/repositories`) {
+      response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+        repositories: [{ id: 1, name: "synthetic", private: false, default_branch: "main" }],
+        next_cursor: null, complete: true, stale: false,
+      }));
+    } else if (session !== undefined && request.url === "/projects" && request.method === "POST") {
+      let raw = "";
+      request.on("data", (chunk) => { raw += chunk; });
+      request.on("end", () => {
+        createdProjects.push(JSON.parse(raw));
+        response.writeHead(201, { "content-type": "application/json" }).end(JSON.stringify({
+          project_id: REVIEW_PROJECT, repository_id: 1, branch: "main", generation: 1, connection_state: "active",
+        }));
       });
     } else if (request.url === "/consents" && codeConsents[token] !== undefined) {
       response.writeHead(200, { "content-type": "application/json" }).end(consentsBody(token));
@@ -392,6 +417,71 @@ async function settingsFlow(browser) {
   return failed;
 }
 
+/** Creating a project: without any consent, with only a part of it, and with all three boxes. */
+async function creationConsentFlow(browser) {
+  let failed = 0;
+  const check = (ok, message) => {
+    if (!ok) {
+      failed += 1;
+      write(`FAIL creation consent flow: ${message}`);
+    }
+  };
+  createdProjects.length = 0;
+  const consent = codeConsents["good-token"];
+  Object.assign(consent, { granted: false, notice_version: null });
+  const context = await browser.newContext({ viewport: { width: 390, height: 800 } });
+  await context.addCookies([{ name: "unfolding_session", value: "good-token", url: WEB }]);
+  const page = await context.newPage();
+  const boxes = page.getByRole("checkbox");
+  const submit = async (checked, landed) => {
+    await page.goto(`${WEB}${SELECT_PATH}`);
+    await boxes.nth(2).waitFor({ timeout: 5000 }).catch(() => {});
+    check((await boxes.count()) === 3, "the three boxes are missing");
+    check((await page.getByRole("checkbox", { checked: true }).count()) === 0, "a box is checked by default");
+    await page.getByRole("radio").first().check();
+    for (const index of checked) {
+      await boxes.nth(index).check();
+    }
+    await page.getByRole("button", { name: "이 저장소로 프로젝트 만들기" }).click();
+    await page.waitForURL(landed, { timeout: 5000 }).catch(() => {});
+  };
+
+  await submit([], /\/created\?/);
+  check(createdProjects.length === 1 && !("code_transfer_consent" in createdProjects[0]), "no project without a consent");
+  check(!consent.granted, "a consent was saved without a check");
+
+  await submit([2], /error=consent-incomplete/);
+  await submit([0, 2], /error=consent-incomplete/);
+  check(createdProjects.length === 1 && !consent.granted, "a partial consent saved something");
+  check((await page.locator("main [role=alert]").count()) === 1, "a partial consent is not announced");
+
+  // Consented in another tab after this page was shown: the project's box alone is enough.
+  await page.goto(`${WEB}${SELECT_PATH}`);
+  await boxes.nth(2).waitFor({ timeout: 5000 }).catch(() => {});
+  consent.granted = true;
+  await page.getByRole("radio").first().check();
+  await boxes.nth(2).check();
+  await page.getByRole("button", { name: "이 저장소로 프로젝트 만들기" }).click();
+  await page.waitForURL(/\/created\?/, { timeout: 5000 }).catch(() => {});
+  check(createdProjects.length === 2, "a consent saved in another tab was ignored");
+  consent.granted = false;
+
+  await page.goto(`${WEB}${SELECT_PATH}?error=forbidden&consent=saved`);
+  await boxes.nth(2).waitFor({ timeout: 5000 }).catch(() => {});
+  check(!(await page.locator("main").innerText()).includes("그대로 남아 있습니다"), "a saved line shows without a consent");
+
+  await submit([0, 1, 2], /\/created\?/);
+  check(consent.granted, "the user's consent was not saved");
+  check(createdProjects.length === 3 && createdProjects[2].code_transfer_consent?.notice_version === consent.notice_version, "the project's consent was not sent");
+
+  await page.goto(`${WEB}${SELECT_PATH}`);
+  await page.getByText("이미 동의한 상태입니다").waitFor({ timeout: 5000 }).catch(() => {});
+  check((await boxes.count()) === 1, "a consented user is asked again");
+  check(!(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)), "page scrolls horizontally at 390px");
+  await context.close();
+  return failed;
+}
+
 const api = await startFakeApi();
 const web = await startWeb();
 const browser = await chromium.launch(
@@ -441,6 +531,7 @@ try {
   failures += await connectionFlow(browser);
   failures += await reviewFlow(browser);
   failures += await settingsFlow(browser);
+  failures += await creationConsentFlow(browser);
 } finally {
   await browser.close();
   web.kill();

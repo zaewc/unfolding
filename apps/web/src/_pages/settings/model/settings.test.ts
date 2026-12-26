@@ -19,7 +19,7 @@ test("every other result is an alert and unknown values are ignored", () => {
 });
 
 test("a consent can be withdrawn while the switch is off, but not given", () => {
-  const base = { usable: false, noticeVersion: 3 };
+  const base = { noticeVersion: 3 };
   assert.equal(codeConsentView({ ...base, granted: true, available: true }), "granted");
   assert.equal(codeConsentView({ ...base, granted: true, available: false }), "granted-off");
   assert.equal(codeConsentView({ ...base, granted: false, available: true }), "open");

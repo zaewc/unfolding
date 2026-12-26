@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { afterCreation, parseSelection as parse, selectionPath } from "./selection.ts";
+import { afterCreation, parseSelection as parse, parseUserConsent, selectionPath } from "./selection.ts";
 
 const CURRENT_NOTICE = 7;
 const parseSelection = (input: Parameters<typeof parse>[0]) => parse(input, CURRENT_NOTICE);
@@ -71,5 +71,31 @@ test("hands a project to the confirmation step and failures back to selection", 
   for (const kind of ["consent-required", "invalid", "forbidden", "not-found", "deleting", "rate-limited", "unavailable"] as const) {
     assert.equal(afterCreation(integration, { kind }), selectionPath(integration, kind));
   }
+  assert.equal(
+    afterCreation(integration, { kind: "forbidden" }, true),
+    `/connect/github/${integration}?error=forbidden&consent=saved`,
+  );
   assert.equal(selectionPath(integration), `/connect/github/${integration}`);
+});
+
+test("takes the user's consent only with everything a transfer needs", () => {
+  const now = String(CURRENT_NOTICE);
+  const cases: [Partial<Parameters<typeof parseUserConsent>[0]>, ReturnType<typeof parseUserConsent>][] = [
+    [{}, "none"],
+    [{ asked: "yes" }, "none"],
+    // Already consented: the two boxes were not on the screen.
+    [{ projectConsent: now }, "none"],
+    [{ asked: "yes", projectConsent: now }, "project-only"],
+    [{ asked: "yes", userConsent: now }, "incomplete"],
+    [{ asked: "yes", age: "yes" }, "incomplete"],
+    [{ asked: "yes", userConsent: now, projectConsent: now }, "incomplete"],
+    // The user's own consent alone is a complete choice; this project just sends nothing.
+    [{ asked: "yes", userConsent: now, age: "yes" }, "given"],
+    [{ asked: "yes", userConsent: now, age: "yes", projectConsent: now }, "given"],
+    [{ asked: "yes", userConsent: "6", age: "yes" }, "outdated"],
+  ];
+  for (const [form, want] of cases) {
+    const input = { asked: null, userConsent: null, age: null, projectConsent: null, ...form };
+    assert.equal(parseUserConsent(input, CURRENT_NOTICE), want, JSON.stringify(form));
+  }
 });

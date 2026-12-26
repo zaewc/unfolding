@@ -13,7 +13,7 @@ async function sessionToken(): Promise<string> {
 
 export async function grant(form: FormData): Promise<void> {
   const token = await sessionToken();
-  if (!bothChecked({ consent: form.get("consent"), age: form.get("age") }, TRANSFER_NOTICE_VERSION)) {
+  if (!bothChecked({ consent: form.get("user-consent"), age: form.get("age") }, TRANSFER_NOTICE_VERSION)) {
     redirect(settingsPath("unchecked"));
   }
   redirect(afterWrite("grant", await grantCodeConsent(token, TRANSFER_NOTICE_VERSION)));

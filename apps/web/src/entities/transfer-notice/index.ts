@@ -4,3 +4,4 @@ export {
   TRANSFER_UNAVAILABLE,
 } from "./model/transfer-notice";
 export { TransferTerms } from "./ui/TransferTerms";
+export { UserConsentFields } from "./ui/UserConsentFields";

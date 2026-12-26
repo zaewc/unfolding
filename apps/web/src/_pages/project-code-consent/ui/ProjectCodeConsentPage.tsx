@@ -13,7 +13,7 @@ import {
   readProjectConsent,
   SESSION_COOKIE,
 } from "@/shared/api";
-import { PROBLEMS, projectConsentView, resultMessage } from "../model/consent";
+import { type Message, PROBLEMS, projectConsentView, resultMessage } from "../model/consent";
 
 export const metadata: Metadata = { title: "코드 전송 동의 · unfolding" };
 
@@ -36,9 +36,12 @@ export async function ProjectCodeConsentPage({
   const { result } = await searchParams;
   const state = await read((await cookies()).get(SESSION_COOKIE)?.value, projectId);
 
+  const message = resultMessage(result, state.kind === "ok" ? state.consent.granted : null);
+
   if (state.kind !== "ok") {
     return (
       <Shell>
+        {state.kind === "unavailable" ? <Result message={message} /> : null}
         {state.kind === "unavailable" ? (
           <p role="alert" className="problem">
             <strong>오류</strong> {PROBLEMS[state.kind]}
@@ -61,6 +64,7 @@ export async function ProjectCodeConsentPage({
             <p>
               상태를 몰라도 철회는 요청할 수 있습니다. 철회됐는지는 상태가 다시 보일 때 확인해 주세요.
             </p>
+            <WithdrawEffect />
             <div className="action">
               <ProjectWithdrawForm projectId={projectId} />
             </div>
@@ -70,16 +74,28 @@ export async function ProjectCodeConsentPage({
     );
   }
 
-  const message = resultMessage(result, state.consent.granted);
   return (
     <Shell>
-      {message === null ? null : (
-        <p role={message.tone} className={message.tone === "alert" ? "problem" : undefined}>
-          {message.tone === "alert" ? <strong>오류</strong> : null} {message.text}
-        </p>
-      )}
+      <Result message={message} />
       <Consent projectId={projectId} consent={state.consent} />
     </Shell>
+  );
+}
+
+function Result({ message }: { message: Message | null }) {
+  return message === null ? null : (
+    <p role={message.tone} className={message.tone === "alert" ? "problem" : undefined}>
+      {message.tone === "alert" ? <strong>오류</strong> : null} {message.text}
+    </p>
+  );
+}
+
+function WithdrawEffect() {
+  return (
+    <p>
+      철회하면 이 프로젝트에서 그 뒤에 시작하는 분석 단계부터 코드를 보내지 않습니다. 이미 시작된 단계의
+      전송은 끝까지 진행될 수 있고, 이미 보낸 코드를 공급자가 삭제한다고 약속할 수 없습니다.
+    </p>
   );
 }
 
@@ -106,10 +122,7 @@ function Consent({ projectId, consent }: { projectId: string; consent: ProjectCo
           {consent.noticeVersion === TRANSFER_NOTICE_VERSION ? null : (
             <p>동의한 뒤 안내가 바뀌었습니다. 아래에서 지금 안내를 확인할 수 있습니다.</p>
           )}
-          <p>
-            철회하면 이 프로젝트에서 그 뒤에 시작하는 분석 단계부터 코드를 보내지 않습니다. 이미 시작된
-            단계의 전송은 끝까지 진행될 수 있고, 이미 보낸 코드를 공급자가 삭제한다고 약속할 수 없습니다.
-          </p>
+          <WithdrawEffect />
           <div className="action">
             <ProjectWithdrawForm projectId={projectId} />
           </div>

@@ -5,8 +5,9 @@
 //! per-user GitHub limit (#509). The server reads the branch head and pins it; the request
 //! has no body and a client cannot choose the commit. 202 `{target_sha, ai, started}`:
 //! `ai` is false when the code may not be sent to the provider (no consent or the switch is
-//! off) and the analysis then runs without AI; `started` is false when that analysis is
-//! already queued, running or done. Only GitHub is called here, for the access check and the
+//! off) and the analysis then runs without AI; `started` is false when that commit is already
+//! the current publication, or when the same analysis is queued, running or done since the
+//! current publication was made (#606). Only GitHub is called here, for the access check and the
 //! branch head: no source is fetched and no code goes to an AI provider. No repository name,
 //! branch or commit is logged.
 
@@ -21,10 +22,10 @@ use axum::{
 use serde::Serialize;
 use unfolding_adapters::github_repositories::Error;
 use unfolding_adapters::projects::{Access, access_project, guard_project};
-use unfolding_adapters::{jobs, project_code_consent};
+use unfolding_adapters::{analysis_snapshots, jobs, project_code_consent};
 use unfolding_domain::installation_token::InstallationTokenProvider;
 
-use crate::analysis_initial::{new_job, new_job_without_ai};
+use crate::analysis_initial::{already_published, new_job, new_job_without_ai};
 use crate::auth::{require_web_origin, signed_in_user, with_cookies};
 use crate::error::{ApiError, ErrorKind, RequestId};
 use crate::projects::{ProjectState, owned_project, rate_limited};
@@ -81,8 +82,25 @@ pub(crate) async fn post<P: InstallationTokenProvider + Send + Sync + 'static>(
         .await
         .map_err(|_| fail(ErrorKind::Internal))?
         .is_some();
-    let job =
-        if ai { new_job } else { new_job_without_ai }(user, project.id, project.generation, &sha);
+    // The current publication is part of the job's dedupe key (#606): after it moves, the same
+    // commit can be analysed again (a branch rewound to an analysed commit, a reactivated
+    // Project). A commit that is already the current publication is not started again. Both
+    // reads happen before the insert, so they are advisory: the job reads the publication again
+    // when it starts and publishes only over the one it read.
+    let current = analysis_snapshots::current(&state.pool, user, project.id)
+        .await
+        .map_err(internal)?;
+    if already_published(current.as_ref(), &sha, ai) {
+        return Ok(accepted(sha, ai, false));
+    }
+    let baseline = current.map(|c| c.snapshot_id);
+    let job = if ai { new_job } else { new_job_without_ai }(
+        user,
+        project.id,
+        project.generation,
+        &sha,
+        baseline,
+    );
     // One transaction holds the Project while the job is added, so a block committed during
     // the GitHub calls refuses the job. A block that waits for this transaction may miss the
     // new row when it cancels jobs; the job's own fence then refuses the old generation.
@@ -108,10 +126,14 @@ pub(crate) async fn post<P: InstallationTokenProvider + Send + Sync + 'static>(
         .map_err(internal)?
         .is_some();
     tx.commit().await.map_err(internal)?;
+    Ok(accepted(sha, ai, started))
+}
+
+fn accepted(target_sha: String, ai: bool, started: bool) -> Response {
     let mut response = (
         StatusCode::ACCEPTED,
         Json(Started {
-            target_sha: sha,
+            target_sha,
             ai,
             started,
         }),
@@ -120,5 +142,5 @@ pub(crate) async fn post<P: InstallationTokenProvider + Send + Sync + 'static>(
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    Ok(with_cookies(response, vec![]))
+    with_cookies(response, vec![])
 }

@@ -2194,8 +2194,9 @@ async fn the_overview_alone_returns_the_current_repository_name(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
-    let (_, body) = get(&ownerless, Some(&a), &uri).await;
-    assert_eq!(body["display_name"], Value::Null);
+    let (status, body) = get(&ownerless, Some(&a), &uri).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body.get("display_name"), Some(&Value::Null));
     let (_, body) = get(&named, Some(&a), &uri).await;
     assert_eq!(body["display_name"], "octo/first-name");
 
@@ -2206,6 +2207,7 @@ async fn the_overview_alone_returns_the_current_repository_name(pool: PgPool) {
         "/projects/{}/overview",
         other["project_id"].as_str().unwrap()
     );
-    let (_, body) = get(&bad_owner, Some(&a), &uri).await;
-    assert_eq!(body["display_name"], Value::Null);
+    let (status, body) = get(&bad_owner, Some(&a), &uri).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body.get("display_name"), Some(&Value::Null));
 }

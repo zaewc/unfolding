@@ -571,6 +571,37 @@ async fn with_consent_the_ai_stages_publish_candidates_with_stable_ids(pool: PgP
         "summary, mapper, technology"
     );
     assert_eq!(entries(&base), 0, "workspace must be removed");
+    // #402: the technology with import evidence gets its manifest version under its candidate id.
+    // left-pad and next are only in the manifest and stay out.
+    let published = current(&pool, owner, id).await.unwrap().unwrap();
+    let stages: Vec<_> = published
+        .results
+        .iter()
+        .map(|r| (r.stage.as_str(), r.schema_version.as_str()))
+        .collect();
+    assert_eq!(
+        stages,
+        [
+            ("manifest", "manifest-v1"),
+            ("routes", "route-rules-v3"),
+            ("technology_versions", "technology-versions-v2")
+        ]
+    );
+    assert_eq!(
+        published.results[2].result,
+        serde_json::json!({ "technologies": [{
+            "candidate_id": first[1].0,
+            "technology": "Express",
+            "manifest_links": [{
+                "manifest_path": "package.json",
+                "package": "express",
+                "declared": "^5.0.0",
+                "resolved": null,
+                "scope": "runtime",
+                "via": { "path": "src/server.js", "module": "express" },
+            }],
+        }] })
+    );
 
     let claimed = enqueue_and_claim(&pool, owner, id, 1, SHA_B).await;
     ai_job(&pool, &base, provider).run(claimed).await.unwrap();

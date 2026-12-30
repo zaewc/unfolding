@@ -1,6 +1,6 @@
 //! Overview read (#54, contracts/project-overview.md): the current published snapshot's
 //! candidates and learning paths, read in one guarded transaction so both come from the
-//! same publication. No override, progress or lesson text is read here.
+//! same publication, plus the stored display name (#651). No override, progress or lesson text is read here.
 
 use sqlx::PgPool;
 use sqlx::types::Uuid;
@@ -14,6 +14,8 @@ use crate::learning_paths::{guarded, paths_in};
 /// publication; the lists are empty then.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OverviewData {
+    /// GitHub `owner/name`; `None` until one was stored.
+    pub display_name: Option<String>,
     pub snapshot: Option<(Uuid, String)>,
     pub candidates: Vec<Candidate>,
     pub features: Vec<FeaturePath>,
@@ -31,11 +33,17 @@ pub async fn read(
     let Some(mut tx) = guarded(pool, owner_id, project_id, generation).await? else {
         return Ok(None);
     };
+    let display_name =
+        sqlx::query_scalar("SELECT display_name FROM project_display_names WHERE project_id = $1")
+            .bind(project_id)
+            .fetch_optional(&mut *tx)
+            .await?;
     let head = candidates(&mut tx, project_id).await?;
     let data = match head {
         Some((id, sha, candidates)) => {
             let (features, technologies) = paths_in(&mut tx, id).await?;
             OverviewData {
+                display_name,
                 snapshot: Some((id, sha)),
                 candidates,
                 features,
@@ -43,6 +51,7 @@ pub async fn read(
             }
         }
         None => OverviewData {
+            display_name,
             snapshot: None,
             candidates: Vec::new(),
             features: Vec::new(),

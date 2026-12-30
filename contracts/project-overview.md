@@ -3,7 +3,7 @@
 > **[확인]** 2026-12-10 소유자는 프로젝트 표시 이름, 분석 범위, Atlas 노드·관계를 승인된 [학습 경로 v1](learning-paths.md)과 별도 계약으로 정하도록 했다([#54 결정](https://github.com/zaewc/unfolding/issues/54#issuecomment-7575697999), [#476](https://github.com/zaewc/unfolding/issues/476)).
 > **[확인]** 2026-12-12 화면은 프로젝트의 현재 게시본을 한 번에 읽고 같은 게시본의 학습 경로와 결합한다. 이 문서의 HTTP 규칙은 v1로 승인됐다([#476 소유자 결정](https://github.com/zaewc/unfolding/issues/476#issuecomment-7656643800)). 본문의 [확인] 규칙은 이 승인이 근거다.
 > **[확인]** 2026-12-12 표시 이름은 GitHub 저장소 `owner/name`이다. 사용자가 저장소를 선택해 프로젝트를 만들 때 저장하고 요청마다 provider에서 읽지 않으며, 저장소 재동기화 때 갱신한다. 사용자가 정하는 이름은 지금은 없다([#476 소유자 결정](https://github.com/zaewc/unfolding/issues/476#issuecomment-7656643800)).
-> **[확인]** 2026-12-12 구현 담당: 서버 route와 이름 저장(프로젝트 생성 `POST /projects`, [#286 절](github-projects.md). 결정 원문은 #287로 적었다)은 koreahghg. 웹은 서버 route가 병합된 뒤에만 `display_name`의 `null` 처리를 실제 값으로 바꾼다([#476 소유자 결정](https://github.com/zaewc/unfolding/issues/476#issuecomment-7656643800)).
+> **[확인]** 2026-12-12 구현 담당: 서버 route와 이름 저장(프로젝트 생성 `POST /projects`, [#286 절](github-projects.md). 결정 원문은 #287로 적었다)은 koreahghg. 2026-12-30 이름 저장 담당은 cfcromn으로 바뀌었다([#54](https://github.com/zaewc/unfolding/issues/54#issuecomment-8210050242), #651). 웹은 서버 route가 병합된 뒤에만 `display_name`의 `null` 처리를 실제 값으로 바꾼다([#476 소유자 결정](https://github.com/zaewc/unfolding/issues/476#issuecomment-7656643800)).
 
 ## 요청과 접근 검사
 
@@ -11,7 +11,7 @@
 
 **[확인]** 2026-12-10 [#287 프로젝트 조회](github-projects.md)는 접근 확인에 필요한 식별자·branch·상태·generation을 반환한다. 저장소 목록 조회의 이름은 그 응답에서만 사용하며 저장하거나 로그에 쓰지 않는다.
 
-**[확인]** 2026-12-12 표시 이름 `display_name`은 프로젝트 생성 때 사용자가 선택한 저장소의 `owner/name`을 Project에 저장한 값이다. 이 저장은 #286 `POST /projects` 생성 경로에 추가한다(구현 koreahghg). 요청마다 provider에서 읽지 않는다. 응답마다 외부 호출이 생기고 연결이 끊기면 이름도 사라지기 때문이다. 저장소 이름이 바뀌면 저장소 재동기화 때 갱신한다. 프로젝트 삭제와 차단 시 다른 파생 데이터처럼 함께 지운다(#101의 5일 기준, #588). 사용자가 정하는 이름은 넣지 않는다([#476 소유자 결정](https://github.com/zaewc/unfolding/issues/476#issuecomment-7656643800)).
+**[확인]** 2026-12-12 표시 이름 `display_name`은 프로젝트 생성 때 사용자가 선택한 저장소의 `owner/name`을 Project에 저장한 값이다. 이 저장은 #286 `POST /projects` 생성 경로에 있다(#651). 요청마다 provider에서 읽지 않는다. 응답마다 외부 호출이 생기고 연결이 끊기면 이름도 사라지기 때문이다. 저장소 이름이 바뀌면 저장소 재동기화 때 갱신한다. **[제안]** 2026-12-30 #651: 그 재동기화는 이 route의 접근 검사로 한다. 접근 검사가 이미 GitHub 저장소 목록을 읽으므로 추가 호출이 없고, 저장된 값이 없거나 다를 때만 쓴다. 프로젝트 삭제와 차단 시 다른 파생 데이터처럼 함께 지운다(#101의 5일 기준, #588). 사용자가 정하는 이름은 넣지 않는다([#476 소유자 결정](https://github.com/zaewc/unfolding/issues/476#issuecomment-7656643800)).
 
 **[확인]** 2026-12-13 접근 검사는 학습 경로 읽기와 같은 공유 소유자 검사다. 파생 데이터를 읽는 이 route는 5분 창을 쓰는 `owned_derived_project`(`crates/app/src/projects.rs`, `learning_paths.rs`·`analysis_review.rs`가 사용)를 쓰고, 15분 창인 `owned_project`는 상태 조회 전용이다(#504). 세션 사용자의 소유권과 owner 멤버십으로 Project를 찾고 상태를 판정한 뒤(`access_project`), 트랜잭션을 잡지 않은 채 `verify_repository_within`(`DERIVED_ACCESS_FRESH_SECS`)로 활성 Integration, 차단 여부, 5분 이내 사용자 접근 목록과 현재 설치 저장소 목록 양쪽의 저장소 ID를 확인한다. 이 검사가 모두 끝난 뒤에만 한 트랜잭션에서 검사가 고정한 generation으로 `guard_project` 공유 잠금을 잡고 표시 이름과 해당 Project의 게시 포인터·단계 결과를 읽는다. guard가 읽는 시점에 차단 여부와 generation을 다시 확인하므로 접근 보장은 유지되고, 그 사이 바뀐 Project는 새 상태(403·404·503)로 응답한다. 읽기를 마칠 때까지 잠금을 유지한다. guard 트랜잭션이 연결을 잡은 동안 `verify_repository_within`을 실행하지 않는다. 두 번째 연결을 기다리다 연결 풀이 고갈될 수 있기 때문이다(#490 CodeRabbit 지적).
 
@@ -24,7 +24,7 @@
 | 웹 입력 | 응답 필드 또는 담당 계약 | 값과 사용 규칙 |
 | --- | --- | --- |
 | `project.id` | `project_id` | 요청과 같은 UUID 문자열 |
-| `project.name` | `display_name` | GitHub 저장소 `owner/name` 문자열 또는 `null`. 서버가 이름을 저장하기 전에는 `null`이며 웹은 고정 문구 ‘프로젝트’를 사용한다. 이름은 이 응답의 접근 검사를 통과한 사용자에게만 반환한다 |
+| `project.name` | `display_name` | GitHub 저장소 `owner/name` 문자열 또는 `null`. 저장된 이름이 없으면 `null`이며 웹은 고정 문구 ‘프로젝트’를 사용한다. 이름은 이 응답의 접근 검사를 통과한 사용자에게만 반환한다 |
 | `project.branch` | 범위 밖 · #287의 `branch` | 접근 조회에 이미 있는 값 |
 | `project.snapshotId`, `project.targetSha` | `snapshot_id`, `target_sha` | 같은 게시본의 UUID와 40자리 Git SHA 문자열. 미게시 시 둘 다 `null` |
 | `coverage` | `coverage` | 게시 결과가 최신 대상보다 뒤처진 것으로 확인되면 `stale`이 우선한다. 대상 범위의 모든 필수 단계가 완료되고 누락 없음이 확인되면 `complete`, 그 밖의 게시본은 `partial`. 미게시는 `null` |
@@ -45,7 +45,7 @@
 - 노드: 게시된 후보(기능·기술)와 경로에 나온 모듈. 후보에는 override를 적용하지 않는다(검토 결과는 analysis-review 계약의 몫). 모듈 노드는 `insufficient`·0, 설명은 빈 문자열.
 - 관계: `learns`(경로 주제→모듈)와 `prerequisite`뿐이며 모두 `verified: false`다. `uses`는 저장된 근거가 없어 보내지 않는다.
 - `coverage`: 게시본이 있으면 `partial`, 없으면 `null`. 최신 대상과의 비교(`stale`)와 `complete` 판정은 단계 완료·누락 기록이 저장된 뒤에 한다.
-- `display_name`: 이름 저장(koreahghg, #286 생성 경로)이 머지되기 전까지 `null`.
+- `display_name`: 저장된 `owner/name`(`project_display_names`, #651). GitHub 응답에 쓸 수 있는 소유자·이름이 한 번도 없었으면 `null`. 기존 Project는 다음 개요 조회 때 채워진다.
 - 노드 ID가 종류 사이에서 겹치면 게시 결과 손상으로 보고 500으로 닫는다.
 
 ## 오류와 정보 보호

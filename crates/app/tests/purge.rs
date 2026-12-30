@@ -7,6 +7,7 @@ use sqlx::PgPool;
 use tokio::sync::watch;
 use unfolding_adapters::analysis_snapshots::{NewSnapshot, StageResult, publish};
 use unfolding_adapters::connection_states::{Purpose, consume, issue};
+use unfolding_adapters::project_names;
 use unfolding_adapters::projects::{
     ConnectionState, ConnectionTransition, NewProject, create_project, transition_connection,
 };
@@ -179,6 +180,11 @@ async fn blocked_project(
         candidates: vec![],
     };
     publish(pool, owner, &snapshot, None).await.unwrap();
+    assert!(
+        project_names::store(pool, owner, project, 1, "octo/name")
+            .await
+            .unwrap()
+    );
     let change = ConnectionTransition {
         project_id: project,
         owner_id: owner,
@@ -188,6 +194,15 @@ async fn blocked_project(
     assert!(transition_connection(pool, &change).await.unwrap());
     sqlx::query(
         "UPDATE analysis_publications SET blocked_since = now() - make_interval(secs => $2)
+         WHERE project_id = $1",
+    )
+    .bind(project)
+    .bind(blocked_for.as_secs_f64())
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE project_display_names SET blocked_since = now() - make_interval(secs => $2)
          WHERE project_id = $1",
     )
     .bind(project)
@@ -226,4 +241,10 @@ async fn a_run_deletes_blocked_data_past_the_retention_and_keeps_newer(pool: PgP
         0,
         "deleted after the retention"
     );
+    let named: Vec<sqlx::types::Uuid> =
+        sqlx::query_scalar("SELECT project_id FROM project_display_names")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(named, [newer]);
 }

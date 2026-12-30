@@ -1,10 +1,13 @@
 //! 프로젝트 삭제 완료(#67): 소유 데이터를 모두 지운 뒤에만 `deleted`로 넘어가고, 다른
 //! 프로젝트와 사용량 기록은 건드리지 않는다.
 
+use std::time::Duration;
+
 use serde_json::json;
 use sqlx::{PgPool, types::Uuid};
 use unfolding_adapters::analysis_snapshots::{NewSnapshot, Publish, StageResult, publish};
 use unfolding_adapters::project_deletion::{complete, residual_rows, sweep};
+use unfolding_adapters::project_names::{purge_blocked, store};
 use unfolding_adapters::projects::{
     ConnectionState, ConnectionTransition, NewProject, create_project, transition_connection,
 };
@@ -74,6 +77,7 @@ async fn populate(pool: &PgPool, owner: Uuid, id: Uuid) {
         "INSERT INTO jobs (kind, project_id) VALUES ('analysis', $2)",
         "INSERT INTO project_code_transfer_consents (project_id, user_id, granted, notice_version)
          VALUES ($2, $3, false, 1)",
+        "INSERT INTO project_display_names (project_id, display_name) VALUES ($2, 'octo/name')",
     ];
     for sql in statements {
         sqlx::query(sql)
@@ -115,7 +119,7 @@ async fn completing_erases_everything_the_project_owns_and_only_that(pool: PgPoo
     let (other_owner, other) = project(&pool, 2).await;
     populate(&pool, owner, id).await;
     populate(&pool, other_owner, other).await;
-    assert_eq!(residual(&pool, id).await, 8);
+    assert_eq!(residual(&pool, id).await, 9);
     let kept = residual(&pool, other).await;
     start(&pool, owner, id).await;
 
@@ -135,7 +139,7 @@ async fn only_deleting_projects_are_touched(pool: PgPool) {
     let (owner, id) = project(&pool, 1).await;
     populate(&pool, owner, id).await;
     assert!(!complete(&pool, id).await.unwrap());
-    assert_eq!(residual(&pool, id).await, 8);
+    assert_eq!(residual(&pool, id).await, 9);
 
     let change = ConnectionTransition {
         project_id: id,
@@ -145,7 +149,7 @@ async fn only_deleting_projects_are_touched(pool: PgPool) {
     };
     assert!(transition_connection(&pool, &change).await.unwrap());
     assert_eq!(sweep(&pool, 10).await.unwrap(), (0, 0));
-    assert_eq!(residual(&pool, id).await, 8);
+    assert_eq!(residual(&pool, id).await, 9);
     assert_eq!(state(&pool, id).await.0, "disconnected");
 }
 
@@ -174,4 +178,63 @@ async fn the_sweep_completes_deleting_projects_and_keeps_usage(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(usage, 1);
+}
+
+/// #651: the name has its own block clock, so a Project that never published is covered.
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn a_blocked_name_is_purged_on_its_own_clock_and_never_written_back(pool: PgPool) {
+    let (owner, id) = project(&pool, 1).await;
+    let (other_owner, other) = project(&pool, 2).await;
+    for (owner, id) in [(owner, id), (other_owner, other)] {
+        assert!(store(&pool, owner, id, 1, "octo/name").await.unwrap());
+    }
+    assert!(!store(&pool, owner, id, 2, "octo/stale").await.unwrap());
+    assert!(!store(&pool, other_owner, id, 1, "octo/foreign").await.unwrap());
+
+    let change = |generation, target| ConnectionTransition {
+        project_id: id,
+        owner_id: owner,
+        generation,
+        target,
+    };
+    let suspend = change(1, ConnectionState::Suspended);
+    assert!(transition_connection(&pool, &suspend).await.unwrap());
+    assert!(!store(&pool, owner, id, 2, "octo/back").await.unwrap());
+    sqlx::query(
+        "UPDATE project_display_names SET blocked_since = now() - interval '2 days'
+         WHERE project_id = $1",
+    )
+    .bind(id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    // Moving between blocked states does not restart the clock.
+    let disconnect = change(2, ConnectionState::Disconnected);
+    assert!(transition_connection(&pool, &disconnect).await.unwrap());
+
+    let day = Duration::from_secs(24 * 60 * 60);
+    assert_eq!(purge_blocked(&pool, 3 * day).await.unwrap(), 0);
+    assert_eq!(purge_blocked(&pool, day).await.unwrap(), 1);
+    let left: Vec<(Uuid, String)> =
+        sqlx::query_as("SELECT project_id, display_name FROM project_display_names")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(left, [(other, "octo/name".to_owned())]);
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn reactivation_stops_the_name_clock(pool: PgPool) {
+    let (owner, id) = project(&pool, 1).await;
+    assert!(store(&pool, owner, id, 1, "octo/name").await.unwrap());
+    for (generation, target) in [(1, ConnectionState::Suspended), (2, ConnectionState::Active)] {
+        let change = ConnectionTransition {
+            project_id: id,
+            owner_id: owner,
+            generation,
+            target,
+        };
+        assert!(transition_connection(&pool, &change).await.unwrap());
+    }
+    assert_eq!(purge_blocked(&pool, Duration::ZERO).await.unwrap(), 0);
 }

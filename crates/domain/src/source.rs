@@ -45,6 +45,12 @@ fn valid_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
 }
 
+/// `owner/name` for display, or `None` when a part is not a valid GitHub name. Both parts
+/// are untrusted provider input.
+pub fn repository_display_name(owner: &str, repo: &str) -> Option<String> {
+    (valid_name(owner) && valid_name(repo)).then(|| format!("{owner}/{repo}"))
+}
+
 impl CommitRef {
     /// `sha` must be a full lowercase hex object id (40 or 64 characters).
     pub fn new(owner: &str, repo: &str, sha: &str) -> Option<Self> {

@@ -4,6 +4,7 @@
 //! - `Noop`(같은 SHA, 늦게 끝난 오래된 대상): 게시하지 않는다.
 //! - `FullReanalysis`(기준선 유실·조상 아님·한도 초과·파이프라인 버전 변경·되돌린 branch):
 //!   같은 SHA의 `analysis_initial` job을 넣고 끝낸다. 그 job의 dedupe가 중복을 막는다.
+//!   기준선에 비교할 파일 목록(`file_inventory`, #411)이 없거나 생략 표시만 있을 때도 같다.
 //! - `Incremental`: 공통 단계(`analysis_stages`)를 대상 SHA에 실행하고, 어느 기준선에서
 //!   만들었는지를 `incremental_base` 단계 결과로 더해 새 snapshot을 게시한다. 게시는 판단에 쓴
 //!   기준선이 아직 현재 게시일 때만 한다(#606). 그 사이 다른 게시가 있었으면 `baseline_moved`로
@@ -22,10 +23,11 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use unfolding_adapters::analysis_snapshots::{self, JobRef, NewSnapshot, StageResult};
+use unfolding_adapters::analysis_snapshots::{self, JobRef, NewSnapshot, Published, StageResult};
 use unfolding_adapters::db::PgPool;
 use unfolding_adapters::jobs::{self, Claimed, NewJob};
 use unfolding_domain::analysis::incremental::decision::{self, Decision, Input, Reason};
+use unfolding_domain::analysis::incremental::file_inventory::{self, FileEntry, FileInventory};
 use unfolding_domain::source::{CommitArchiveSource, SourceLimits};
 use uuid::Uuid;
 
@@ -145,6 +147,16 @@ const fn reason_code(reason: Reason) -> &'static str {
     }
 }
 
+/// 기준선 snapshot의 파일 목록(#411). 단계가 없거나(이 단계 전 snapshot) 상한을 넘어 생략됐으면
+/// `None`이다.
+fn baseline_inventory(baseline: &Published) -> Option<Vec<FileEntry>> {
+    let stage = baseline
+        .results
+        .iter()
+        .find(|r| r.stage == file_inventory::STAGE)?;
+    FileInventory::files_from(&stage.schema_version, &stage.result)
+}
+
 /// 프로젝트는 브랜치 하나를 고정하고(`selected_branch`), 다른 브랜치는 새 프로젝트다. 그래서
 /// 이 job 안에서는 브랜치가 바뀌지 않는다. **[추론]**
 const PROJECT_BRANCH: &str = "selected_branch";
@@ -213,7 +225,11 @@ impl<L: Locator, A: Ancestry, S: CommitArchiveSource + Send + Sync> IncrementalA
         );
         let baseline = match (outcome.decision, baseline) {
             (Decision::Noop, _) => return Ok(()),
-            (Decision::FullReanalysis, _) | (Decision::Incremental, None) => {
+            // 기준선에 파일 목록이 없거나 생략 표시만 있으면 비교할 수 없어 전체 분석으로 넘긴다(#411).
+            (Decision::Incremental, Some(baseline)) if baseline_inventory(&baseline).is_some() => {
+                baseline
+            }
+            _ => {
                 // 키에 이 기준선이 들어가므로, 같은 SHA의 최초 분석이 다른 기준선에서 이미
                 // 성공했어도(되돌린 branch) 새로 들어간다. 같은 기준선의 job이 대기·실행 중이거나
                 // 성공했으면 `None`이고 그 job이 맡는다. 넘겨받은 job은 시작할 때 현재 게시를 다시
@@ -230,7 +246,6 @@ impl<L: Locator, A: Ancestry, S: CommitArchiveSource + Send + Sync> IncrementalA
                     .map_err(|_| fail("publish_unavailable", true))?;
                 return Ok(());
             }
-            (Decision::Incremental, Some(baseline)) => baseline,
         };
 
         let (commit, token) = self.locator.locate(project_id, &payload.sha).await?;
@@ -241,6 +256,7 @@ impl<L: Locator, A: Ancestry, S: CommitArchiveSource + Send + Sync> IncrementalA
             workspace,
             manifest,
             parsed,
+            inventory,
         } = stages::collect_and_parse(
             &self.source,
             &commit,
@@ -266,7 +282,7 @@ impl<L: Locator, A: Ancestry, S: CommitArchiveSource + Send + Sync> IncrementalA
             analyzer_version: ANALYZER_VERSION.into(),
             config_hash: EMPTY_CONFIG_HASH.into(),
             job: Some(job),
-            results: vec![manifest.stage, parsed.routes, base],
+            results: vec![manifest.stage, parsed.routes, inventory, base],
             code_transfer_consent: consent,
             candidates: Vec::new(),
         };

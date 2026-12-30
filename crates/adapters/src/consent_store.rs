@@ -9,6 +9,8 @@ use unfolding_domain::consent::{
     Attestations, ConsentError, ConsentItem, ConsentStore, ItemState, Snapshot, valid_scope,
 };
 
+use crate::ai_provider_deletion::{self, Trigger};
+
 #[derive(Clone)]
 pub struct PgConsentStore {
     pool: PgPool,
@@ -182,6 +184,12 @@ impl ConsentStore for PgConsentStore {
         for dependent in item.with_dependents() {
             if let Some(state) = current.state(*dependent).filter(|s| s.granted) {
                 append(&mut tx, user, *dependent, "withdrawn", state).await?;
+                if *dependent == ConsentItem::AiCode {
+                    // Code already sent must be asked back from the provider (#587).
+                    ai_provider_deletion::record(&mut tx, user, None, Trigger::AiCodeWithdrawn)
+                        .await
+                        .map_err(unavailable)?;
+                }
             }
         }
         if item == ConsentItem::Storage {

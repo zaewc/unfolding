@@ -446,7 +446,8 @@ pub enum DeletionRequest {
 /// guarded work is refused, and cancels queued jobs and asks running ones to stop, like a
 /// restriction does. Access is blocked at once because every read refuses `deleting`;
 /// removing the owned data and moving on to `deleted` is the worker's sweep (#67). No GitHub
-/// check: an owner who lost repository access must still be able to delete.
+/// check: an owner who lost repository access must still be able to delete. The provider
+/// deletion request for code already sent is recorded in the same transaction (#587).
 pub async fn request_deletion(
     pool: &PgPool,
     owner_id: Uuid,
@@ -477,6 +478,13 @@ pub async fn request_deletion(
     .execute(&mut *tx)
     .await?;
     cancel_jobs(&mut tx, &[project_id]).await?;
+    crate::ai_provider_deletion::record(
+        &mut tx,
+        owner_id,
+        Some(project_id),
+        crate::ai_provider_deletion::Trigger::ProjectDeleted,
+    )
+    .await?;
     tx.commit().await?;
     Ok(DeletionRequest::Started)
 }

@@ -68,6 +68,7 @@ fn failure(code: Option<&str>) -> &'static str {
         | "source_path_too_deep"
         | "manifest_result_too_large"
         | "route_result_too_large"
+        | "technology_versions_too_large"
         | "ai_content_invalid" => "scope_exceeded",
         "source_access_denied" | "project_fenced" => "permission_lost",
         "source_commit_not_found" => "commit_not_found",
@@ -154,6 +155,7 @@ mod tests {
             ("ai_budget_too_small", "limit"),
             ("source_archive_too_large", "scope_exceeded"),
             ("route_result_too_large", "scope_exceeded"),
+            ("technology_versions_too_large", "scope_exceeded"),
             ("source_access_denied", "permission_lost"),
             ("source_commit_not_found", "commit_not_found"),
             ("source_provider_unavailable", "source_unavailable"),

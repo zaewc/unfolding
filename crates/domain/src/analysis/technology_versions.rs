@@ -14,8 +14,8 @@ use super::review::EvidenceLevel;
 
 /// `analysis_snapshot_results.stage`.
 pub const STAGE: &str = "technology_versions";
-/// 결과 형식이나 연결 규칙을 바꾸면 올린다.
-pub const SCHEMA_VERSION: &str = "technology-versions-v1";
+/// 결과 형식이나 연결 규칙을 바꾸면 올린다. v2: 항목 키를 후보 안정 ID(`candidate_id`)로 바꿨다.
+pub const SCHEMA_VERSION: &str = "technology-versions-v2";
 
 /// 어느 근거 파일의 어느 import로 이어졌는지.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -37,24 +37,29 @@ pub struct ManifestLink {
 /// 기술 하나와 이어진 manifest 의존성. `manifest_links`는 비어 있지 않다.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TechnologyVersions {
-    /// #44 `Claim.name`. 후보 안정 ID가 정해지면 그 키로 바꾼다.
+    /// 기술 후보의 안정 ID(`candidate_build::build` 결과). 이름이 같은 기술이 둘이어도 섞이지 않는 키다.
+    pub candidate_id: String,
+    /// #44 `Claim.name`.
     pub technology: String,
+    /// manifest별로 모두 남긴다(모노레포에서 합치지 않는다).
     pub manifest_links: Vec<ManifestLink>,
 }
 
-/// 근거 import가 있는 기술(`Direct`·`Partial`)만 manifest 의존성과 이어, 기술 순서대로 돌려준다.
+/// 근거 import가 있는 기술(`Direct`·`Partial`)만 manifest 의존성과 이어, 입력 순서대로 돌려준다.
+/// 입력은 게시할 기술 후보의 `(안정 ID, Claim)`이다. `build`가 뺀 기술은 넘기지 않는다.
 /// 연결 대상 생태계는 npm·Cargo·Go다. Python은 import 이름과 배포 이름이 달라 잇지 않는다.
-pub fn link(
-    technologies: &[Claim],
+pub fn link<'c>(
+    technologies: impl IntoIterator<Item = (&'c str, &'c Claim)>,
     manifests: &[Manifest],
     dependencies: &[Dependency],
     graph: &ModuleGraph,
 ) -> Vec<TechnologyVersions> {
     technologies
-        .iter()
-        .filter_map(|claim| {
+        .into_iter()
+        .filter_map(|(id, claim)| {
             let links = links_of(claim, manifests, dependencies, graph);
             (!links.is_empty()).then(|| TechnologyVersions {
+                candidate_id: id.to_owned(),
                 technology: claim.name.clone(),
                 manifest_links: links,
             })
@@ -308,6 +313,11 @@ mod tests {
         }
     }
 
+    /// 이름이 겹치지 않는 테스트에서는 이름을 후보 ID로 쓴다.
+    fn ids(claims: &[Claim]) -> impl Iterator<Item = (&str, &Claim)> {
+        claims.iter().map(|claim| (claim.name.as_str(), claim))
+    }
+
     #[test]
     fn a_technology_with_import_evidence_gets_the_version_and_the_proof() {
         let claims = [claim(
@@ -316,7 +326,7 @@ mod tests {
             vec![reference("src/app.ts", (1, 3))],
         )];
         let out = link(
-            &claims,
+            ids(&claims),
             &[manifest("package.json", Ecosystem::Npm)],
             &[dep(
                 Ecosystem::Npm,
@@ -352,7 +362,7 @@ mod tests {
     fn a_dependency_only_in_the_manifest_is_never_a_technology() {
         // lodash는 manifest에만 있고 #44가 기술로 내지 않았다.
         let out = link(
-            &[],
+            ids(&[]),
             &[manifest("package.json", Ecosystem::Npm)],
             &[dep(
                 Ecosystem::Npm,
@@ -389,7 +399,7 @@ mod tests {
             ),
         ];
         let out = link(
-            &claims,
+            ids(&claims),
             &[manifest("package.json", Ecosystem::Npm)],
             &[
                 dep(
@@ -428,7 +438,7 @@ mod tests {
             ],
         )];
         let out = link(
-            &claims,
+            ids(&claims),
             &[
                 manifest("package.json", Ecosystem::Npm),
                 manifest("apps/web/package.json", Ecosystem::Npm),
@@ -480,6 +490,73 @@ mod tests {
     }
 
     #[test]
+    fn two_technologies_with_the_same_name_keep_their_own_candidate_and_links() {
+        let claims = [
+            claim(
+                "React",
+                EvidenceLevel::Direct,
+                vec![reference("apps/web/src/a.tsx", (1, 1))],
+            ),
+            claim(
+                "React",
+                EvidenceLevel::Direct,
+                vec![reference("apps/admin/src/b.tsx", (1, 1))],
+            ),
+        ];
+        let pairs = [
+            ("technology:web", &claims[0]),
+            ("technology:admin", &claims[1]),
+        ];
+        let out = link(
+            pairs,
+            &[
+                manifest("apps/web/package.json", Ecosystem::Npm),
+                manifest("apps/admin/package.json", Ecosystem::Npm),
+            ],
+            &[
+                dep(
+                    Ecosystem::Npm,
+                    "apps/web/package.json",
+                    "react",
+                    "^18",
+                    None,
+                    Scope::Runtime,
+                ),
+                dep(
+                    Ecosystem::Npm,
+                    "apps/admin/package.json",
+                    "react",
+                    "^19",
+                    None,
+                    Scope::Runtime,
+                ),
+            ],
+            &graph(vec![
+                external("apps/web/src/a.tsx", 1, "react"),
+                external("apps/admin/src/b.tsx", 1, "react"),
+            ]),
+        );
+        let keyed: Vec<_> = out
+            .iter()
+            .map(|t| {
+                let paths: Vec<_> = t
+                    .manifest_links
+                    .iter()
+                    .map(|l| l.manifest_path.as_str())
+                    .collect();
+                (t.candidate_id.as_str(), t.technology.as_str(), paths)
+            })
+            .collect();
+        assert_eq!(
+            keyed,
+            [
+                ("technology:web", "React", vec!["apps/web/package.json"]),
+                ("technology:admin", "React", vec!["apps/admin/package.json"]),
+            ]
+        );
+    }
+
+    #[test]
     fn a_file_outside_every_manifest_uses_the_unique_shallowest_one() {
         let claims = [claim(
             "Serde",
@@ -497,7 +574,7 @@ mod tests {
         let g = graph(vec![external("tools/gen.rs", 1, "serde")]);
         // `crates/a`는 tools/gen.rs의 상위가 아니고, 루트 Cargo.toml은 상위(빈 디렉터리)다.
         let out = link(
-            &claims,
+            ids(&claims),
             &[manifest("Cargo.toml", Ecosystem::Cargo)],
             &deps,
             &g,
@@ -508,7 +585,7 @@ mod tests {
             manifest("crates/a/Cargo.toml", Ecosystem::Cargo),
             manifest("crates/b/Cargo.toml", Ecosystem::Cargo),
         ];
-        assert!(link(&claims, &two, &deps, &g).is_empty());
+        assert!(link(ids(&claims), &two, &deps, &g).is_empty());
         // 얕은 것이 하나면 그것을 쓴다.
         let deps = [dep(
             Ecosystem::Cargo,
@@ -523,7 +600,7 @@ mod tests {
             manifest("crates/b/nested/Cargo.toml", Ecosystem::Cargo),
         ];
         assert_eq!(
-            link(&claims, &one, &deps, &g)[0].manifest_links[0].manifest_path,
+            link(ids(&claims), &one, &deps, &g)[0].manifest_links[0].manifest_path,
             "crates/a/Cargo.toml"
         );
     }
@@ -555,7 +632,7 @@ mod tests {
             vec![reference("cmd/main.go", (3, 3))],
         )];
         let out = link(
-            &claims,
+            ids(&claims),
             &[manifest("go.mod", Ecosystem::Go)],
             &[
                 dep(
@@ -601,7 +678,7 @@ mod tests {
             ),
         ];
         let out = link(
-            &claims,
+            ids(&claims),
             &[
                 manifest("requirements.txt", Ecosystem::Python),
                 manifest("package.json", Ecosystem::Npm),
@@ -640,7 +717,7 @@ mod tests {
             vec![reference("src/p.ts", (1, 2))],
         )];
         let out = link(
-            &claims,
+            ids(&claims),
             &[manifest("package.json", Ecosystem::Npm)],
             &[
                 dep(
@@ -699,7 +776,7 @@ mod tests {
             external("src/s.ts", 7, "zod"),
         ]);
         let out = link(
-            &claims,
+            ids(&claims),
             &[manifest("package.json", Ecosystem::Npm)],
             &deps,
             &g,
@@ -711,7 +788,7 @@ mod tests {
         assert_eq!(
             out,
             link(
-                &claims,
+                ids(&claims),
                 &[manifest("package.json", Ecosystem::Npm)],
                 &deps,
                 &g
@@ -747,7 +824,7 @@ mod tests {
         ];
         let g = graph(vec![external("src/lib.rs", 1, "serde")]);
         let manifests = [manifest("Cargo.toml", Ecosystem::Cargo)];
-        let out = link(&claims, &manifests, &deps, &g);
+        let out = link(ids(&claims), &manifests, &deps, &g);
         let versions: Vec<_> = out[0]
             .manifest_links
             .iter()
@@ -759,6 +836,6 @@ mod tests {
         );
         // 입력 순서가 바뀌어도 같은 결과다.
         let reversed = [deps[1].clone(), deps[0].clone()];
-        assert_eq!(out, link(&claims, &manifests, &reversed, &g));
+        assert_eq!(out, link(ids(&claims), &manifests, &reversed, &g));
     }
 }

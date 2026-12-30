@@ -2,9 +2,10 @@
 //! (#412): expired or revoked
 //! sessions, expired or spent GitHub connection states, and analysis snapshots and lesson
 //! progress (#434), file summaries and review overrides (#560) of projects blocked for longer than the #101 retention, and AI usage
-//! records older than 180 days (#593). Runs in worker mode.
+//! records older than 180 days (#593). Before that last purge it records AI provider deletion
+//! requests for calls made after a withdrawal or deletion (#587). Runs in worker mode.
 //!
-//! Each purge is one idempotent `DELETE`, so several replicas running it at once is
+//! Each purge is idempotent, so several replicas running it at once is
 //! harmless. A failed run is logged and retried at the next tick. Logs carry the purge
 //! name and a row count or a stable code, never state values, session or user IDs.
 
@@ -13,8 +14,8 @@ use std::time::Duration;
 use tokio::sync::watch;
 use unfolding_adapters::db::PgPool;
 use unfolding_adapters::{
-    ai::ledger, ai::summary_cache, analysis_snapshots, connection_states, learning_paths,
-    review_overrides, sessions,
+    ai::ledger, ai::summary_cache, ai_provider_deletion, analysis_snapshots, connection_states,
+    learning_paths, review_overrides, sessions,
 };
 
 /// #101, #588: derived data of a blocked project is deleted within 5 days of the block.
@@ -29,6 +30,9 @@ pub const PASS_BUDGET: Duration = Duration::from_secs(12 * 60 * 60);
 
 /// #101, #593: AI usage records are kept 180 days (provisional, before legal review).
 pub const USAGE_RETENTION: Duration = Duration::from_secs(180 * 24 * 60 * 60);
+
+/// #587: withdrawal or deletion scopes handled per pass; the rest wait for the next tick.
+pub const PROVIDER_DELETION_SCOPES: i64 = 500;
 
 /// The deletion target `BLOCKED_RETENTION`, the interval and `PASS_BUDGET` stay inside.
 pub const DELETION_TARGET: Duration = Duration::from_secs(5 * 24 * 60 * 60);
@@ -79,6 +83,16 @@ pub async fn purge_once(pool: &PgPool) {
         Ok(removed) => tracing::info!(purge = "review_overrides", removed, "purge_done"),
         Err(_) => tracing::warn!(
             purge = "review_overrides",
+            code = "purge_failed",
+            "purge_failed"
+        ),
+    }
+    // Before the usage purge: calls that started after a withdrawal or deletion get their
+    // provider deletion request while ai_usage still has them (#587).
+    match ai_provider_deletion::sweep(pool, PROVIDER_DELETION_SCOPES).await {
+        Ok(written) => tracing::info!(purge = "ai_provider_deletion", written, "purge_done"),
+        Err(_) => tracing::warn!(
+            purge = "ai_provider_deletion",
             code = "purge_failed",
             "purge_failed"
         ),

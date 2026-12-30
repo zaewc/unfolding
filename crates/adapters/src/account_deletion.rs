@@ -4,14 +4,17 @@
 //! 1. `Block`: mark the user deleting and revoke sessions. From here session
 //!    validation fails, so every authenticated route is unauthorized (state
 //!    `Blocked`).
-//! 2. `Withdraw`: withdraw all consents.
+//! 2. `Withdraw`: withdraw all consents and record the AI provider deletion request
+//!    for calls already sent (#587).
 //! 3. `Credentials`: delete the stored GitHub credential.
 //! 4. `Jobs`: cancel the user's queued and running jobs and bump their fence, so
 //!    a stale worker's heartbeat, complete and fail all report the lease lost
 //!    and it must not publish.
 //! 5. `Erase`: in one transaction delete the user's jobs and the user row (FK
 //!    cascades remove identity, sessions, consent records, credentials) and
-//!    write the PII-free tombstone (opaque id and time only). State `Deleted`.
+//!    write the PII-free tombstone (opaque id and time only). State `Deleted`. Just
+//!    before, the provider deletion request is widened to the calls made since step 2;
+//!    the user row delete then clears its `user_id` and keeps it.
 //!
 //! The tombstone and triggers keep the same id from being re-created or given
 //! new jobs. `ai_usage` rows are kept for the account budget: deleting the user
@@ -24,6 +27,7 @@ use sqlx::PgPool;
 use sqlx::types::Uuid;
 use unfolding_domain::consent::{ConsentItem, ConsentStore};
 
+use crate::ai_provider_deletion::{self, Trigger};
 use crate::{consent_store::PgConsentStore, credential_store};
 
 /// Deletion steps in execution order.
@@ -119,6 +123,10 @@ pub async fn run_until(pool: &PgPool, user: Uuid, last: Step) -> Result<AccountS
         for item in ConsentItem::ROOTS {
             (store.withdraw(user, item).await).map_err(fail_at(Step::Withdraw))?;
         }
+        let mut conn = pool.acquire().await.map_err(fail_at(Step::Withdraw))?;
+        ai_provider_deletion::record(&mut conn, user, None, Trigger::AccountDeleted)
+            .await
+            .map_err(fail_at(Step::Withdraw))?;
     }
     if Step::Credentials <= last {
         credential_store::delete(pool, user)
@@ -163,6 +171,9 @@ async fn erase(pool: &PgPool, user: Uuid) -> Result<(), sqlx::Error> {
         .bind(user)
         .execute(&mut *tx)
         .await?;
+    // Copy the call period again just before ai_usage loses the user link: a call may have
+    // started between `Withdraw` and `Jobs` (#587).
+    ai_provider_deletion::record(&mut tx, user, None, Trigger::AccountDeleted).await?;
     let removed =
         sqlx::query("DELETE FROM users WHERE id = $1 AND deletion_started_at IS NOT NULL")
             .bind(user)

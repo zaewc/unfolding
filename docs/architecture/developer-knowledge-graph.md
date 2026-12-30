@@ -2,7 +2,8 @@
 
 > **[제안]** 기존 repository 단위 분석·학습 모델 위에 경험과 사용자 개념 상태를 연결하는 overlay를 둔다. 상태 **Proposed**.
 > **[확인]** 2026-11-29 [도메인 정본](domain-model.md), 실제 identity/jobs/AI 코드와 [Epic #173](https://github.com/zaewc/unfolding/issues/173)을 대조했다.
-> **[미결정]** 모델 승인은 #177/#184, 정책은 #178/#99/#101. 스키마·Graph DB·migration은 도입하지 않는다.
+> **[미결정]** Concept 동등성 정책은 [#649](https://github.com/zaewc/unfolding/issues/649), 개인정보 정책은 #178/#99/#101. 스키마·Graph DB·migration은 도입하지 않는다.
+> **[확인]** 2026-12-27 합성 데이터로 #184의 인덱스 후보와 bounded traversal을 측정했고("합성 데이터 측정 (#184)" 절), 2026-12-28 소유자가 인덱스 목록·조회 상한·참조 `generation` 저장을 설계로 승인했다("ADR 판정 상태 (#184)" 절). 구현은 미승인이다.
 > **[제안]** 끝의 "Experience 표시 그룹 계약 (#211)"이 여러 repo 제품의 표시 그룹 계약이다. 멤버 단위(2026-12-01)와 계약·공개 범위(2026-12-10)는 소유자가 승인했고, 그룹 군집 노드 상한 수치는 **[미결정]**.
 
 ## 배경 / 문제 / 목표 / 비목표
@@ -77,7 +78,7 @@ Project를 다중 repo로 재정의하는 대안은 현 불변 조건과 충돌�
 
 ## 미결정 질문
 
-**[미결정]** #177/#184: concept mapping/평가 동등성 정책, 표시 그룹 가시량 상한(#211 절), typed Evidence 종류·권한 계약, projection 재계산 시점.
+**[미결정]** [#649](https://github.com/zaewc/unfolding/issues/649): concept mapping/평가 동등성 정책. #186: 표시 그룹 가시량 상한(#211 절). 구현 이슈: typed Evidence 종류·권한 계약, projection 재계산 시점.
 #185: 사용자 작업 소유권·generation·원자적 publish·역참조 무효화와 보관 정리 구현 순서. #178: 원문 삭제와 독립 평가 이력의 보관 경계.
 
 ## 소유 모듈 / ID / 관계·삭제 계약 (#177)
@@ -133,16 +134,19 @@ Project를 다중 repo로 재정의하는 대안은 현 불변 조건과 충돌�
 
 **[제안]** 관계는 typed 테이블(논리 이름)로 두고 모든 조회는 `owner_user_id`를 첫 조건으로 받는다. 이름·컬럼은 구현 이슈에서 확정한다.
 
-| 관계(논리) | 조회 방향 | 인덱스 후보 |
+| 관계(논리) | 조회 방향 | 인덱스(2026-12-28 승인) |
 | --- | --- | --- |
 | Experience → MatchRevision → Project | 경험에서 프로젝트, 프로젝트에서 경험(역참조) | `(owner, experience_id)`, `(owner, project_id)` |
+| Experience → Claim | 경험 삭제 시 종속 claim | `(owner, experience_id)` |
 | Claim → EvidenceLink → typed ref | claim별 근거, 근거 참조에서 역추적 | `(owner, claim_id)`, `(ref_kind, ref_id)` |
-| Project → ProjectTechnology → Concept | 개념별 사용 프로젝트 | `(concept_id, project_id)` |
-| Concept → prerequisite Concept | 선수 관계 한 단계 | `(concept_id)`, 역방향 `(prereq_concept_id)` |
+| Project → ProjectTechnology → Concept | 개념별 사용 프로젝트 | 추가 없음(기본 키 `(project_id, concept_id)`) |
+| Concept → prerequisite Concept | 선수 관계 한 단계 | 정방향은 기본 키, 역방향 `(prereq_concept_id)` |
 | User → AssessmentAttempt → Concept | 개념별 시도 이력 | `(owner, concept_id, created_at)` |
 | KnowledgeState | user+concept | `(owner, concept_id)` 유일 |
 
-**[제안]** 역참조 인덱스는 삭제·무효화(#185)가 대상 ID에서 종속 관계를 찾는 데 쓴다. 인덱스 효과와 쓰기 비용은 측정 전 가정이다.
+**[제안]** 역참조 인덱스는 삭제·무효화(#185)가 대상 ID에서 종속 관계를 찾는 데 쓴다. 인덱스 효과와 쓰기 비용은 아래 "합성 데이터 측정 (#184)"에 있다.
+**[확인]** 2026-12-28 소유자가 위 목록을 승인했다([#184 답변](https://github.com/zaewc/unfolding/issues/184#issuecomment-8131812949)). 측정에서 효과가 없던 `(concept_id, project_id)`와 `(concept_id)`는 빼고 `claims(owner, experience_id)`를 더한 목록이다.
+**[미결정]** Project 연결 해제 때 `evidence_links`를 `project_id`로 찾는 조회는 재지 않았다. 지금은 인덱스를 더하지 않고 PostgreSQL 18 재측정 때 함께 재서 정한다.
 
 ## Bounded traversal 계약
 
@@ -156,7 +160,121 @@ Project를 다중 repo로 재정의하는 대안은 현 불변 조건과 충돌�
 | 권한 | 각 Project 참조는 조회 시점의 현재 권한과 generation으로 필터; 접근 불가 노드는 존재를 드러내지 않음 |
 | 시간 | 질의 timeout; 초과 시 부분 결과가 아닌 명시적 실패/재시도 |
 
-**[미결정]** 구체 상한 수치와 query plan은 합성 데이터로 `EXPLAIN`을 실행해 정한다. 이번 작업에서는 실행하지 않았다(NOT RUN).
+**[확인]** 2026-12-27 합성 데이터로 `EXPLAIN (ANALYZE, BUFFERS)`를 실행했다. 상한 수치는 다음 절에 있고 2026-12-28 소유자가 승인했다.
+
+## 합성 데이터 측정 (#184)
+
+### 방법과 환경
+
+**[확인]** 2026-12-27, Apple M5 Pro·24GB, 임시 PostgreSQL **15.20**, 기본 설정(`shared_buffers` 128MB, `work_mem` 4MB). 프로젝트 CI는 `postgres:18.7`([app.yml](../../.github/workflows/app.yml))이며 로컬에 18이 없어 **18에서는 NOT RUN**이다.
+PostgreSQL 18은 B-tree skip scan을 추가해([릴리스 노트](https://www.postgresql.org/docs/18/release-18.html), 2026-12-27 확인) 인덱스가 없을 때의 계획이 달라질 수 있다.
+
+- 사용자 10,000명. 일반 사용자 / 헤비 사용자 1명: 프로젝트 5/200, 경험 10/500, claim 50/5,000, 시도 100/20,000, KnowledgeState 60/3,000.
+- 전체 행: match 20만, claim 50만, evidence 151만, 시도 102만, KnowledgeState 60만, ProjectTechnology 149만, concept 5,000, 선수 관계 15,143(평균 3개, 최대 200개).
+- 모든 ID는 UUID, 삽입 순서는 무작위(한 사용자의 행이 heap에 흩어짐). 개념 사용은 인기 개념에 치우치게 했다.
+- `VACUUM ANALYZE` 뒤 예열 1회를 버리고 5회의 중앙값을 적었다. 버퍼가 데워진 단일 연결 값이며 `EXPLAIN`의 계측 비용을 포함한다.
+
+```sql
+-- 임시 테이블(id는 모두 uuid PRIMARY KEY). 측정한 후보는 아래 결과 표에 있다(승인 목록과 다름).
+projects(id, owner_id, repository_id, connection_state, generation, UNIQUE(owner_id, repository_id))
+match_revisions(id, owner_id, experience_id, project_id, project_generation)
+claims(id, owner_id, experience_id, revision, body)
+evidence_links(id, owner_id, claim_id, ref_kind, ref_id, project_id)
+project_technologies(project_id, concept_id, PRIMARY KEY(project_id, concept_id))
+concept_prereqs(concept_id, prereq_concept_id, PRIMARY KEY(concept_id, prereq_concept_id))
+assessment_attempts(id, owner_id, concept_id, project_id, assessment_version, verified, created_at)
+knowledge_states(id, owner_id, concept_id, project_refs uuid[], calc_version, freshness)
+```
+
+### 조회 결과
+
+**[확인]** 헤비 사용자 기준 ms(괄호는 읽은 8kB 버퍼 수). "이것만 제거"는 다른 후보는 모두 둔 상태다.
+
+| 조회 | 후보 인덱스 | 후보 전부 없음 | 이것만 제거 | 전부 있음 |
+| --- | --- | --- | --- | --- |
+| 경험 → 프로젝트 | match `(owner, experience_id)` | 6.84 (2,488) | 0.20 (834) | 0.006 (11) |
+| 프로젝트 → 경험 | match `(owner, project_id)` | 7.46 (2,482) | 0.20 (830) | 0.003 (8) |
+| claim → 근거 | evidence `(owner, claim_id)` | 79.6 (21,662) | 76.3 (21,662) | 0.003 (6) |
+| 참조 → 근거, 3행 | evidence `(ref_kind, ref_id)` | 86.2 (21,662) | 5.95 (10,935) | 0.003 (6) |
+| 참조 → 근거, 문서 하나에 2,000행 | 위와 같음 | 82.1 (21,662) | 7.21 (10,935) | 1.43 (1,967) |
+| 개념 → 내 프로젝트, 인기 개념 | `(concept_id, project_id)` | **0.23** (833) | **0.21** (768) | **1.35** (277) |
+| 개념 → 내 프로젝트, 드문 개념 | 위와 같음 | 0.25 (767) | 0.19 (767) | 0.07 (172) |
+| 선수 개념 1단계 | `(concept_id)` | 0.004 (6) | 0.002 (3) | 0.002 (3) |
+| 역방향 1단계 | `(prereq_concept_id)` | 0.45 (112) | 0.41 (112) | 0.004 (6) |
+| 개념별 시도 최근 51개 | `(owner, concept_id, created_at)` | 46.0 (13,599) | 48.6 (13,599) | 0.012 (28) |
+| KnowledgeState 1개 | `(owner, concept_id)` 유일 | 23.6 (10,963) | 28.0 (10,963) | 0.003 (4) |
+| KnowledgeState 101개 페이지 | 위와 같음 | 23.0 (10,963) | 27.7 (10,963) | 0.022 (105) |
+| 선수 개념 깊이 2(699개 중 101개) | 위와 같음(상태 join) | 23.6 (11,942) | 28.2 (11,368) | 1.18 (2,906) |
+| 경험 → claim(삭제용, 표에 없던 후보) | claims `(owner, experience_id)` | 29.6 (12,624) | 27.6 (12,624) | 0.004 (13) |
+
+효과가 없었던 후보:
+
+- **[확인]** `(concept_id, project_id)`: 내 프로젝트로 시작하는 조회는 기본 키 `(project_id, concept_id)`로 충분했다. 인기 개념에서는 플래너가 이 인덱스를 택해 오히려 약 6배 느려졌다. 크기는 71MB다. 이득은 소유자 조건 없는 개념 → 전체 프로젝트 조회(55.6 → 0.017ms)에만 있었다.
+- **[확인]** `(concept_id)`: 플래너가 쓰지 않았다. 기본 키 `(concept_id, prereq_concept_id)`가 같은 일을 한다.
+- **[확인]** match 인덱스 둘 중 하나만 있어도 owner 접두어로 0.2ms였다. 두 번째 인덱스의 이득은 이 크기에서 작다.
+
+**[확인]** 2026-12-28 승인: `(concept_id, project_id)`와 `(concept_id)`는 만들지 않는다. mapping 변경처럼 사용자 전체를 훑는 내부 작업이 생기면 전자를 다시 잰다. 삭제(#185)를 위해 `claims(owner, experience_id)`를 더한다. 나머지는 유지한다.
+
+### 쓰기 비용
+
+**[확인]** 데이터가 찬 테이블에 10만 행을 한 번에 넣은 5회 중앙값이다. "없음"도 기본 키는 유지한다. 흔들림이 있어 배율은 대략으로 읽는다.
+
+| 테이블(후보 수) | 없음 | 있음 | 시간 | WAL |
+| --- | --- | --- | --- | --- |
+| match_revisions (2) | 423ms | 1,117ms | 2.6배 | 2.1배 |
+| evidence_links (2) | 913ms | 2,041ms | 2.2배 | 2.0배 |
+| project_technologies (1) | 794ms | 1,682ms | 2.1배 | 1.9배 |
+| assessment_attempts (1) | 560ms | 1,542ms | 2.8배 | 2.2배 |
+| knowledge_states (1) | 310ms | 631ms | 2.0배 | 1.9배 |
+| claims (1) | 390ms | 558ms | 1.4배 | 1.4배 |
+
+**[추론]** 가장 비싼 경우도 행당 약 0.01ms가 늘어, 사용자 행동 단위의 소량 쓰기보다 KnowledgeState 전체 재계산 같은 대량 쓰기에서 문제가 된다.
+
+### 깊이와 노드 상한
+
+아래는 측정에 쓴 SQL이다. 안쪽 `LIMIT`에 정렬이 없으므로 구현에 그대로 쓰지 않는다(아래 승인 조건).
+
+```sql
+WITH RECURSIVE w(id, depth) AS (
+  SELECT $concept, 0
+  UNION SELECT q.prereq_concept_id, w.depth + 1
+  FROM w JOIN concept_prereqs q ON q.concept_id = w.id WHERE w.depth < 2
+), n AS (
+  SELECT id, min(depth) AS depth FROM (SELECT * FROM w LIMIT 1001) b WHERE depth > 0 GROUP BY id
+)
+SELECT n.depth, n.id, k.freshness FROM n
+LEFT JOIN knowledge_states k ON k.owner_id = $owner AND k.concept_id = n.id
+WHERE (n.depth, n.id) > ($cursor_depth, $cursor_id)
+ORDER BY n.depth, n.id LIMIT 101; -- 101번째 행이 있으면 다음 페이지가 있다
+```
+
+**[확인]** 직접 선수가 200개인 개념에서 상한 없이 깊이 1/2/3/4/8은 0.30/1.23/2.72/4.03/7.40ms, 노드 200/699/1,311/1,603/1,752개였다.
+**[확인]** 바깥 `LIMIT 101`은 응답만 줄이고 일은 줄이지 않았다(읽은 버퍼 2,906으로 같음). 안쪽 `LIMIT`(작업 예산)이 있어야 줄었다. 직접 선수 1,000개가 각각 100개 안팎을 더 가진 극단 사례는 예산 없이 23.7ms, 예산 1,001에서 1.43ms였다.
+**[확인]** 깊이 2 조회를 연결 32개로 5초간 동시에 돌리면 무작위 개념 p99 9.9ms·최대 57ms, 가장 넓은 개념 p99 28ms·최대 189ms였다. 서버 재시작 직후 첫 실행 최대는 문서 역참조 2,000행의 183ms였다(OS 캐시는 남아 있었다).
+
+**[확인]** 2026-12-28 소유자가 아래 상한을 승인했다.
+
+| 상한 | 승인 값 | 이유 |
+| --- | --- | --- |
+| 응답당 노드 | 100 + cursor | 측정한 JSON(ID·깊이·이름·freshness만)이 약 12KB이고 101번째 행으로 잘림을 알 수 있다. 속도가 아니라 응답 크기와 화면 양이 기준이다 |
+| 확장 작업 예산 | (개념, 깊이) 1,000행 | 가장 넓은 합성 개념(699개)은 잘리지 않고 극단 사례만 막는다 |
+| 깊이 | 2 유지 | 깊이 3은 시간·버퍼가 약 2배, 노드도 약 2배다 |
+| 질의 timeout | 1초 | 관측 최대 189ms의 약 5배. 정상 질의는 닿지 않고 계획이 무너진 질의만 끊는다. 삭제·재계산 작업에는 적용하지 않는다. PostgreSQL 18 재측정 뒤 바뀔 수 있다 |
+
+승인 조건:
+
+- **[확인]** 노드 100개는 API 응답 한 번의 상한이다. 화면에 보이는 노드 수(기본 40개, 확장 후 200개, 잠정값)는 #186에서 따로 정한다.
+- **[확인]** 작업 예산을 거는 안쪽 `LIMIT`에는 고정된 정렬이 필요하다. 정렬이 없으면 예산에 걸렸을 때 페이지마다 다른 1,000행이 골라져 누락이나 중복이 생길 수 있다.
+- **[추론]** 재귀 결과 전체를 정렬한 뒤 자르면 확장을 끝까지 계산해야 해서 예산이 일을 줄이지 못할 수 있다. 위 1.43ms는 정렬 없이 잰 값이므로, 정렬을 넣은 질의는 구현 전에 다시 잰다.
+
+**[제안]** 작업 예산에 걸리면 cursor로도 나머지에 닿을 수 없다. 이때는 "더 보기"와 구분해 확장이 잘렸다고 알리고, 하위 개념에서 1-hop으로 다시 열게 한다.
+**[확인]** PostgreSQL 문서는 재귀 질의를 바깥 `LIMIT`로 멈추는 방식을 운영에 권하지 않는다([WITH 질의](https://www.postgresql.org/docs/18/queries-with.html), 2026-12-27 확인). **[제안]** 구현은 단계별 1-hop 질의 두 번에 각각 고정된 정렬과 `LIMIT`를 거는 방식을 먼저 검토한다.
+
+### 다른 크기에서의 추정과 한계
+
+**[추론]** 인덱스 조회는 대상 행 수에 비례하므로 전체 사용자가 늘어도 비슷하고, 인덱스 없는 조회는 테이블 크기에 비례해 느려진다. 전체가 수천 행이면 순차 탐색으로도 충분해 차이가 보이지 않는다.
+**[추론]** 문서 하나를 많은 claim이 참조하면 역참조 조회는 행마다 heap 버퍼 하나를 읽어, 메모리보다 큰 데이터에서는 디스크 속도를 따른다.
+실제 사용자 분포, 디스크가 병목인 크기, 읽기·쓰기 혼합 부하, PostgreSQL 18은 재지 않았다(NOT RUN).
 
 ## Concept 동등성과 진척도 정책
 
@@ -164,6 +282,7 @@ Project를 다중 repo로 재정의하는 대안은 현 불변 조건과 충돌�
 동등성/상위·하위 관계는 검토 가능한 mapping 레코드(`mapping_version`, 근거, 검토자)로만 만들고, mapping이 바뀌면 파생 KnowledgeState를 stale로 표시해 재계산한다.
 서로 다른 프로젝트의 모듈 성취는 자동 병합하지 않는다. 같은 concept의 Verified는 각 Assessment의 모듈·버전·시점·문항 정책과 함께 나란히 보여준다.
 KnowledgeState는 위 근거 참조와 계산 버전을 가진 파생 read model이며 삭제·재계산 가능하다. 성취의 원본은 AssessmentAttempt다.
+**[미결정]** 동등성 정책은 [#649](https://github.com/zaewc/unfolding/issues/649)에서 정한다. 그때까지 이름이나 AI 유사도로 합치지 않는다.
 
 ## 권한 lineage
 
@@ -185,11 +304,41 @@ KnowledgeState는 위 근거 참조와 계산 버전을 가진 파생 read model
 | G7 | 다른 사용자가 같은 repo 사용 | 투영·캐시 완전 분리 |
 | G8 | 구버전 Verified | 과거 버전으로 표시, 현재 재검증 필요 별도 계산 |
 
+**[확인]** 2026-12-27 위 합성 데이터에서 SQL로 검사한 결과다. 제품 코드가 아니라 질의와 관계 모양만 확인했다.
+
+| # | 결과 |
+| --- | --- |
+| G4 | 통과. 프로젝트 하나를 `disconnected`로 바꾸자 그 match 5개와 KnowledgeState 참조 30개가 빠지고 나머지 995개·5,970개는 그대로였다. **단, `generation`만 바꾸면 match는 빠지지만 KnowledgeState 참조 30개는 남았다** |
+| G5 | 역참조는 통과. 경험 하나에서 claim 10·근거 30·match 2개, 문서 하나에서 근거 2,000개를 찾아 지웠고 고아 행 0개, Attempt는 그대로였다. 확정 Claim의 tombstone과 KnowledgeState 재계산은 NOT RUN |
+| G6 | 통과. 699개를 100개씩 7페이지로 받아 누락·중복 0개, 최대 깊이 2였다. 작업 예산 초과 표시는 NOT RUN |
+| G7 | 조회는 통과. 같은 repo를 쓰는 사용자 10,000명 중 한 명의 조회에 남의 행 0개, 남의 project ID를 넣어도 0개였다. 캐시 분리는 NOT RUN |
+| G1–G3, G8 | NOT RUN. mapping·재계산·버전 정책이 필요하다 |
+
+### KnowledgeState 참조의 `generation` 계약
+
+**[확인]** G4 결과에 따라 2026-12-28 소유자가 승인했다. KnowledgeState의 Project 참조는 `project_id`와 `generation`을 함께 저장한다.
+
+- **저장과 게시:** 계산을 시작할 때 읽은 `generation`을 저장한다. 게시할 때 현재 값과 다르면 게시하지 않는다.
+- **조회 때 값이 다르면:** 그 Project의 기여분을 숨긴다. "오래됨"으로 보여 주지 않으며, 참조만 빼고 합쳐 둔 상태를 그대로 보여 주지도 않는다.
+- **다시 연결되면:** KnowledgeState를 재계산한다. `generation`은 접근이 끊길 때와 다시 연결될 때 모두 1 올라가므로(`crates/adapters/src/projects.rs`의 `transition_connection`) 접근이 돌아와도 옛 참조는 맞지 않는다.
+
+측정에 쓴 `project_refs uuid[]`로는 `generation`을 담을 수 없다. 테이블 모양은 구현 이슈에서 정한다.
+
 ## ADR 판정 상태 (#184)
 
 **[추론]** 위 계획은 #184 수락 기준(관계/역참조 인덱스·bounded traversal·중복 개념·권한철회·삭제 전파·진척도 fixture)을 문서 수준에서 대응한다.
-**[확인]** 2026-11-30 ADR-0001 소유자 판정 기록됨(Concept 동등성 정책은 보류). **[미결정]** 동등성 정책 최종안(2026-12-01 소유자: 계속 보류), 표시 그룹 가시량 상한(계약은 2026-12-10 승인), 상한 수치, 인덱스 효과는 승인·측정이 필요하다.
-**NOT RUN**: `EXPLAIN`·부하·fixture 실행은 수행하지 않았다.
+**[확인]** 2026-11-30 ADR-0001 소유자 판정 기록됨(Concept 동등성 정책은 보류).
+**[확인]** 2026-12-28 소유자(zaewc)가 인덱스 목록, 조회 상한, KnowledgeState 참조의 `generation` 저장, #184 종료를 승인했다([답변](https://github.com/zaewc/unfolding/issues/184#issuecomment-8131812949)). 이유는 위 합성 데이터 측정이다. 설계 승인이며 구현 승인은 아니다(ADR-0001 그대로).
+**[미결정]** 동등성 정책은 [#649](https://github.com/zaewc/unfolding/issues/649), 표시 그룹 가시량 상한은 #186에서 정한다.
+**[확인]** 2026-12-27 `EXPLAIN`, 인덱스 쓰기 비용, 짧은 동시 조회, G4·G6과 G5·G7 일부를 PostgreSQL 15.20 합성 데이터로 실행했다.
+
+### 구현 이슈의 시작 조건
+
+**[확인]** 2026-12-28 소유자 결정: 아래는 아직 **NOT RUN**이며, 구현 이슈를 시작할 때 먼저 한다.
+
+- PostgreSQL 18 재측정: 인덱스, timeout, 고정 정렬을 넣은 작업 예산, `evidence_links`의 `project_id` 조회.
+- 읽기·쓰기 혼합 부하.
+- fixture G1–G3·G8과 G5·G7의 나머지.
 
 ## Experience 표시 그룹 계약 (#211)
 
@@ -272,5 +421,5 @@ KnowledgeState는 위 근거 참조와 계산 버전을 가진 파생 read model
 
 **[추론]** 위 계약은 #211 수락 기준(계약·대안·합성 fixture·판정 기록)을 문서 수준에서 대응한다.
 **[확인]** 2026-12-10 소유자 판정(대화 전달): 표시 전용 그룹(점수·진척도·권한 합산 없음)을 승인했다. 공개 범위는 비공개만이며 공유는 후속이다. 가시량 상한은 기존 Atlas 예산에 포함하고 수치는 측정 후 정한다. 멤버 단위는 2026-12-01 결정을 유지한다.
-**[미결정]** 가시량 상한 수치. 구현은 별도 승인된 이슈에서만 한다.
+**[미결정]** 가시량 상한 수치는 #186에서 정한다. 구현은 별도 승인된 이슈에서만 한다.
 **NOT RUN**: fixture·권한·삭제 연쇄·렌더 검증은 수행하지 않았다.

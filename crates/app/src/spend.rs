@@ -19,8 +19,8 @@ use unfolding_adapters::ai::spend;
 use unfolding_adapters::db::PgPool;
 use unfolding_adapters::{operator_access, sessions};
 
-use crate::auth::signed_in_user;
 use crate::error::{ApiError, ErrorKind, RequestId};
+use crate::operator::{known_source, signed_in_operator};
 use crate::rate_limit::ClientIp;
 
 /// Widest range one request may read, in days.
@@ -54,18 +54,8 @@ async fn read(
     range: Result<Query<Range>, QueryRejection>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let fail = |kind| ApiError::new(kind, id.clone());
-    let user = signed_in_user(&state.pool, state.policy, &headers, &id)
-        .await
-        .map_err(|e| match e.kind {
-            ErrorKind::Unauthorized => fail(ErrorKind::NotFound),
-            _ => e,
-        })?;
-    if !spend::is_operator(&state.pool, user, &state.operators)
-        .await
-        .map_err(|_| fail(ErrorKind::Internal))?
-    {
-        return Err(fail(ErrorKind::NotFound));
-    }
+    let user =
+        signed_in_operator(&state.pool, state.policy, &state.operators, &headers, &id).await?;
     let Ok(Query(range)) = range else {
         return Err(fail(ErrorKind::InvalidRequest));
     };
@@ -80,10 +70,7 @@ async fn read(
         .filter_map(|row| row.user_id.as_deref()?.parse().ok())
         .collect();
     let subjects: Vec<_> = subjects.into_iter().collect();
-    // `ClientIp` falls back to the unspecified address; a record must not claim it.
-    if source.is_unspecified() {
-        return Err(fail(ErrorKind::Internal));
-    }
+    let source = known_source(source, &id)?;
     if !operator_access::record(&state.pool, user, source, "ai_spend.read", &subjects)
         .await
         .map_err(|_| fail(ErrorKind::Internal))?

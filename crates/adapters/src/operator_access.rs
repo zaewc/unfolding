@@ -4,14 +4,14 @@
 
 use std::net::IpAddr;
 
-use sqlx::PgPool;
+use sqlx::PgExecutor;
 use sqlx::types::Uuid;
 
 /// Records one access and must succeed before the data is returned. `action` is a fixed
 /// name such as `ai_spend.read`. Returns `false`, with nothing recorded, when the user has no
-/// linked GitHub account to name as the operator.
+/// linked GitHub account to name as the operator. Pass a transaction to commit it with a change.
 pub async fn record(
-    pool: &PgPool,
+    db: impl PgExecutor<'_>,
     operator: Uuid,
     source: IpAddr,
     action: &'static str,
@@ -27,7 +27,7 @@ pub async fn record(
         action,
         subjects,
     )
-    .execute(pool)
+    .execute(db)
     .await?;
     Ok(done.rows_affected() == 1)
 }

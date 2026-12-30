@@ -189,7 +189,11 @@ async fn a_blocked_name_is_purged_on_its_own_clock_and_never_written_back(pool: 
         assert!(store(&pool, owner, id, 1, "octo/name").await.unwrap());
     }
     assert!(!store(&pool, owner, id, 2, "octo/stale").await.unwrap());
-    assert!(!store(&pool, other_owner, id, 1, "octo/foreign").await.unwrap());
+    assert!(
+        !store(&pool, other_owner, id, 1, "octo/foreign")
+            .await
+            .unwrap()
+    );
 
     let change = |generation, target| ConnectionTransition {
         project_id: id,
@@ -227,7 +231,10 @@ async fn a_blocked_name_is_purged_on_its_own_clock_and_never_written_back(pool: 
 async fn reactivation_stops_the_name_clock(pool: PgPool) {
     let (owner, id) = project(&pool, 1).await;
     assert!(store(&pool, owner, id, 1, "octo/name").await.unwrap());
-    for (generation, target) in [(1, ConnectionState::Suspended), (2, ConnectionState::Active)] {
+    for (generation, target) in [
+        (1, ConnectionState::Suspended),
+        (2, ConnectionState::Active),
+    ] {
         let change = ConnectionTransition {
             project_id: id,
             owner_id: owner,

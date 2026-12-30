@@ -15,7 +15,7 @@ use unfolding_domain::analysis::extraction::inventory::{
     Config, Entry, EntryType, ExcludeReason, Outcome, inventory,
 };
 use unfolding_domain::analysis::extraction::manifest::{
-    CONTRACT_VERSION, SourceFile, Unsupported, UnsupportedReason, extract,
+    CONTRACT_VERSION, Dependency, Manifest, SourceFile, Unsupported, UnsupportedReason, extract,
 };
 
 use crate::analysis_snapshots::StageResult;
@@ -27,6 +27,14 @@ pub(super) const MAX_FILE_BYTES: u64 = 1_048_576;
 /// 이보다 깊은 디렉터리는 내려가지 않는다.
 const MAX_DEPTH: usize = 32;
 const SKIP_DIRS: [&str; 3] = [".git", "node_modules", "target"];
+
+/// manifest 단계 결과와, 같은 추출의 타입 있는 manifest·의존성. 타입 있는 값은 저장하지 않고
+/// job 안에서 기술 버전 연결(#402 `technology_versions`)에만 쓴다. JSON을 다시 읽지 않기 위해서다.
+pub struct Extracted {
+    pub stage: StageResult,
+    pub manifests: Vec<Manifest>,
+    pub dependencies: Vec<Dependency>,
+}
 
 #[derive(Debug)]
 pub enum StageError {
@@ -114,7 +122,7 @@ fn note(path: String, reason: UnsupportedReason, detail: String) -> Unsupported 
 /// `{manifests, dependencies, unsupported}`다. inventory가 제외한 파일(크기 초과·secret 파일
 /// 이름 등)과 읽지 못한 파일도 `unsupported`에 남기고 조용히 버리지 않는다. vendor·생성물
 /// 디렉터리는 분석 대상이 아니라 남기지 않는다.
-pub fn manifest_stage(root: &Path) -> Result<StageResult, StageError> {
+pub fn manifest_stage(root: &Path) -> Result<Extracted, StageError> {
     let mut paths = Vec::new();
     collect(root, root, 0, &is_candidate, &mut paths).map_err(|_| StageError::Io)?;
     paths.sort();
@@ -166,9 +174,13 @@ pub fn manifest_stage(root: &Path) -> Result<StageResult, StageError> {
     if result.to_string().len() > MAX_RESULT_BYTES {
         return Err(StageError::TooLarge);
     }
-    Ok(StageResult {
-        stage: STAGE.into(),
-        schema_version: CONTRACT_VERSION.into(),
-        result,
+    Ok(Extracted {
+        stage: StageResult {
+            stage: STAGE.into(),
+            schema_version: CONTRACT_VERSION.into(),
+            result,
+        },
+        manifests: extraction.manifests,
+        dependencies: extraction.dependencies,
     })
 }

@@ -267,7 +267,24 @@ async fn refusals_and_items_of_deleted_accounts_can_be_recorded(pool: PgPool) {
             (&json!("refused"), &json!(code))
         );
     }
-    assert!(records(&pool).await.iter().all(|r| r.3.is_empty()));
+    let records = records(&pool).await;
+    assert_eq!(records.len(), 4);
+    assert!(records.iter().all(|r| r.3.is_empty()));
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn calls_purged_from_usage_still_count_when_a_later_call_is_added(pool: PgPool) {
+    let app = app(&pool);
+    let (user, _) = signed_in(&pool, 2002).await;
+    let (_, operator) = signed_in(&pool, OPERATOR).await;
+    // The item's own call is no longer in `ai_usage`.
+    let id = item(&pool, user).await;
+    call(&pool, user, "acc", "2026-12-02T01:00:00Z").await;
+    let (status, asked) = post(&app, &format!("{id}/requested"), &operator, ORIGIN, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(asked["first_call_at"], "2026-12-01T01:00:00.500000Z");
+    assert_eq!(asked["last_call_at"], "2026-12-02T01:00:00.000000Z");
+    assert_eq!(asked["call_count"], 2);
 }
 
 #[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]

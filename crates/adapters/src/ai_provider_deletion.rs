@@ -244,6 +244,8 @@ pub enum Advance {
 ///
 /// `Requested` first copies the period and count from `ai_usage` once more, so calls that
 /// ended after the withdrawal are in what the operator asks for; from then on they are fixed.
+/// Calls after the stored period are added to the stored count, because calls inside it may
+/// already have been purged from `ai_usage`.
 /// Repeating a recorded step changes nothing.
 pub async fn advance(
     conn: &mut PgConnection,
@@ -266,9 +268,10 @@ pub async fn advance(
                  SET status = 'requested', requested_at = now(),
                      first_call_at = LEAST(r.first_call_at, u.first),
                      last_call_at = GREATEST(r.last_call_at, u.last),
-                     call_count = GREATEST(r.call_count, u.calls)
+                     call_count = GREATEST(r.call_count + u.later, u.calls)
                  FROM (SELECT min(u.started_at) AS first, max(u.started_at) AS last,
-                              count(*) AS calls
+                              count(*) AS calls,
+                              count(*) FILTER (WHERE u.started_at > i.last_call_at) AS later
                        FROM ai_usage u JOIN ai_provider_deletion_requests i
                          ON i.user_id = u.user_id AND i.account = u.account
                         AND i.service = u.service

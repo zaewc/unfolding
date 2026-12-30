@@ -96,7 +96,8 @@ async fn with_paths(pool: &PgPool) -> (Uuid, Uuid, Uuid) {
         code_transfer_consent: None,
         candidates: vec![],
     };
-    let Publish::Published(snapshot_id) = publish(pool, owner, &snapshot).await.unwrap() else {
+    let Publish::Published(snapshot_id) = publish(pool, owner, &snapshot, None).await.unwrap()
+    else {
         panic!("publish fenced");
     };
     let (features, technologies) = paths();

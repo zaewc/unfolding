@@ -59,7 +59,8 @@ async fn populate(pool: &PgPool, owner: Uuid, id: Uuid) {
         candidates: vec![],
         code_transfer_consent: None,
     };
-    let Publish::Published(snapshot_id) = publish(pool, owner, &snapshot).await.unwrap() else {
+    let Publish::Published(snapshot_id) = publish(pool, owner, &snapshot, None).await.unwrap()
+    else {
         panic!("publish fenced");
     };
     let statements = [

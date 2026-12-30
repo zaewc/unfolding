@@ -211,6 +211,14 @@ async fn create(
     (status, body)
 }
 
+/// The current publication, as the expected value of a publish (#606).
+async fn latest(pool: &PgPool, owner: Uuid, project: Uuid) -> Option<Uuid> {
+    unfolding_adapters::analysis_snapshots::current(pool, owner, project)
+        .await
+        .unwrap()
+        .map(|c| c.snapshot_id)
+}
+
 async fn count(pool: &PgPool) -> (i64, i64) {
     (
         sqlx::query_scalar("SELECT count(*) FROM projects")
@@ -876,7 +884,11 @@ async fn seed_learning(pool: &PgPool, project: &str) {
         code_transfer_consent: None,
         candidates: vec![],
     };
-    let Publish::Published(snapshot_id) = publish(pool, owner, &snapshot).await.unwrap() else {
+    let Publish::Published(snapshot_id) =
+        publish(pool, owner, &snapshot, latest(pool, owner, id).await)
+            .await
+            .unwrap()
+    else {
         panic!("publish fenced");
     };
     let module = |concept: &str, role, prerequisites: &[&str], evidence: &[&str]| PathModule {
@@ -1191,7 +1203,9 @@ async fn analysis_review_reads_for_the_owner_only(pool: PgPool) {
             detail: json!({}),
         }],
     };
-    publish(&pool, owner, &snapshot).await.unwrap();
+    publish(&pool, owner, &snapshot, latest(&pool, owner, id).await)
+        .await
+        .unwrap();
 
     let hide = unfolding_domain::analysis::review::Override {
         target: "f-login".into(),
@@ -1260,7 +1274,9 @@ async fn analysis_review_writes_overrides_for_the_owner_only(pool: PgPool) {
         code_transfer_consent: None,
         candidates: vec![candidate("f-login"), candidate("f-signin")],
     };
-    publish(&pool, owner, &snapshot).await.unwrap();
+    publish(&pool, owner, &snapshot, latest(&pool, owner, id).await)
+        .await
+        .unwrap();
 
     let (status, cache, body) = record_progress(&ok, &a, Some(ORIGIN), &uri, hide.clone()).await;
     assert_eq!((status, cache.as_str()), (StatusCode::OK, "no-store"));
@@ -1372,7 +1388,11 @@ async fn seed_flow(pool: &PgPool, project: &str, sha: char) -> String {
             ),
         ],
     };
-    let Publish::Published(snapshot_id) = publish(pool, owner, &snapshot).await.unwrap() else {
+    let Publish::Published(snapshot_id) =
+        publish(pool, owner, &snapshot, latest(pool, owner, id).await)
+            .await
+            .unwrap()
+    else {
         panic!("publish fenced");
     };
     snapshot_id.to_string()

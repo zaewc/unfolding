@@ -177,7 +177,7 @@ async fn a_limit_wait_shows_its_reason_and_when_it_resumes(pool: PgPool) {
     let f = fixture(pool).await;
     assert_eq!(f.run().await, Value::Null, "never analyzed");
 
-    let job = new_job(f.owner, f.project, 1, SHA_A);
+    let job = new_job(f.owner, f.project, 1, SHA_A, None);
     jobs::enqueue(&f.pool, &job).await.unwrap().unwrap();
     let queued = json!({"target_sha": SHA_A, "ai": true, "state": "queued", "wait": "queue"});
     assert_eq!(f.run().await, queued);
@@ -235,7 +235,7 @@ async fn a_limit_wait_shows_its_reason_and_when_it_resumes(pool: PgPool) {
 #[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
 async fn the_newest_analysis_of_the_current_generation_is_shown(pool: PgPool) {
     let f = fixture(pool).await;
-    let first = new_job(f.owner, f.project, 1, SHA_A);
+    let first = new_job(f.owner, f.project, 1, SHA_A, None);
     jobs::enqueue(&f.pool, &first).await.unwrap().unwrap();
     let claimed = f.claim().await;
     assert!(jobs::cancel(&f.pool, claimed.id).await.unwrap());
@@ -245,7 +245,7 @@ async fn the_newest_analysis_of_the_current_generation_is_shown(pool: PgPool) {
         .unwrap();
     assert_eq!(f.run().await["state"], "cancelled");
 
-    let second = new_job_without_ai(f.owner, f.project, 1, SHA_B);
+    let second = new_job_without_ai(f.owner, f.project, 1, SHA_B, None);
     jobs::enqueue(&f.pool, &second).await.unwrap().unwrap();
     let claimed = f.claim().await;
     assert!(
@@ -267,7 +267,7 @@ async fn the_newest_analysis_of_the_current_generation_is_shown(pool: PgPool) {
 #[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
 async fn only_the_owner_with_current_access_reads_it(pool: PgPool) {
     let f = fixture(pool).await;
-    let job = new_job(f.owner, f.project, 1, SHA_A);
+    let job = new_job(f.owner, f.project, 1, SHA_A, None);
     jobs::enqueue(&f.pool, &job).await.unwrap().unwrap();
     assert_eq!(f.read_as(None).await.0, StatusCode::UNAUTHORIZED);
     let other = f.read_as(Some(&f.cookies[1])).await;

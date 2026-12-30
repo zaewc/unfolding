@@ -2,6 +2,10 @@
 //! 식별은 바뀌지 않는다. 게시가 바꾸는 것은 프로젝트별 "현재 게시" 포인터뿐이고, 행은
 //! 프로젝트 삭제 cascade나 `purge_blocked`로만 지워진다.
 //!
+//! 포인터는 compare-and-swap으로만 옮긴다(#606): 게시하는 쪽이 판단에 쓴 현재 게시를 넘기고,
+//! 그 사이 다른 게시가 끼었으면 아무것도 쓰지 않는다. 늦게 끝난 오래된 분석이 더 새로운
+//! 게시를 덮지 못한다.
+//!
 //! 쓰기와 읽기 모두 `projects::guard_project`를 거친다. 게시는 가드가 잡은 share lock 아래
 //! 한 트랜잭션에서 하므로, 그 사이 차단(generation 증가)이 끼면 아무것도 쓰지 않고 이전
 //! 게시가 그대로 남는다. 차단된 프로젝트의 snapshot은 읽을 수 없고, 차단 후 보관 기한이
@@ -72,6 +76,9 @@ pub enum Publish {
     Fenced,
     /// job이 lease를 잃었거나 취소 요청을 받았다. 아무것도 쓰지 않았다.
     StaleJob,
+    /// 현재 게시가 예상한 snapshot이 아니다(그 사이 다른 게시가 있었다). 아무것도 쓰지 않았다.
+    /// 호출자는 현재 게시를 다시 읽고 다시 판단한다.
+    BaselineMoved,
 }
 
 /// 현재 게시 snapshot과 그 단계 결과(단계 이름 순).
@@ -132,10 +139,15 @@ pub async fn fence(
 /// snapshot을 저장하고 현재 게시로 바꾼다. 같은 식별(프로젝트, SHA, 분석기 버전, 설정
 /// hash)의 snapshot이 이미 있으면 불변이므로 결과를 다시 쓰지 않고 그것을 게시한다.
 /// 어느 단계에서 실패해도 롤백되어 이전 게시가 유지된다.
+///
+/// `expected`는 호출자가 판단에 쓴 현재 게시 snapshot이다(`None`은 "게시 없음"). 지금 현재
+/// 게시가 그것과 다르면 아무것도 쓰지 않고 `BaselineMoved`를 돌려준다. 확인과 교체는 포인터
+/// 행을 잠근 한 트랜잭션에서 하고, 게시가 없을 때는 포인터 삽입이 충돌하면 진다.
 pub async fn publish(
     pool: &PgPool,
     owner_id: Uuid,
     snapshot: &NewSnapshot,
+    expected: Option<Uuid>,
 ) -> Result<Publish, sqlx::Error> {
     let mut tx = pool.begin().await?;
     if let Some(denied) = denial(
@@ -148,6 +160,15 @@ pub async fn publish(
     .await?
     {
         return Ok(denied);
+    }
+    let pointer: Option<Uuid> = sqlx::query_scalar(
+        "SELECT snapshot_id FROM analysis_publications WHERE project_id = $1 FOR UPDATE",
+    )
+    .bind(snapshot.project_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if pointer != expected {
+        return Ok(Publish::BaselineMoved);
     }
     let inserted: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO analysis_snapshots
@@ -185,15 +206,26 @@ pub async fn publish(
             .await?
         }
     };
-    sqlx::query(
-        "INSERT INTO analysis_publications (project_id, snapshot_id) VALUES ($1, $2)
-         ON CONFLICT (project_id) DO UPDATE
-             SET snapshot_id = EXCLUDED.snapshot_id, published_at = now()",
-    )
-    .bind(snapshot.project_id)
-    .bind(id)
-    .execute(&mut *tx)
-    .await?;
+    // 행이 있으면 위에서 잠갔다. 없으면 동시에 첫 게시를 하는 쪽과 삽입에서 겨루고, 진 쪽은
+    // 0행이라 롤백한다.
+    let sql = match expected {
+        Some(_) => {
+            "UPDATE analysis_publications SET snapshot_id = $2, published_at = now()
+             WHERE project_id = $1"
+        }
+        None => {
+            "INSERT INTO analysis_publications (project_id, snapshot_id) VALUES ($1, $2)
+             ON CONFLICT (project_id) DO NOTHING"
+        }
+    };
+    let moved = sqlx::query(sql)
+        .bind(snapshot.project_id)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    if moved.rows_affected() != 1 {
+        return Ok(Publish::BaselineMoved);
+    }
     tx.commit().await?;
     Ok(Publish::Published(id))
 }

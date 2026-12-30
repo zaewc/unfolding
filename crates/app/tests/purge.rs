@@ -178,7 +178,7 @@ async fn blocked_project(
         code_transfer_consent: None,
         candidates: vec![],
     };
-    publish(pool, owner, &snapshot).await.unwrap();
+    publish(pool, owner, &snapshot, None).await.unwrap();
     let change = ConnectionTransition {
         project_id: project,
         owner_id: owner,

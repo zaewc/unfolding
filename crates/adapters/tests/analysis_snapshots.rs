@@ -83,7 +83,7 @@ async fn publishing_moves_the_pointer_and_keeps_snapshots_immutable(pool: PgPool
     assert_eq!(current(&pool, owner, id).await.unwrap(), None);
 
     let first = snapshot(id, 1, 'a');
-    let Publish::Published(first_id) = publish(&pool, owner, &first).await.unwrap() else {
+    let Publish::Published(first_id) = publish(&pool, owner, &first, None).await.unwrap() else {
         panic!("first publish fenced");
     };
     let now = current(&pool, owner, id).await.unwrap().unwrap();
@@ -91,7 +91,10 @@ async fn publishing_moves_the_pointer_and_keeps_snapshots_immutable(pool: PgPool
     assert_eq!(now.target_sha, first.target_sha);
     assert_eq!(now.results, first.results);
 
-    let Publish::Published(second_id) = publish(&pool, owner, &snapshot(id, 1, 'b')).await.unwrap()
+    let Publish::Published(second_id) =
+        publish(&pool, owner, &snapshot(id, 1, 'b'), Some(first_id))
+            .await
+            .unwrap()
     else {
         panic!("second publish fenced");
     };
@@ -108,7 +111,9 @@ async fn publishing_moves_the_pointer_and_keeps_snapshots_immutable(pool: PgPool
     let mut again = snapshot(id, 1, 'a');
     again.results[0].result = json!({ "changed": true });
     assert_eq!(
-        publish(&pool, owner, &again).await.unwrap(),
+        publish(&pool, owner, &again, Some(second_id))
+            .await
+            .unwrap(),
         Publish::Published(first_id)
     );
     let now = current(&pool, owner, id).await.unwrap().unwrap();
@@ -117,11 +122,84 @@ async fn publishing_moves_the_pointer_and_keeps_snapshots_immutable(pool: PgPool
     assert_eq!(count(&pool, "analysis_snapshots").await, 2);
 }
 
+/// #606: 게시는 호출자가 판단에 쓴 현재 게시가 아직 현재일 때만 포인터를 옮긴다. 진 쪽은
+/// snapshot도 결과도 남기지 않는다.
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn a_publish_over_a_moved_pointer_writes_nothing(pool: PgPool) {
+    let owner = user(&pool).await;
+    let id = project(&pool, owner).await;
+    let Publish::Published(a) = publish(&pool, owner, &snapshot(id, 1, 'a'), None)
+        .await
+        .unwrap()
+    else {
+        panic!("first publish fenced");
+    };
+    let Publish::Published(c) = publish(&pool, owner, &snapshot(id, 1, 'c'), Some(a))
+        .await
+        .unwrap()
+    else {
+        panic!("second publish fenced");
+    };
+
+    // 둘 다 `a`를 보고 시작했는데 `c`가 먼저 게시됐다.
+    for expected in [Some(a), None] {
+        assert_eq!(
+            publish(&pool, owner, &snapshot(id, 1, 'b'), expected)
+                .await
+                .unwrap(),
+            Publish::BaselineMoved
+        );
+    }
+    assert_eq!(
+        current(&pool, owner, id)
+            .await
+            .unwrap()
+            .unwrap()
+            .snapshot_id,
+        c
+    );
+    assert_eq!(count(&pool, "analysis_snapshots").await, 2);
+    assert_eq!(count(&pool, "analysis_snapshot_results").await, 2);
+}
+
+/// 게시가 없을 때 동시에 첫 게시를 하면 하나만 이긴다.
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn concurrent_first_publishes_move_the_pointer_once(pool: PgPool) {
+    let owner = user(&pool).await;
+    let id = project(&pool, owner).await;
+    let runs: Vec<_> = ['a', 'b', 'c', 'd', 'e', 'f']
+        .into_iter()
+        .map(|sha| {
+            let pool = pool.clone();
+            tokio::spawn(async move { publish(&pool, owner, &snapshot(id, 1, sha), None).await })
+        })
+        .collect();
+    let mut won = Vec::new();
+    for run in runs {
+        match run.await.unwrap().unwrap() {
+            Publish::Published(snapshot_id) => won.push(snapshot_id),
+            other => assert_eq!(other, Publish::BaselineMoved),
+        }
+    }
+    assert_eq!(won.len(), 1);
+    assert_eq!(
+        current(&pool, owner, id)
+            .await
+            .unwrap()
+            .unwrap()
+            .snapshot_id,
+        won[0]
+    );
+    assert_eq!(count(&pool, "analysis_snapshots").await, 1);
+}
+
 #[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
 async fn a_failed_publish_keeps_the_previous_publication(pool: PgPool) {
     let owner = user(&pool).await;
     let id = project(&pool, owner).await;
-    let Publish::Published(kept) = publish(&pool, owner, &snapshot(id, 1, 'a')).await.unwrap()
+    let Publish::Published(kept) = publish(&pool, owner, &snapshot(id, 1, 'a'), None)
+        .await
+        .unwrap()
     else {
         panic!("publish fenced");
     };
@@ -129,18 +207,18 @@ async fn a_failed_publish_keeps_the_previous_publication(pool: PgPool) {
     // 결과 행이 두 번째에서 실패하도록 같은 단계를 두 번 넣는다(PK 충돌).
     let mut broken = snapshot(id, 1, 'b');
     broken.results.push(broken.results[0].clone());
-    assert!(publish(&pool, owner, &broken).await.is_err());
+    assert!(publish(&pool, owner, &broken, Some(kept)).await.is_err());
 
     // 계약 밖 값(SHA 형식)도 마찬가지다.
     let mut invalid = snapshot(id, 1, 'c');
     invalid.target_sha = "not-a-sha".into();
-    assert!(publish(&pool, owner, &invalid).await.is_err());
+    assert!(publish(&pool, owner, &invalid, Some(kept)).await.is_err());
     let mut bad_stage = snapshot(id, 1, 'd');
     bad_stage.results[0].stage = "Manifest-Stage".into();
-    assert!(publish(&pool, owner, &bad_stage).await.is_err());
+    assert!(publish(&pool, owner, &bad_stage, Some(kept)).await.is_err());
     let mut oversized = snapshot(id, 1, 'e');
     oversized.results[0].result = json!({ "blob": "x".repeat(1_048_577) });
-    assert!(publish(&pool, owner, &oversized).await.is_err());
+    assert!(publish(&pool, owner, &oversized, Some(kept)).await.is_err());
 
     assert_eq!(
         current(&pool, owner, id)
@@ -159,17 +237,24 @@ async fn the_guard_fences_stale_generations_strangers_and_blocked_projects(pool:
     let owner = user(&pool).await;
     let stranger = user(&pool).await;
     let id = project(&pool, owner).await;
-    publish(&pool, owner, &snapshot(id, 1, 'a')).await.unwrap();
+    let Publish::Published(a) = publish(&pool, owner, &snapshot(id, 1, 'a'), None)
+        .await
+        .unwrap()
+    else {
+        panic!("publish fenced");
+    };
 
     assert_eq!(
-        publish(&pool, stranger, &snapshot(id, 1, 'b'))
+        publish(&pool, stranger, &snapshot(id, 1, 'b'), Some(a))
             .await
             .unwrap(),
         Publish::Fenced
     );
     assert_eq!(current(&pool, stranger, id).await.unwrap(), None);
     assert_eq!(
-        publish(&pool, owner, &snapshot(id, 2, 'b')).await.unwrap(),
+        publish(&pool, owner, &snapshot(id, 2, 'b'), Some(a))
+            .await
+            .unwrap(),
         Publish::Fenced
     );
 
@@ -182,11 +267,15 @@ async fn the_guard_fences_stale_generations_strangers_and_blocked_projects(pool:
     assert!(transition_connection(&pool, &suspend).await.unwrap());
     // 소스를 가져올 때의 generation(1)으로는 게시할 수 없고, 읽기도 바로 막힌다.
     assert_eq!(
-        publish(&pool, owner, &snapshot(id, 1, 'b')).await.unwrap(),
+        publish(&pool, owner, &snapshot(id, 1, 'b'), Some(a))
+            .await
+            .unwrap(),
         Publish::Fenced
     );
     assert_eq!(
-        publish(&pool, owner, &snapshot(id, 2, 'b')).await.unwrap(),
+        publish(&pool, owner, &snapshot(id, 2, 'b'), Some(a))
+            .await
+            .unwrap(),
         Publish::Fenced
     );
     assert_eq!(current(&pool, owner, id).await.unwrap(), None);
@@ -207,7 +296,9 @@ async fn move_to(pool: &PgPool, owner: Uuid, id: Uuid, generation: i64, target: 
 async fn published(pool: &PgPool) -> (Uuid, Uuid) {
     let owner = user(pool).await;
     let id = project(pool, owner).await;
-    publish(pool, owner, &snapshot(id, 1, 'a')).await.unwrap();
+    publish(pool, owner, &snapshot(id, 1, 'a'), None)
+        .await
+        .unwrap();
     (owner, id)
 }
 
@@ -288,7 +379,7 @@ async fn deleting_the_project_cascades_to_every_snapshot_row(pool: PgPool) {
         references: 1,
         detail: json!({}),
     }];
-    publish(&pool, owner, &with_candidate).await.unwrap();
+    publish(&pool, owner, &with_candidate, None).await.unwrap();
     assert_eq!(count(&pool, "analysis_candidates").await, 1);
     // 프로젝트 행이 지워지면(#67) snapshot·결과·게시·후보도 함께 지워진다.
     sqlx::query("DELETE FROM projects WHERE id = $1")

@@ -483,3 +483,57 @@ async fn the_route_is_limited_per_user_and_absent_unless_enabled(pool: PgPool) {
     assert_eq!(call(off).await.0, StatusCode::NOT_FOUND);
     assert_eq!(queued(&pool).await.len(), 1);
 }
+
+/// Publishes `sha` without AI as the current publication, as a finished analysis would.
+async fn publish_now(pool: &PgPool, f: &Fixture, sha: &str) {
+    use unfolding_adapters::analysis_snapshots::{NewSnapshot, Publish, current, publish};
+    use unfolding_app::analysis_initial::{ANALYZER_VERSION, EMPTY_CONFIG_HASH};
+    let expected = current(pool, f.owner, f.project)
+        .await
+        .unwrap()
+        .map(|c| c.snapshot_id);
+    let snapshot = NewSnapshot {
+        project_id: f.project,
+        generation: 1,
+        target_sha: sha.into(),
+        analyzer_version: ANALYZER_VERSION.into(),
+        config_hash: EMPTY_CONFIG_HASH.into(),
+        job: None,
+        results: vec![],
+        code_transfer_consent: None,
+        candidates: vec![],
+    };
+    let published = publish(pool, f.owner, &snapshot, expected).await.unwrap();
+    assert!(matches!(published, Publish::Published(_)));
+}
+
+/// #606: a commit that is already the current publication is not started again, and a branch
+/// rewound to an analysed commit starts it again.
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn a_rewound_branch_starts_again_and_a_published_commit_does_not(pool: PgPool) {
+    let f = fixture(&pool).await;
+    assert_eq!(f.start().await.2["started"], true);
+    sqlx::query("UPDATE jobs SET state = 'succeeded', finished_at = now()")
+        .execute(&pool)
+        .await
+        .unwrap();
+    publish_now(&pool, &f, SHA_A).await;
+    assert_eq!(f.start().await.2["started"], false);
+
+    *f.head.lock().unwrap() = Head::Commit(SHA_B);
+    assert_eq!(f.start().await.2["started"], true);
+    sqlx::query("UPDATE jobs SET state = 'succeeded', finished_at = now()")
+        .execute(&pool)
+        .await
+        .unwrap();
+    publish_now(&pool, &f, SHA_B).await;
+
+    // The branch is rewound to A: the earlier A job succeeded, yet A starts again.
+    *f.head.lock().unwrap() = Head::Commit(SHA_A);
+    let (_, _, body) = f.start().await;
+    assert_eq!(
+        body,
+        json!({"target_sha": SHA_A, "ai": false, "started": true})
+    );
+    assert_eq!(queued(&pool).await.len(), 3);
+}

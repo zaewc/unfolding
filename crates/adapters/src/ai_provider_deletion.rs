@@ -1,5 +1,6 @@
 //! Requests to the AI provider to delete what we sent it (#587). This module only records
-//! that a request is due; nothing here calls the provider.
+//! that a request is due and what an operator did about it ([`list`], [`advance`]); nothing
+//! here calls the provider.
 //!
 //! An item is one user and one provider account/service. It is created when a withdrawal or
 //! deletion covers calls that were sent (any `ai_usage` state: a `reserved` call may already
@@ -142,4 +143,168 @@ pub async fn sweep(pool: &PgPool, limit: i64) -> Result<u64, sqlx::Error> {
         written += record(&mut conn, user, project, trigger).await?;
     }
     Ok(written)
+}
+
+/// Most items one operator read returns.
+const PAGE: usize = 200;
+
+/// The part of an item an operator sees. The user is never shown: the request to the
+/// provider does not need it.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow, serde::Serialize)]
+pub struct OperatorItem {
+    pub id: String,
+    pub account: String,
+    pub service: String,
+    pub first_call_at: String,
+    pub last_call_at: String,
+    pub call_count: i64,
+    pub status: String,
+    pub outcome: Option<String>,
+    pub created_at: String,
+    pub requested_at: Option<String>,
+    pub resolved_at: Option<String>,
+    /// Requested 30 or more days ago and still unanswered. Only a mark: the status never
+    /// changes by itself.
+    pub overdue: bool,
+    /// Whose data this is, for the operator access record only. `None` once the account is gone.
+    #[serde(skip)]
+    pub user_id: Option<Uuid>,
+}
+
+/// Times are UTC. Call times keep microseconds: a period cut to whole seconds would leave
+/// out the last call.
+macro_rules! operator_columns {
+    () => {
+        r#"id::text AS id, account, service,
+           to_char(first_call_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS first_call_at,
+           to_char(last_call_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS last_call_at,
+           call_count, status, outcome,
+           to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at,
+           to_char(requested_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS requested_at,
+           to_char(resolved_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS resolved_at,
+           (status = 'requested' AND requested_at <= now() - interval '30 days') AS overdue,
+           user_id"#
+    };
+}
+
+/// Items in `status`, oldest first, and whether more were left out.
+pub async fn list(pool: &PgPool, status: &str) -> Result<(Vec<OperatorItem>, bool), sqlx::Error> {
+    let mut items: Vec<OperatorItem> = sqlx::query_as(concat!(
+        "SELECT ",
+        operator_columns!(),
+        " FROM ai_provider_deletion_requests r WHERE r.status = $1
+          ORDER BY r.created_at, r.id LIMIT $2"
+    ))
+    .bind(status)
+    .bind(PAGE as i64 + 1)
+    .fetch_all(pool)
+    .await?;
+    let more = items.len() > PAGE;
+    items.truncate(PAGE);
+    Ok((items, more))
+}
+
+/// What the provider answered. The outcome decides the final status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    /// The provider said it deleted the data. We did not verify it.
+    ProviderConfirmed,
+    ProviderUnidentifiable,
+    ProviderRefused,
+}
+
+impl Outcome {
+    fn status_and_code(self) -> (&'static str, &'static str) {
+        match self {
+            Self::ProviderConfirmed => ("completed", "provider_confirmed"),
+            Self::ProviderUnidentifiable => ("refused", "provider_unidentifiable"),
+            Self::ProviderRefused => ("refused", "provider_refused"),
+        }
+    }
+}
+
+/// A step an operator records after acting outside the service.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    Requested,
+    Resolved(Outcome),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Advance {
+    /// The item after the step, also when the same step had already been recorded.
+    Item(Box<OperatorItem>),
+    NotFound,
+    /// The step does not follow from the item's status, or another result is recorded.
+    Conflict,
+}
+
+/// Records `step` on an item. The caller commits, together with the access record.
+///
+/// `Requested` first copies the period and count from `ai_usage` once more, so calls that
+/// ended after the withdrawal are in what the operator asks for; from then on they are fixed.
+/// Calls after the stored period are added to the stored count, because calls inside it may
+/// already have been purged from `ai_usage`.
+/// Repeating a recorded step changes nothing.
+pub async fn advance(
+    conn: &mut PgConnection,
+    id: Uuid,
+    step: Step,
+) -> Result<Advance, sqlx::Error> {
+    let current: Option<(String, Option<String>)> = sqlx::query_as(
+        "SELECT status, outcome FROM ai_provider_deletion_requests WHERE id = $1 FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((status, outcome)) = current else {
+        return Ok(Advance::NotFound);
+    };
+    match (step, status.as_str()) {
+        (Step::Requested, "pending") => {
+            sqlx::query(
+                "UPDATE ai_provider_deletion_requests r
+                 SET status = 'requested', requested_at = now(),
+                     first_call_at = LEAST(r.first_call_at, u.first),
+                     last_call_at = GREATEST(r.last_call_at, u.last),
+                     call_count = GREATEST(r.call_count + u.later, u.calls)
+                 FROM (SELECT min(u.started_at) AS first, max(u.started_at) AS last,
+                              count(*) AS calls,
+                              count(*) FILTER (WHERE u.started_at > i.last_call_at) AS later
+                       FROM ai_usage u JOIN ai_provider_deletion_requests i
+                         ON i.user_id = u.user_id AND i.account = u.account
+                        AND i.service = u.service
+                       WHERE i.id = $1) u
+                 WHERE r.id = $1",
+            )
+            .bind(id)
+            .execute(&mut *conn)
+            .await?;
+        }
+        (Step::Requested, "requested") => {}
+        (Step::Resolved(result), "requested") => {
+            let (status, code) = result.status_and_code();
+            sqlx::query(
+                "UPDATE ai_provider_deletion_requests
+                 SET status = $2, outcome = $3, resolved_at = now() WHERE id = $1",
+            )
+            .bind(id)
+            .bind(status)
+            .bind(code)
+            .execute(&mut *conn)
+            .await?;
+        }
+        (Step::Resolved(result), _) if outcome.as_deref() == Some(result.status_and_code().1) => {}
+        _ => return Ok(Advance::Conflict),
+    }
+    let item = sqlx::query_as(concat!(
+        "SELECT ",
+        operator_columns!(),
+        " FROM ai_provider_deletion_requests r WHERE r.id = $1"
+    ))
+    .bind(id)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(Advance::Item(Box::new(item)))
 }

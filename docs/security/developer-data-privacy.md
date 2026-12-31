@@ -306,7 +306,7 @@ repo 해제 시 해당 코드·근거·캐시·관련 파생 학습을 제거/�
 
 | 기록 | 보관 기간 | 근거 | 지금 상태 |
 | --- | --- | --- | --- |
-| 운영자·개발자의 접속기록 | 1년 이상. 위 조건에 해당하면 2년 이상 | 위 고시 제8조 제1항 | **[확인]** 2026-12-25 `GET /ai/spend`만 남긴다(`operator_access_records`). 기간이 지난 행을 지우는 작업은 없다 |
+| 운영자·개발자의 접속기록 | 1년 이상. 위 조건에 해당하면 2년 이상 | 위 고시 제8조 제1항 | **[확인]** 2026-12-30 `GET /ai/spend`와 `/operator/ai-provider-deletions` 경로가 남긴다(`operator_access_records`). 기간이 지난 행을 지우는 작업은 없다 |
 | AI 사용량(`ai_usage`) | 180일 잠정 | #101(2026-12-15), #593 | **[확인]** worker가 지운다(`purge::USAGE_RETENTION`) |
 | 일반 감사 기록 | 180일 잠정 | #101(2026-12-15) | **[확인]** 2026-12-22 따로 쌓는 테이블이 없다 |
 | AI 공급자 삭제 요청(`ai_provider_deletion_requests`) | **[제안]** 완료·거절 뒤 1년(처리 결과를 입증할 기간). #101에서 정한다 | #587 | **[확인]** 2026-12-26 프로젝트·계정을 지워도 남는다. 기간이 지난 행을 지우는 작업은 없다([아래](#ai-공급자-삭제-요청-기록-587)) |
@@ -317,6 +317,7 @@ repo 해제 시 해당 코드·근거·캐시·관련 파생 학습을 제거/�
 | 접근 | 남길 곳 |
 | --- | --- |
 | 운영자용 사용액 보기 `GET /ai/spend`(사용자 id별 사용액) | **[확인]** 2026-12-25 앱이 응답하기 전에 `operator_access_records`에 남긴다. 기록하지 못하거나 접속지를 모르면 500으로 끝내고 데이터를 주지 않는다(`crates/app/tests/spend.rs`). 거절한 요청(404, 400)은 남기지 않는다 |
+| AI 공급자 삭제 요청 목록·처리 `/operator/ai-provider-deletions` | **[확인]** 2026-12-30 같은 규칙으로 남긴다(`ai_provider_deletion.list`·`.requested`·`.resolved`). 상태 변경과 기록은 한 트랜잭션이라 기록하지 못하면 변경도 되돌린다(`crates/app/tests/provider_deletion.rs`) |
 | DB 직접 접속, 백업 복원, 운영 콘솔 | **[미결정]** 배포 환경이 정해져야 한다. DB나 호스트의 감사 로그를 쓴다 |
 
 **[제안]** 보관 방법:
@@ -340,7 +341,7 @@ repo 해제 시 해당 코드·근거·캐시·관련 파생 학습을 제거/�
 
 ### AI 공급자 삭제 요청 기록 (#587)
 
-**[확인]** 2026-12-26 첫 PR은 기록만 남긴다. 설계는 [#587 설계 코멘트](https://github.com/zaewc/unfolding/issues/587#issuecomment-8068678317)와 그 뒤 zaewc 답변(2026-12-26)을 따른다. 공급자에 요청을 보내는 일은 사람이 하고, 운영자 경로와 사용자 읽기 API는 다음 PR이다. 출처: `crates/adapters/src/ai_provider_deletion.rs`, `crates/adapters/tests/ai_provider_deletion.rs`.
+**[확인]** 2026-12-26 첫 PR이 기록을 남기고, 2026-12-30 두 번째 PR이 [운영자 처리 경로](#운영자-처리-경로-587)를 더했다. 설계는 [#587 설계 코멘트](https://github.com/zaewc/unfolding/issues/587#issuecomment-8068678317)와 그 뒤 zaewc 답변(2026-12-26)을 따른다. 공급자에 요청을 보내는 일은 사람이 하고, 사용자 읽기 API는 다음 PR이다. 출처: `crates/adapters/src/ai_provider_deletion.rs`, `crates/adapters/tests/ai_provider_deletion.rs`.
 
 - **단위:** 사용자 하나와 공급자 계정·서비스 하나에 항목 하나다. JEB 요청에는 우리 쪽 사용자·프로젝트·호출 ID가 없어서 공급자는 계정·서비스와 호출 기간으로만 데이터를 찾을 수 있다. 프로젝트 열은 없다.
 - **만드는 사건:** 사용자 `ai_code` 동의 철회(`ai_code_withdrawn`), 프로젝트 코드 전송 동의 철회(`code_transfer_withdrawn`), 프로젝트 삭제 요청(`project_deleted`), 계정 삭제(`account_deleted`). 두 철회와 프로젝트 삭제 요청은 같은 트랜잭션에서 남겨서, 기록 없이 철회·삭제만 끝나는 일이 없다. 계정 삭제는 동의 철회 단계에서 따로 한 번 남기고(동의 철회를 거치므로 `ai_code_withdrawn`도 함께 남는다), 사용자 행을 지우는 트랜잭션에서 다시 남긴다. 단계가 멱등이고 실패하면 다시 돌므로, 항목 없이 계정 삭제가 끝나는 일은 없다.
@@ -351,6 +352,21 @@ repo 해제 시 해당 코드·근거·캐시·관련 파생 학습을 제거/�
 - **상태:** `pending`(요청 전) → `requested`(요청함) → `completed` 또는 `refused`. `completed`는 `provider_confirmed`, `refused`는 `provider_unidentifiable`·`provider_refused`만 받는다(CHECK). 상태는 뒤로 가지 않고, 요청한 뒤에는 기간·호출 수·사유가 바뀌지 않는다(트리거). `completed`는 공급자가 지웠다고 답했다는 뜻이고, 우리가 삭제를 확인한 것은 아니다. 공급자 안내의 30일(**[확인]** 2026-12-23 소유자 전달, 서면 아님, [#590 결정](#공급자-결정-590))이 지나도 자동으로 `completed`로 바꾸지 않는다.
 - **삭제 뒤에도 남기:** 프로젝트 삭제는 이 표를 지우지 않는다(`project_deletion::residual_rows`의 예외). 계정 삭제는 `user_id`만 비운다(FK `ON DELETE SET NULL`). 그 뒤에는 사용자가 결과를 조회할 수 없으며, 이 사실은 처리방침 문구 초안(다음 PR)에 적는다. 남는 값은 공급자 계정·서비스·기간·호출 수이고 개인을 직접 가리키지 않는다 **[추론]**.
 - **한계:** `ai_usage`는 180일 뒤 지워진다(#593). 마지막 호출이 그보다 오래된 뒤에 철회하면 항목이 생기지 않는다. 지금 `ai_usage`의 호출은 모두 분석 job의 코드 호출이라 `ai_text` 철회는 연결하지 않았다. 문서 AI 호출이 생기면 `ai_usage`에 데이터 종류 열을 더하고 `ai_text` 철회를 연결한다.
+
+#### 운영자 처리 경로 (#587)
+
+**[확인]** 2026-12-30 `UNFOLDING_OPERATOR_GITHUB_IDS`에 든 운영자만 쓴다. 목록이 비면 경로를 붙이지 않고, 그 밖의 사용자는 404를 받는다. 쓰기는 `Origin`이 웹 주소와 같아야 한다. 출처: `crates/app/src/provider_deletion.rs`, `crates/app/tests/provider_deletion.rs`.
+
+1. `GET /operator/ai-provider-deletions?status=pending`으로 할 일을 본다. `status`는 네 상태 중 하나이고 필수다. 오래된 것부터 최대 200개를 주고, 더 있으면 `more`가 `true`다.
+2. `POST /operator/ai-provider-deletions/{id}/requested`를 부른다. 기간과 호출 수를 `ai_usage`에서 한 번 더 복사한 뒤 고정한다. **공급자에는 이 응답의 계정·서비스·기간으로 요청한다.** 목록에서 본 기간은 그 사이 넓어졌을 수 있다.
+3. 공급자가 답하면 `POST /operator/ai-provider-deletions/{id}/resolved`에 `{"outcome": "provider_confirmed" | "provider_unidentifiable" | "provider_refused"}`를 보낸다. 자유 글은 받지 않는다.
+
+- 항목의 필드는 `id`, `account`, `service`, `first_call_at`, `last_call_at`, `call_count`, `status`, `outcome`, `created_at`, `requested_at`, `resolved_at`, `overdue`다.
+- 요청할 때 고정하는 기간은 그 사용자의 해당 계정·서비스 호출 전체다. 철회한 뒤 다시 동의했다면 그 뒤의 호출도 들어간다.
+- **[추론]** 목록 조회에는 `status` 인덱스가 없어 표 전체를 읽는다. 항목이 많아져 느려지면 인덱스를 추가한다.
+- 응답에는 사용자 ID와 사유가 없다. 공급자 요청에 필요하지 않기 때문이다. 접속기록에는 누구의 데이터였는지 남긴다(계정이 삭제된 항목은 비어 있다).
+- 같은 처리를 다시 보내면 바뀌는 것 없이 현재 항목을 돌려준다. 순서에 맞지 않거나 끝난 결과를 바꾸려 하면 400이다.
+- 요청한 지 30일이 지나고 답이 없으면 목록에서 `overdue`가 `true`다. 표시일 뿐이고 상태는 바뀌지 않는다.
 
 ### 사용자 단위 접근 회수의 반영 시점 (#498)
 

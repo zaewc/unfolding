@@ -34,7 +34,7 @@ pub struct Config {
     pub document_max_bytes: Option<u64>,
     /// Unreviewed documents are deleted after this many days (#101 decision: 14).
     pub document_retention_days: i32,
-    /// GitHub user ids that may read `GET /ai/spend` (#461). Empty: route off.
+    /// GitHub user ids that may use the operator routes (#461, #587). Empty: routes off.
     pub operator_github_ids: Vec<i64>,
     /// Live documents per user (#509): `UNFOLDING_DOCUMENT_QUOTA_COUNT` (default 20)
     /// and `UNFOLDING_DOCUMENT_QUOTA_BYTES` (default 200 MiB, at least the upload cap).

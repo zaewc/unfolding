@@ -72,10 +72,24 @@ async fn github(
             _ => (StatusCode::NOT_FOUND, remaining, axum::Json(json!({}))),
         };
     }
+    let mut repositories = [repo(1), repo(2), repo(3)];
+    // Only these modes send an owner, so other tests keep running without a stored name.
+    let named = match mode {
+        "named" => Some(("octo", "first-name")),
+        "renamed" => Some(("octo", "second-name")),
+        "bad-owner" => Some(("octo/evil", "third-name")),
+        _ => None,
+    };
+    if let Some((owner, name)) = named {
+        for repository in &mut repositories {
+            repository["owner"] = json!({"login": owner});
+            repository["name"] = json!(name);
+        }
+    }
     (
         StatusCode::OK,
         remaining,
-        axum::Json(json!({"total_count": 3, "repositories": [repo(1), repo(2), repo(3)]})),
+        axum::Json(json!({"total_count": 3, "repositories": repositories})),
     )
 }
 
@@ -2136,4 +2150,64 @@ async fn the_overview_joins_candidates_and_paths_of_one_publication_for_the_owne
     assert_eq!(get(&ok, None, &uri).await.0, StatusCode::UNAUTHORIZED);
     let bad = get(&ok, Some(&a), "/projects/not-a-uuid/overview").await;
     assert_eq!(bad.0, StatusCode::BAD_REQUEST);
+}
+
+/// #651: the name comes from GitHub's listing, is refreshed and backfilled by the overview's
+/// own access check, and appears in no other response.
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn the_overview_alone_returns_the_current_repository_name(pool: PgPool) {
+    let named = app(&pool, "named").await;
+    let renamed = app(&pool, "renamed").await;
+    let bad_owner = app(&pool, "bad-owner").await;
+    let ownerless = app(&pool, "one").await;
+    let [(a, a_id), (b, _)] = fixture(&pool, [&[1, 2], &[1]]).await;
+
+    let (status, created) = create(&named, &a, a_id, 1, "main").await;
+    assert_eq!(status, StatusCode::CREATED);
+    let single = format!("/projects/{}", created["project_id"].as_str().unwrap());
+    let uri = format!("{single}/overview");
+    let stored: String = sqlx::query_scalar("SELECT display_name FROM project_display_names")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, "octo/first-name");
+    for body in [
+        created,
+        get(&named, Some(&a), &single).await.1,
+        get(&named, Some(&a), "/projects").await.1,
+        get(&named, Some(&b), &uri).await.1,
+    ] {
+        assert!(!body.to_string().contains("first-name"));
+    }
+
+    // Without a usable name in the reply the stored one stays.
+    for app in [&named, &ownerless, &bad_owner] {
+        let (status, body) = get(app, Some(&a), &uri).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["display_name"], "octo/first-name");
+    }
+    let (_, body) = get(&renamed, Some(&a), &uri).await;
+    assert_eq!(body["display_name"], "octo/second-name");
+
+    // A Project created before names were stored gets one on its next overview read.
+    sqlx::query("DELETE FROM project_display_names")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, body) = get(&ownerless, Some(&a), &uri).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body.get("display_name"), Some(&Value::Null));
+    let (_, body) = get(&named, Some(&a), &uri).await;
+    assert_eq!(body["display_name"], "octo/first-name");
+
+    // An unusable name stores nothing and does not fail the creation.
+    let (status, other) = create(&bad_owner, &a, a_id, 2, "main").await;
+    assert_eq!(status, StatusCode::CREATED);
+    let uri = format!(
+        "/projects/{}/overview",
+        other["project_id"].as_str().unwrap()
+    );
+    let (status, body) = get(&bad_owner, Some(&a), &uri).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body.get("display_name"), Some(&Value::Null));
 }

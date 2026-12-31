@@ -1,7 +1,7 @@
 //! Periodic cleanup of rows that can never be valid again or are past their #101 retention
 //! (#412): expired or revoked
 //! sessions, expired or spent GitHub connection states, and analysis snapshots and lesson
-//! progress (#434), file summaries and review overrides (#560) of projects blocked for longer than the #101 retention, and AI usage
+//! progress (#434), file summaries and review overrides (#560) and display names (#651) of projects blocked for longer than the #101 retention, and AI usage
 //! records older than 180 days (#593). Before that last purge it records AI provider deletion
 //! requests for calls made after a withdrawal or deletion (#587). Runs in worker mode.
 //!
@@ -15,7 +15,7 @@ use tokio::sync::watch;
 use unfolding_adapters::db::PgPool;
 use unfolding_adapters::{
     ai::ledger, ai::summary_cache, ai_provider_deletion, analysis_snapshots, connection_states,
-    learning_paths, review_overrides, sessions,
+    learning_paths, project_names, review_overrides, sessions,
 };
 
 /// #101, #588: derived data of a blocked project is deleted within 5 days of the block.
@@ -83,6 +83,14 @@ pub async fn purge_once(pool: &PgPool) {
         Ok(removed) => tracing::info!(purge = "review_overrides", removed, "purge_done"),
         Err(_) => tracing::warn!(
             purge = "review_overrides",
+            code = "purge_failed",
+            "purge_failed"
+        ),
+    }
+    match project_names::purge_blocked(pool, BLOCKED_RETENTION).await {
+        Ok(removed) => tracing::info!(purge = "project_names", removed, "purge_done"),
+        Err(_) => tracing::warn!(
+            purge = "project_names",
             code = "purge_failed",
             "purge_failed"
         ),

@@ -2,15 +2,16 @@
 //!
 //! One GitHub page per call, only within 15 minutes of the last #281 check: `GET /installation/repositories` with an installation
 //! token, intersected with the repository IDs the user could access at the #281
-//! connect-time check and filtered by #280 denials. Nothing is stored; no token,
-//! repository name or response body is logged.
+//! connect-time check and filtered by #280 denials. Nothing is stored here; no token,
+//! repository name or response body is logged. The checks return the repository's display
+//! name for the caller to store (#651).
 use std::time::Duration;
 
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, types::Uuid};
 use unfolding_domain::installation_token::{InstallationTokenProvider, TokenError};
-use unfolding_domain::source::InstallationToken;
+use unfolding_domain::source::{InstallationToken, repository_display_name};
 
 pub const PER_PAGE: usize = 100;
 pub const MAX_PAGE: u32 = 10;
@@ -38,6 +39,22 @@ pub struct Repository {
     pub name: String,
     pub private: bool,
     pub default_branch: String,
+    /// For the display name only (#651); never part of the listing response.
+    #[serde(default, skip_serializing)]
+    pub owner: Option<Owner>,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+pub struct Owner {
+    pub login: Option<String>,
+}
+
+impl Repository {
+    /// Current `owner/name`, or `None` when GitHub sent no usable owner or name.
+    fn display_name(&self) -> Option<String> {
+        let owner = self.owner.as_ref()?.login.as_deref()?;
+        repository_display_name(owner, &self.name)
+    }
 }
 
 #[derive(Debug)]
@@ -77,14 +94,15 @@ impl<P: InstallationTokenProvider + Sync> Lister<P> {
 
     /// Re-verifies that `repository_id` is selectable right now (same checks as `list`,
     /// scanning at most `MAX_PAGE` pages) and that `branch` exists on it. Anything not
-    /// proven selectable is `NotFound`; the branch name never reaches a log.
+    /// proven selectable is `NotFound`; the branch name never reaches a log. Returns the
+    /// repository's current display name, if usable.
     pub async fn verify_selection(
         &self,
         user_id: Uuid,
         integration_id: Uuid,
         repository_id: i64,
         branch: &str,
-    ) -> Result<(), Error> {
+    ) -> Result<Option<String>, Error> {
         if !valid_branch(branch) {
             return Err(Error::NotFound);
         }
@@ -96,8 +114,9 @@ impl<P: InstallationTokenProvider + Sync> Lister<P> {
                 ACCESS_FRESH_SECS,
             )
             .await?;
-        self.find_repository(&access, repository_id).await?;
-        self.branch(&access, repository_id, branch).await.map(drop)
+        let name = self.find_repository(&access, repository_id).await?;
+        self.branch(&access, repository_id, branch).await?;
+        Ok(name)
     }
 
     /// The commit `branch` points at right now (#608), with the stored checks of
@@ -145,29 +164,35 @@ impl<P: InstallationTokenProvider + Sync> Lister<P> {
     ) -> Result<(), Error> {
         self.verify_repository_within(user_id, integration_id, repository_id, ACCESS_FRESH_SECS)
             .await
+            .map(drop)
     }
 
     /// `verify_repository` with a caller-chosen snapshot age limit. Reads of excerpts or
-    /// derived data pass `DERIVED_ACCESS_FRESH_SECS` (#498).
+    /// derived data pass `DERIVED_ACCESS_FRESH_SECS` (#498). Returns the repository's current
+    /// display name, if usable.
     pub async fn verify_repository_within(
         &self,
         user_id: Uuid,
         integration_id: Uuid,
         repository_id: i64,
         max_age_secs: f64,
-    ) -> Result<(), Error> {
+    ) -> Result<Option<String>, Error> {
         let access = self
             .authorize(user_id, integration_id, Some(repository_id), max_age_secs)
             .await?;
         self.find_repository(&access, repository_id).await
     }
 
-    async fn find_repository(&self, access: &Access, repository_id: i64) -> Result<(), Error> {
+    async fn find_repository(
+        &self,
+        access: &Access,
+        repository_id: i64,
+    ) -> Result<Option<String>, Error> {
         let mut number = 1;
         loop {
             let page = self.page(access, number).await?;
-            if page.repositories.iter().any(|r| r.id == repository_id) {
-                return Ok(());
+            if let Some(found) = page.repositories.iter().find(|r| r.id == repository_id) {
+                return Ok(found.display_name());
             }
             number = page.next_page.ok_or(Error::NotFound)?;
         }

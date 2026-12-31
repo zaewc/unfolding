@@ -251,7 +251,7 @@ GitHub 로그인과 App 자격 증명(`UNFOLDING_GITHUB_APP_ID`·`UNFOLDING_GITH
 **[확인]** 사용자 접근: 사용자 토큰을 저장하지 않으므로(#31 소유자 답변) #281 Verifier가 연결 시 얻은 사용자 접근 저장소
 숫자 ID(정렬·중복 제거)를 `verify_integration`과 같은 UPDATE로 `github_integrations.accessible_repository_ids`에 기록한다.
 이름은 저장하지 않고 Integration 행과 함께 삭제된다. 목록은 설치 토큰의 `GET /installation/repositories` 한 쪽(100개)과 이 ID 집합의 교집합에서
-같은 App·환경·설치의 저장소 차단을 뺀 결과다. 설치에만 있는 저장소는 보이지 않는다. 응답 저장소 이름은 응답에만 쓰고 저장·로그하지 않는다.
+같은 App·환경·설치의 저장소 차단을 뺀 결과다. 설치에만 있는 저장소는 보이지 않는다. 이 목록 응답의 저장소 이름은 응답에만 쓰고 저장·로그하지 않는다.
 **[제안]** 이 ID 집합 보관은 #31 답변의 "필요한 메타데이터만, #101 삭제 기준"에 맞춘 해석이다. 숫자 ID만 저장하는 연결 시점 스냅샷이며
 #281 Verifier의 검증(최초 활성화 또는 active 링크의 재연결)에서만 갱신된다. 목록은 매번 현재 설치 접근(설치 토큰 목록)과 교집합하고 차단을 적용하므로
 스냅샷만으로 접근이 넓어지지 않는다. #101 삭제 기준을 따른다: 해제·삭제가 시작돼 Integration이 active가 아니면 즉시 403으로 쓰지 않고,
@@ -286,7 +286,7 @@ GitHub 로그인과 App 자격 증명(`UNFOLDING_GITHUB_APP_ID`·`UNFOLDING_GITH
 알 수 없는 필드는 거부하고 본문은 4 KiB까지다. `Origin`이 웹 origin과 다르거나 없으면 forbidden/403, 세션 없음·무효는 unauthorized/401,
 잘못된 JSON·UUID·ID·branch는 invalid_request/400이며 이 순서로 검사한다. branch는 1~255바이트, 제어 문자·앞뒤 공백·빈 `/` 구간·`.`/`..` 구간이 없어야 한다([제안] 설계 한도, 존재 여부는 GitHub가 정한다).
 성공은 `{"project_id","repository_id","branch","connection_state","generation"}`와 `Cache-Control: no-store`다. 새 Project는 201이고 `connection_state=active`, `generation=1`이다.
-대상 SHA·저장소 이름·토큰·내용은 응답과 로그에 없다. 생성은 소스를 가져오지 않고 AI를 부르지 않으며 분석 성공을 뜻하지 않는다.
+대상 SHA·저장소 이름·토큰·내용은 응답과 로그에 없다. 재검증 때 GitHub에서 읽은 `owner/name`은 `project_display_names`에 저장하고 [개요 응답](project-overview.md)에서만 보낸다(#651). 생성은 소스를 가져오지 않고 AI를 부르지 않으며 분석 성공을 뜻하지 않는다.
 Project의 대상 SHA는 저장하지 않으며(컬럼 없음) 분석이 고정할 때까지 없는 것으로 본다. #45는 이 응답을 '분석 전 Project'로 받는다.
 
 **[확인]** 서버 재검증: 클라이언트 값은 신뢰하지 않고 `Lister::verify_selection`이 #284와 같은 검사(소유 Integration·활성·15분 이내 사용자 접근 스냅샷·설치 토큰·설치 저장소 목록과 사용자 접근 ID의 교집합·차단)로
@@ -355,7 +355,7 @@ provider_unavailable/503이고 rate limit만 `Retry-After: 60`을 붙인다. 저
 항목은 `{"project_id","access"}`이고 `access`는 `available`·`blocked`·`deletion_pending` 중 하나다. `available`일 때만 `repository_id`·`branch`·`generation`을 더한다.
 `available`은 `read_project`와 같은 저장 조건(active Project·Integration·설치, 읽기 권한, 저장소·설치 차단 없음)에 더해 사용자 접근 스냅샷(#281)이 15분 이내이고 그 스냅샷에 저장소가 있어야 한다.
 그 밖의 정지·해제·차단·스냅샷 만료는 `blocked`, `deleting`은 `deletion_pending`이며 둘 다 메타데이터가 없다(단건 조회의 403·503과 같은 정보량). 세션 없음은 unauthorized/401, DB 실패는 internal_error/500이다.
-**[제안]** 목록은 저장된 상태만 보고 GitHub를 호출하지 않는다. Project를 열 때 단건 조회가 현재 설치 저장소 목록을 다시 확인하므로, 목록의 `available`은 "열어 볼 수 있음"의 근거가 아니라 안내다. 저장소 이름은 저장하지 않으므로 목록에도 없다(이름 표시는 [미결정], #101 보관 기준과 함께 정한다).
+**[제안]** 목록은 저장된 상태만 보고 GitHub를 호출하지 않는다. Project를 열 때 단건 조회가 현재 설치 저장소 목록을 다시 확인하므로, 목록의 `available`은 "열어 볼 수 있음"의 근거가 아니라 안내다. 저장된 저장소 이름은 개요 응답에서만 보내므로 목록에는 없다(#651, 목록의 이름 표시는 [미결정]).
 
 ## #379 Project 캐시 무효화와 삭제 인계
 

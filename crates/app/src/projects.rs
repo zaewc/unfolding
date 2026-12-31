@@ -45,6 +45,7 @@ use unfolding_adapters::db::PgPool;
 use unfolding_adapters::github_repositories::{
     ACCESS_FRESH_SECS, DERIVED_ACCESS_FRESH_SECS, Error, Lister, valid_branch,
 };
+use unfolding_adapters::project_names;
 use unfolding_adapters::projects::{
     Access, ConnectionState, Ensured, Listed, NewProject, Project, access_project, ensure_project,
     list_projects,
@@ -281,12 +282,12 @@ async fn create<P: InstallationTokenProvider + Send + Sync + 'static>(
     let consent = body.code_transfer_consent;
     let integration =
         Uuid::parse_str(&body.integration_id).map_err(|_| fail(ErrorKind::InvalidRequest))?;
-    match state
+    let name = match state
         .lister
         .verify_selection(user, integration, body.repository_id, &body.branch)
         .await
     {
-        Ok(()) => {}
+        Ok(name) => name,
         Err(Error::RateLimited) => return Ok(rate_limited(fail(ErrorKind::ProviderUnavailable))),
         Err(error) => {
             return Err(fail(match error {
@@ -296,7 +297,7 @@ async fn create<P: InstallationTokenProvider + Send + Sync + 'static>(
                 _ => ErrorKind::ProviderUnavailable,
             }));
         }
-    }
+    };
     let ensured = ensure_project(
         &state.pool,
         &NewProject {
@@ -313,6 +314,13 @@ async fn create<P: InstallationTokenProvider + Send + Sync + 'static>(
         Ensured::Created(project) => (StatusCode::CREATED, project),
         Ensured::Existing(project) | Ensured::Reactivated(project) => (StatusCode::OK, project),
     };
+    // Only the overview returns the name (#651). A failure here is repaired by repeating the
+    // request or by the next overview read.
+    if let Some(name) = name {
+        project_names::store(&state.pool, user, project.id, project.generation, &name)
+            .await
+            .map_err(|_| fail(ErrorKind::Internal))?;
+    }
     // Recorded after the Project exists. Without the user's own code consent the Project
     // stays and the request fails, so repeating it (200, existing) can finish the grant.
     if let Some(notice) = consent {
@@ -497,7 +505,9 @@ pub(crate) async fn owned_project<P: InstallationTokenProvider + Send + Sync + '
     headers: &HeaderMap,
     project: &str,
 ) -> Result<Project, Box<Response>> {
-    owned_project_within(state, id, headers, project, ACCESS_FRESH_SECS).await
+    owned_project_within(state, id, headers, project, ACCESS_FRESH_SECS)
+        .await
+        .map(|(project, _)| project)
 }
 
 /// `owned_project` for routes that return excerpts or derived data: the user access
@@ -508,16 +518,19 @@ pub(crate) async fn owned_derived_project<P: InstallationTokenProvider + Send + 
     headers: &HeaderMap,
     project: &str,
 ) -> Result<Project, Box<Response>> {
-    owned_project_within(state, id, headers, project, DERIVED_ACCESS_FRESH_SECS).await
+    owned_project_within(state, id, headers, project, DERIVED_ACCESS_FRESH_SECS)
+        .await
+        .map(|(project, _)| project)
 }
 
-async fn owned_project_within<P: InstallationTokenProvider + Send + Sync + 'static>(
+/// Also returns the repository's display name from the live check, for the overview (#651).
+pub(crate) async fn owned_project_within<P: InstallationTokenProvider + Send + Sync + 'static>(
     state: &ProjectState<P>,
     id: &RequestId,
     headers: &HeaderMap,
     project: &str,
     max_age_secs: f64,
-) -> Result<Project, Box<Response>> {
+) -> Result<(Project, Option<String>), Box<Response>> {
     let api = |kind| ApiError::new(kind, id.clone());
     let fail = |kind| Box::new(api(kind).into_response());
     let project = Uuid::parse_str(project).map_err(|_| fail(ErrorKind::InvalidRequest))?;
@@ -535,7 +548,7 @@ async fn owned_project_within<P: InstallationTokenProvider + Send + Sync + 'stat
     };
     // Independent of installation events: the owner's access must still hold right now.
     // Provider trouble holds the read (503) and never changes stored state.
-    if let Err(error) = state
+    match state
         .lister
         .verify_repository_within(
             user,
@@ -545,14 +558,14 @@ async fn owned_project_within<P: InstallationTokenProvider + Send + Sync + 'stat
         )
         .await
     {
-        return Err(match error {
+        Ok(name) => Ok((project, name)),
+        Err(error) => Err(match error {
             Error::RateLimited => Box::new(rate_limited(api(ErrorKind::ProviderUnavailable))),
             Error::NotFound | Error::Forbidden => fail(ErrorKind::Forbidden),
             Error::Store => fail(ErrorKind::Internal),
             Error::ProviderUnavailable => fail(ErrorKind::ProviderUnavailable),
-        });
+        }),
     }
-    Ok(project)
 }
 
 /// `Cache-Control: no-store` on a 200 JSON body.

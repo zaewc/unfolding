@@ -6,8 +6,10 @@
 //! new state. Nodes are the published candidates plus the modules of the published paths;
 //! edges are `learns` (path subject to its modules) and `prerequisite`. Both are marked
 //! `verified: false`, because no stored result confirms the relation itself. No `uses`
-//! edge, no `display_name` and no `stale` coverage are produced until their sources exist
-//! (the contract allows `null` and says missing analysis is never guessed). Names are
+//! edge and no `stale` coverage are produced until their sources exist (the contract says
+//! missing analysis is never guessed). `display_name` is the stored GitHub `owner/name`
+//! (#651): the access check already reads the repository from GitHub, so the stored name is
+//! refreshed from that reply first, and stays `null` when there is none. Names are
 //! repository-derived text: never logged, sent only to the owner, `no-store` everywhere.
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -19,6 +21,8 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde::Serialize;
+use unfolding_adapters::github_repositories::DERIVED_ACCESS_FRESH_SECS;
+use unfolding_adapters::project_names;
 use unfolding_adapters::project_overview::{OverviewData, read};
 use unfolding_domain::analysis::review::{CandidateKind, EvidenceLevel};
 use unfolding_domain::installation_token::InstallationTokenProvider;
@@ -26,7 +30,7 @@ use unfolding_domain::learning::path::PathModule;
 
 use crate::analysis_review::changed;
 use crate::error::{ApiError, ErrorKind, RequestId};
-use crate::projects::{ProjectState, no_store, owned_derived_project};
+use crate::projects::{ProjectState, no_store, owned_project_within};
 
 const CONTRACT_VERSION: u32 = 1;
 
@@ -80,11 +84,22 @@ async fn respond<P: InstallationTokenProvider + Send + Sync + 'static>(
     headers: &HeaderMap,
     project: &str,
 ) -> Response {
-    let mut project = match owned_derived_project(state, id, headers, project).await {
-        Ok(project) => project,
+    let checked = owned_project_within(state, id, headers, project, DERIVED_ACCESS_FRESH_SECS);
+    let (mut project, name) = match checked.await {
+        Ok(checked) => checked,
         Err(error) => return *error,
     };
     let fail = |kind| ApiError::new(kind, id.clone()).into_response();
+    if let Some(name) = name {
+        let (owner, pid, generation) = (project.owner_id, project.id, project.generation);
+        // A refused write means the Project just changed; the read below answers that.
+        if project_names::store(&state.pool, owner, pid, generation, &name)
+            .await
+            .is_err()
+        {
+            return fail(ErrorKind::Internal);
+        }
+    }
     let mut retried = false;
     let data = loop {
         let (owner, pid, generation) = (project.owner_id, project.id, project.generation);
@@ -107,6 +122,7 @@ async fn respond<P: InstallationTokenProvider + Send + Sync + 'static>(
 
 fn view(project_id: uuid::Uuid, generation: i64, data: OverviewData) -> Option<OverviewView> {
     let OverviewData {
+        display_name,
         snapshot,
         candidates,
         features,
@@ -174,7 +190,7 @@ fn view(project_id: uuid::Uuid, generation: i64, data: OverviewData) -> Option<O
         contract_version: CONTRACT_VERSION,
         project_id: project_id.to_string(),
         generation,
-        display_name: None,
+        display_name,
         snapshot_id: snapshot.as_ref().map(|(id, _)| id.to_string()),
         target_sha: snapshot.map(|(_, sha)| sha),
         coverage: published.then_some("partial"),
@@ -200,6 +216,7 @@ mod tests {
 
     fn data(features: Vec<FeaturePath>, ids: &[&str]) -> OverviewData {
         OverviewData {
+            display_name: None,
             snapshot: Some((uuid::Uuid::max(), "a".repeat(40))),
             candidates: ids
                 .iter()
@@ -219,6 +236,7 @@ mod tests {
     #[test]
     fn an_unpublished_project_has_no_nodes_and_no_coverage() {
         let empty = OverviewData {
+            display_name: None,
             snapshot: None,
             candidates: vec![],
             features: vec![],

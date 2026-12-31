@@ -3,7 +3,7 @@
 
 use sqlx::{PgPool, types::Uuid};
 use unfolding_adapters::account_deletion::{self, Step};
-use unfolding_adapters::ai_provider_deletion::sweep;
+use unfolding_adapters::ai_provider_deletion::{self, Trigger, sweep};
 use unfolding_adapters::consent_store::PgConsentStore;
 use unfolding_adapters::project_code_consent::record;
 use unfolding_adapters::project_deletion;
@@ -259,6 +259,47 @@ async fn the_sweep_adds_calls_started_after_the_event_once(pool: PgPool) {
         .unwrap();
     call(&pool, u, None, "a", "confirmed", 60).await;
     assert_eq!(sweep(&pool, 100).await.unwrap(), 0);
+}
+
+async fn record_twice(pool: &PgPool, u: Uuid) {
+    let mut conn = pool.acquire().await.unwrap();
+    for _ in 0..2 {
+        ai_provider_deletion::record(&mut conn, u, None, Trigger::AiCodeWithdrawn)
+            .await
+            .unwrap();
+    }
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn widening_keeps_calls_already_purged_from_usage_in_the_count(pool: PgPool) {
+    let u = user(&pool).await;
+    call(&pool, u, None, "a", "confirmed", -300).await;
+    call(&pool, u, None, "a", "confirmed", -200).await;
+    let store = PgConsentStore::new(pool.clone());
+    store.withdraw(u, AiCode).await.unwrap();
+    // Nothing purged yet: repeating counts nothing twice.
+    record_twice(&pool, u).await;
+    let both = vec![item("a", 2, &["ai_code_withdrawn"], "pending")];
+    assert_eq!(items(&pool, Some(u)).await, both);
+
+    // The usage purge removes the older call while the item is still pending.
+    let purged = sqlx::query(
+        "DELETE FROM ai_usage WHERE started_at = (SELECT min(started_at) FROM ai_usage)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(purged.rows_affected(), 1);
+
+    call(&pool, u, None, "a", "reserved", 1).await;
+    let widened = vec![item("a", 3, &["ai_code_withdrawn"], "pending")];
+    assert_eq!(sweep(&pool, 100).await.unwrap(), 1);
+    assert_eq!(items(&pool, Some(u)).await, widened);
+    // Repeating either path counts nothing twice.
+    assert_eq!(sweep(&pool, 100).await.unwrap(), 0);
+    store.withdraw(u, AiCode).await.unwrap();
+    record_twice(&pool, u).await;
+    assert_eq!(items(&pool, Some(u)).await, widened);
 }
 
 #[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]

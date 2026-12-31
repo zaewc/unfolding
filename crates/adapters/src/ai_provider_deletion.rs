@@ -54,6 +54,9 @@ impl Trigger {
 /// Creates or widens the user's items for every account/service where `project` (all of
 /// the user's calls when `None`) has a call not yet covered by a requested item. Returns
 /// the number of items written. Idempotent; run it inside the caller's transaction.
+///
+/// Widening adds the calls after the stored period to the stored count, because calls inside
+/// it may already have been purged from `ai_usage`.
 pub async fn record(
     conn: &mut PgConnection,
     user: Uuid,
@@ -82,7 +85,11 @@ pub async fn record(
          ON CONFLICT (user_id, account, service) WHERE status = 'pending' DO UPDATE SET
              first_call_at = LEAST(r.first_call_at, EXCLUDED.first_call_at),
              last_call_at = GREATEST(r.last_call_at, EXCLUDED.last_call_at),
-             call_count = GREATEST(r.call_count, EXCLUDED.call_count),
+             call_count = GREATEST(
+                 r.call_count + (SELECT count(*) FROM ai_usage u
+                                 WHERE u.user_id = $1 AND u.account = r.account
+                                   AND u.service = r.service AND u.started_at > r.last_call_at),
+                 EXCLUDED.call_count),
              triggers = CASE WHEN $3 = ANY (r.triggers) THEN r.triggers
                              ELSE r.triggers || $3::text END",
     )

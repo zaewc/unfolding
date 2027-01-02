@@ -1,6 +1,6 @@
 //! Requests to the AI provider to delete what we sent it (#587). This module only records
-//! that a request is due and what an operator did about it ([`list`], [`advance`]); nothing
-//! here calls the provider.
+//! that a request is due and what an operator did about it ([`list`], [`advance`]), and shows
+//! the user the state ([`list_for_user`]); nothing here calls the provider.
 //!
 //! An item is one user and one provider account/service. It is created when a withdrawal or
 //! deletion covers calls that were sent (any `ai_usage` state: a `reserved` call may already
@@ -202,6 +202,34 @@ pub async fn list(pool: &PgPool, status: &str) -> Result<(Vec<OperatorItem>, boo
     let more = items.len() > PAGE;
     items.truncate(PAGE);
     Ok((items, more))
+}
+
+/// The part of an item its user sees: what was done and when. The provider account, call
+/// period, count and triggers stay internal.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow, serde::Serialize)]
+pub struct UserItem {
+    pub id: String,
+    pub status: String,
+    pub outcome: Option<String>,
+    pub created_at: String,
+    pub requested_at: Option<String>,
+    pub resolved_at: Option<String>,
+}
+
+/// All items of `user`, newest first. Not paged: a new item needs the one before it to have
+/// been requested by an operator and a later call, so a user has few.
+pub async fn list_for_user(pool: &PgPool, user: Uuid) -> Result<Vec<UserItem>, sqlx::Error> {
+    sqlx::query_as(
+        r#"SELECT id::text AS id, status, outcome,
+                  to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at,
+                  to_char(requested_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS requested_at,
+                  to_char(resolved_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS resolved_at
+           FROM ai_provider_deletion_requests r WHERE r.user_id = $1
+           ORDER BY r.created_at DESC, r.id"#,
+    )
+    .bind(user)
+    .fetch_all(pool)
+    .await
 }
 
 /// What the provider answered. The outcome decides the final status.

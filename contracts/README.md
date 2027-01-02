@@ -20,6 +20,8 @@
 
 **[제안]** 2026-12-13 [Analysis Review 계약](analysis-review.md)은 #301의 후보·override 읽기 API를 정의한다(쓰기 API와 웹 연결은 후속).
 
+**[확인]** 2027-01-02 [AI 공급자 삭제 요청 읽기 계약](ai-provider-deletions.md)은 #587의 `GET /me/ai-provider-deletions` 응답·오류를 정의한다(구현 #587).
+
 ## 공통 오류 응답
 
 **[확인]** 2026-11-28 `ApiError`는 `error` 안의 code·message·action·retryable·request_id를

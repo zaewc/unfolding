@@ -1,4 +1,11 @@
-//! Operator routes for AI provider deletion requests (#587). An operator asks the provider
+//! Routes for AI provider deletion requests (#587): the user's own read ([`user_routes`]) and
+//! the operator routes ([`routes`]).
+//!
+//! `GET /me/ai-provider-deletions` shows the signed-in user the state of their own requests
+//! (`contracts/ai-provider-deletions.md`). The user comes from the session, never from the
+//! request.
+//!
+//! Operator routes: an operator asks the provider
 //! outside the service and records it here; nothing in this module calls the provider.
 //!
 //! - `GET /operator/ai-provider-deletions?status=pending|requested|completed|refused`
@@ -6,7 +13,7 @@
 //!   Send the provider the returned period, not one from an earlier list.
 //! - `POST /operator/ai-provider-deletions/{id}/resolved` with `{"outcome": "..."}`
 //!
-//! Access is as in [`crate::spend`]: 404 for everyone but the listed operators, no routes
+//! Operator access is as in [`crate::spend`]: 404 for everyone but the listed operators, no routes
 //! with an empty list, and no answer without an access record (#589). A change and its
 //! record commit together. Writes also need `Origin` equal to the web origin. Answers never
 //! carry the user id; logs carry no ids.
@@ -20,7 +27,8 @@ use axum::{
         Path, Query, State,
         rejection::{JsonRejection, QueryRejection},
     },
-    http::HeaderMap,
+    http::{HeaderMap, HeaderValue, header},
+    response::{IntoResponse, Response},
     routing::{get, post},
 };
 use serde::Deserialize;
@@ -29,7 +37,7 @@ use unfolding_adapters::db::PgPool;
 use unfolding_adapters::{operator_access, sessions};
 use uuid::Uuid;
 
-use crate::auth::require_web_origin;
+use crate::auth::{require_web_origin, signed_in_user};
 use crate::error::{ApiError, ErrorKind, RequestId};
 use crate::operator::{known_source, signed_in_operator};
 use crate::rate_limit::ClientIp;
@@ -56,6 +64,35 @@ pub fn routes(state: ProviderDeletionState) -> Router {
             post(resolved),
         )
         .with_state(state)
+}
+
+#[derive(Clone)]
+pub struct UserState {
+    pub pool: PgPool,
+    pub policy: sessions::Policy,
+}
+
+/// Open to every signed-in user, whether or not operators are configured.
+pub fn user_routes(state: UserState) -> Router {
+    Router::new()
+        .route("/me/ai-provider-deletions", get(mine))
+        .with_state(state)
+}
+
+async fn mine(
+    State(state): State<UserState>,
+    Extension(id): Extension<RequestId>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let user = signed_in_user(&state.pool, state.policy, &headers, &id).await?;
+    let items = ai_provider_deletion::list_for_user(&state.pool, user)
+        .await
+        .map_err(|_| ApiError::new(ErrorKind::Internal, id))?;
+    let mut response = Json(serde_json::json!({ "requests": items })).into_response();
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Ok(response)
 }
 
 #[derive(Deserialize)]

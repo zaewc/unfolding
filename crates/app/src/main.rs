@@ -118,6 +118,12 @@ async fn serve_api(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                     web_origin: config.web_origin.clone(),
                 },
             ));
+            extra = extra.merge(unfolding_app::provider_deletion::user_routes(
+                unfolding_app::provider_deletion::UserState {
+                    pool: pool.clone(),
+                    policy: Default::default(),
+                },
+            ));
             if !config.operator_github_ids.is_empty() {
                 tracing::info!("ai_spend_routes_enabled");
                 extra = extra.merge(unfolding_app::spend::routes(

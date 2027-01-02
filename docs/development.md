@@ -230,6 +230,7 @@ ID·시크릿 쌍 검증은 단위 테스트가 확인하고, 데이터베이스
 | `POST /auth/logout` | `Origin`이 `UNFOLDING_WEB_ORIGIN`과 정확히 같을 때만 세션 폐기, 아니면 403 |
 | `GET /ai/spend` | `UNFOLDING_OPERATOR_GITHUB_IDS`에 든 운영자에게만 기간별 AI 사용액, 그 밖에는 404([#461](#ai-사용액-운영자-보기--461)) |
 | `GET /operator/ai-provider-deletions?status=…`, `POST …/{id}/requested`, `POST …/{id}/resolved` | 같은 운영자에게만 AI 공급자 삭제 요청 목록과 처리 기록, 그 밖에는 404. 쓰기는 `Origin`도 검사한다([#587](security/developer-data-privacy.md#운영자-처리-경로-587)) |
+| `GET /me/ai-provider-deletions` | 로그인한 본인의 AI 공급자 삭제 요청 상태·결과·시각, 세션이 없으면 401([계약](../contracts/ai-provider-deletions.md), #587). 운영자 설정과 관계없이 열린다 |
 
 동의 기록(#252)은 같은 조건(GitHub 로그인 설정)에서 로그인한 본인 것만 다룬다. **[제안]** 쓰기는 `Origin` 검사를 거친다.
 

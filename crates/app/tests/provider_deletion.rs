@@ -1,4 +1,4 @@
-//! Operator routes for AI provider deletion requests with the real router and database (#587).
+//! Operator and user routes for AI provider deletion requests with the real router and database (#587).
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
@@ -8,7 +8,7 @@ use sqlx::types::Uuid;
 use tower::ServiceExt;
 use unfolding_adapters::sessions::{self, Policy};
 use unfolding_app::http::router_with;
-use unfolding_app::provider_deletion::{ProviderDeletionState, routes};
+use unfolding_app::provider_deletion::{ProviderDeletionState, UserState, routes, user_routes};
 
 const OPERATOR: i64 = 1001;
 const ORIGIN: &str = "http://127.0.0.1:3000";
@@ -21,6 +21,19 @@ fn app_without_peer(pool: &PgPool) -> axum::Router {
         web_origin: ORIGIN.into(),
         operators: vec![OPERATOR],
     }))
+}
+
+/// Only the user route, as on a server without operators.
+fn user_app(pool: &PgPool) -> axum::Router {
+    router_with(user_routes(UserState {
+        pool: pool.clone(),
+        policy: Policy::default(),
+    }))
+}
+
+async fn mine(app: &axum::Router, cookie: &str) -> (StatusCode, Value) {
+    let request = Request::get("/me/ai-provider-deletions").header(header::COOKIE, cookie);
+    send(app, request.body(Body::empty()).unwrap()).await
 }
 
 /// The router as the server runs it: every request has a peer address.
@@ -334,4 +347,106 @@ async fn without_an_access_record_nothing_is_answered_or_changed(pool: PgPool) {
         .await
         .unwrap();
     check(app(&pool)).await;
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn a_user_follows_their_own_request_to_its_result(pool: PgPool) {
+    let (operators, users) = (app(&pool), user_app(&pool));
+    let (user, cookie) = signed_in(&pool, 2002).await;
+    let (_, operator) = signed_in(&pool, OPERATOR).await;
+    assert_eq!(
+        mine(&users, &cookie).await,
+        (StatusCode::OK, json!({ "requests": [] }))
+    );
+
+    let id = item(&pool, user).await;
+    let (status, body) = mine(&users, &cookie).await;
+    assert_eq!(status, StatusCode::OK);
+    let created_at = body["requests"][0]["created_at"].clone();
+    assert!(created_at.is_string());
+    // Exactly these fields: no account, service, period, count or trigger.
+    let pending = json!({
+        "id": id.to_string(), "status": "pending", "outcome": null,
+        "created_at": created_at, "requested_at": null, "resolved_at": null,
+    });
+    assert_eq!(body, json!({ "requests": [pending] }));
+
+    post(
+        &operators,
+        &format!("{id}/requested"),
+        &operator,
+        ORIGIN,
+        None,
+    )
+    .await;
+    let (_, body) = mine(&users, &cookie).await;
+    let asked = &body["requests"][0];
+    assert_eq!(asked["status"], "requested");
+    assert!(asked["requested_at"].is_string() && asked["resolved_at"].is_null());
+
+    let refused = outcome("provider_unidentifiable");
+    post(
+        &operators,
+        &format!("{id}/resolved"),
+        &operator,
+        ORIGIN,
+        refused,
+    )
+    .await;
+    let (_, body) = mine(&users, &cookie).await;
+    let done = &body["requests"][0];
+    assert_eq!(
+        (&done["status"], &done["outcome"]),
+        (&json!("refused"), &json!("provider_unidentifiable"))
+    );
+    assert!(done["resolved_at"].is_string());
+
+    // A later request comes first.
+    sqlx::query(
+        "INSERT INTO ai_provider_deletion_requests (user_id, account, service, first_call_at,
+             last_call_at, call_count, triggers, created_at)
+         VALUES ($1, 'acc', 'chat', now(), now(), 1, '{project_deleted}',
+                 now() + interval '1 hour')",
+    )
+    .bind(user)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (_, body) = mine(&users, &cookie).await;
+    let statuses: Vec<_> = body["requests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["status"].as_str().unwrap())
+        .collect();
+    assert_eq!(statuses, ["pending", "refused"]);
+}
+
+#[sqlx::test(migrator = "unfolding_adapters::db::MIGRATOR")]
+async fn a_user_never_sees_requests_of_others_or_of_deleted_accounts(pool: PgPool) {
+    let app = user_app(&pool);
+    let (a, a_cookie) = signed_in(&pool, 2002).await;
+    let (b, b_cookie) = signed_in(&pool, 3003).await;
+    let (gone, gone_cookie) = signed_in(&pool, 4004).await;
+    let a_item = item(&pool, a).await;
+    let b_item = item(&pool, b).await;
+    item(&pool, gone).await;
+    sqlx::query("DELETE FROM users WHERE id = $1")
+        .bind(gone)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    for (cookie, own) in [(&a_cookie, a_item), (&b_cookie, b_item)] {
+        let (status, body) = mine(&app, cookie).await;
+        assert_eq!(status, StatusCode::OK);
+        let items = body["requests"].as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["id"], own.to_string());
+    }
+    for cookie in ["", "unfolding_session=nope", gone_cookie.as_str()] {
+        let (status, body) = mine(&app, cookie).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert!(body.get("requests").is_none());
+    }
 }
